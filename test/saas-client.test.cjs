@@ -432,6 +432,7 @@ test('v14 same-session recovery restores ordinary drafts only after fresh state 
   assert.equal(h.ui().authPhase, 'confirm');
   assert.equal(h.xhrs.some(x => x.url === '/api/parent/challenge'), false);
   h.api.parent({});
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: false });
   const auth = h.api.get().ui.auth, challenge = h.pending('/api/parent/challenge'); assert.ok(auth);
   auth.autoPin = '123456'; auth.tx.grant = 'old-grant';
   const writesBefore = h.xhrs.filter(x => x.method !== 'GET').length;

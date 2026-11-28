@@ -283,6 +283,46 @@ test('exact balance may be spent down to zero; retries and repeated redemptions 
   assert.throws(() => action(state, 'reward.redeem', { rewardId: 'reward-eraser' }), /还差/);
 });
 
+test('named direct redemptions create one catalog gift and record each confirmed quantity and total once', () => {
+  const family = Model.createEmptyFamily({ childName: '小禾' }, NOW);
+  const funded = action(family, 'points.add', { name: '整理', points: 5 });
+  const first = action(funded, 'reward.redeem', { rewardName: ' 书 ', expectedPoints: 1 });
+  const book = first.rewards[0];
+  assert.equal(book.name, '书'); assert.equal(book.points, 1);
+  assert.equal(book.category, 'daily'); assert.equal(book.enabled, true);
+  const twoBooks = { id: 'two-books', type: 'reward.redeem', rewardName: '书', quantity: 2, expectedPoints: 2 };
+  const second = Model.apply(first, twoBooks, NOW);
+  assert.deepEqual(second.rewards, [book]);
+  assert.deepEqual(second.redemptions.map(row => [row.rewardId, row.quantity, row.points]), [[book.id, 1, 1], [book.id, 2, 2]]);
+  assert.deepEqual(Model.totals(second), { earned: 5, spent: 3, available: 2 });
+  assert.equal(Model.apply(second, twoBooks, NOW), second);
+  const byId = action(second, 'reward.redeem', { rewardId: book.id, quantity: 2, expectedPoints: 2 });
+  assert.equal(Model.totals(byId).available, 0);
+  assert.equal(byId.redemptions.at(-1).quantity, 2);
+});
+
+test('named and multiple redemptions enforce the catalog price, availability, unique target and whole-unit cost', () => {
+  const state = freeze(seed());
+  const redeem = (fields, source = state, now = NOW) => action(source, 'reward.redeem', fields, now);
+  const pencil = { rewardId: 'reward-pencil', quantity: 2, expectedPoints: 24 };
+  assert.throws(() => redeem({ ...pencil, expectedPoints: 12 }), /价格已变化/);
+  assert.throws(() => redeem({ ...pencil, expectedPoints: undefined }), /确认分值/);
+  assert.throws(() => redeem({ ...pencil, rewardName: '书' }), /标识或名称/);
+  for (const quantity of [0, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => redeem({ ...pencil, quantity }), /兑换数量/);
+  }
+  assert.throws(() => redeem({ rewardName: '书', quantity: 2, expectedPoints: 3 }), /单价/);
+  assert.throws(() => redeem({ rewardName: '书', quantity: 2, expectedPoints: 100 }), /还差 12 分/);
+  assert.throws(() => redeem({ rewardId: 'reward-pencil', quantity: 8, expectedPoints: 96 }), /还差 8 分/);
+  const disabled = action(state, 'reward.save', { reward: { id: 'reward-pencil', enabled: false } });
+  assert.throws(() => redeem({ rewardName: '彩虹铅笔', expectedPoints: 12 }, disabled), /停用/);
+  const duplicate = action(state, 'reward.save', { reward: { name: '彩虹铅笔', points: 12 } });
+  assert.throws(() => redeem({ rewardName: '彩虹铅笔', expectedPoints: 12 }, duplicate), /同名/);
+  const weekend = state.rewards.find(row => row.category === 'weekend');
+  assert.throws(() => redeem({ rewardName: weekend.name, expectedPoints: weekend.points }, state, new Date(2026, 10, 16, 12)), /周末/);
+  assert.deepEqual(state, seed());
+});
+
 test('settings and catalog changes validate values, preserve history and support new entries', () => {
   let state = action(seed(), 'pointItem.save', { item: { name: '新行为', points: 6 } });
   assert.equal(state.pointItems[state.pointItems.length - 1].enabled, true);

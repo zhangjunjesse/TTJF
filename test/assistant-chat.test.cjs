@@ -228,6 +228,70 @@ test('local: reward queries use availability and never propose redemption for on
   assert.equal(selected.data.rows[0].gap,92);
   assert.equal(JSON.stringify(state),before);
 });
+test('redemption commands prepare one exact gift and total even when the provider would only report eligibility',async()=>{
+  const state=seed(), before=JSON.stringify(state);
+  for (const service of [local(),tools([['read_rewards',{}]]),natural('积分够了，可以申请。')]) {
+    const fresh=await service.chat('兑换书扣1分',state,now);
+    assert.deepEqual(fresh.action,{type:'reward.redeem',payload:{rewardName:'书',quantity:1,expectedPoints:1}});
+    assert.match(fresh.summary,/新增.*书/);
+    const catalog=M.apply(state,{id:'family-book',type:'reward.save',reward:{name:'书',points:1}},now);
+    for (const text of ['兑换书两本，减2分。','帮我兑换两本书，共扣两分','兑换书２本','兑换书两本每本扣1分','兑换书，两本，每本1分','兑换书两本每本1分共扣2分']) {
+      const result=await service.chat(text,catalog,now);
+      assert.deepEqual(result.action,{type:'reward.redeem',payload:{rewardId:'reward-family-book',quantity:2,expectedPoints:2}},text);
+      assert.match(result.summary,/书.*2.*2 分/);
+    }
+    const longer=await service.chat('兑换故事书扣3分',catalog,now);
+    assert.deepEqual(longer.action,{type:'reward.redeem',payload:{rewardName:'故事书',quantity:1,expectedPoints:3}});
+    assert.equal(catalog.rewards.filter(row=>row.name==='书').length,1);
+  }
+  assert.equal(JSON.stringify(state),before);
+});
+test('redemption continuation recovers the last command after an eligibility response and respects its card and receipt',async()=>{
+  const state=M.apply(seed(),{id:'family-book',type:'reward.save',reward:{name:'书',points:1}},now);
+  const prior={role:'user',text:'兑换书两本，减2分。'}, read=T.executeTool('read_rewards',{rewardId:'reward-family-book'},state,now);
+  for (const service of [local(),tools([['read_rewards',{}]])]) {
+    const result=await service.chat('申请',state,now,{messages:[prior,{role:'assistant',text:read.answer,result:read}]});
+    assert.deepEqual(result.action,{type:'reward.redeem',payload:{rewardId:'reward-family-book',quantity:2,expectedPoints:2}});
+    for (const status of ['pending','committed']) {
+      const again=await service.chat('申请',state,now,{messages:[prior,{role:'assistant',text:result.summary,result,committed:status==='committed'}],draft:result,
+        draftStatus:{actions:[{index:0,type:'reward.redeem',status}]}});
+      assert.deepEqual(types(again),[]); assert.match(again.answer,status==='pending'?/核对|确认卡/:/已.*兑换|已办理/);
+    }
+    const question={role:'user',text:'能兑换书吗？'};
+    const ordinary=await service.chat('申请',state,now,{messages:[question,{role:'assistant',text:read.answer,result:read}]});
+    assert.deepEqual(ordinary.action,{type:'redemption.request',payload:{rewardId:'reward-family-book'}});
+    const unrelated=await service.chat('申请',state,now,{messages:[prior,{role:'assistant',result:read}, {role:'user',text:'本周加了几分？'}]});
+    assert.deepEqual(types(unrelated),[]);
+  }
+});
+test('redemption drafts clarify conflicting amounts, ambiguous names and missing prices without offering a debit',async()=>{
+  const state=M.apply(seed(),{id:'plain-book',type:'reward.save',reward:{name:'书',points:1}},now);
+  const service=tools([['read_rewards',{}]]);
+  for (const text of ['兑换书两本，减3分','兑换水彩笔两盒','兑换贴纸三张，扣2分','兑换书0本，扣1分','兑换书0.5本，扣1分','兑换书，减-1分','兑换书和铅笔各一件，扣5分','兑换书2至4本扣4分','兑换书3～5本扣5分','兑换书两本每本1分共扣4分']) {
+    const result=await service.chat(text,state,now);
+    assert.equal(result.kind,'clarify',text); assert.deepEqual(types(result),[]);
+  }
+  const duplicate=M.apply(state,{id:'other-book',type:'reward.save',reward:{name:'书',points:2}},now);
+  assert.match((await service.chat('兑换书扣1分',duplicate,now)).question,/同名|多个/);
+  for (const text of ['能兑换书吗？','不要兑换书扣1分','别帮我兑换书扣1分','兑换书没有扣1分','兑换书两本，减2分吗？','如果兑换书两本，扣2分够吗？']) {
+    for (const candidate of [local(),tools([['draft_direct_redemption',{rewardId:'reward-plain-book'}]])]) {
+      const result=await candidate.chat(text,state,now);
+      assert.deepEqual(types(result),[],text);
+    }
+  }
+  assert.deepEqual((await local().chat('申请兑换书',state,now)).action,{type:'redemption.request',payload:{rewardId:'reward-plain-book'}});
+});
+test('model redemption tools resolve a complete reward name, quantity and quoted total against the catalog',async()=>{
+  const state=M.apply(seed(),{id:'paper-book',type:'reward.save',reward:{name:'书',points:1}},now);
+  const run=args=>tools([['draft_direct_redemption',args]]).chat('按刚刚说的办法办理',state,now);
+  const existing=await run({rewardName:'书',quantity:2,totalPoints:2});
+  assert.deepEqual(existing.action,{type:'reward.redeem',payload:{rewardId:'reward-paper-book',quantity:2,expectedPoints:2}});
+  const fresh=await run({rewardName:'拼图',quantity:2,totalPoints:6});
+  assert.deepEqual(fresh.action,{type:'reward.redeem',payload:{rewardName:'拼图',quantity:2,expectedPoints:6}});
+  assert.equal((await run({rewardId:'reward-paper-book',quantity:2,totalPoints:1})).kind,'clarify');
+  assert.equal((await run({rewardName:'拼图',quantity:2})).kind,'clarify');
+  assert.equal((await run({rewardName:'拼图',rewardId:'reward-paper-book',quantity:1})).kind,'clarify');
+});
 test('local: a reminder completion is a candidate and never silently awards points',async()=>{
   const state=seed(),before=JSON.stringify(state);
   const result=await local().chat('完成读一会儿喜欢的书',state,now);
@@ -382,13 +446,16 @@ test('model: provider award names and reasons remain intact without text-based r
   assert.equal(Object.hasOwn(without.action.payload,'reason'),false,'the program does not add omitted model fields');
   assert.equal(JSON.stringify(state),before);
 });
-test('model: provider chooses award, rule or redemption candidate independently of wording',async()=>{
+test('model: provider chooses a candidate for open-ended requests and respects an explicit redemption inquiry',async()=>{
   const state=seed(),before=JSON.stringify(state);
   const award=await tools([['draft_award',{name:'阅读',points:5}]]).chat('以后每天阅读每次5分',state,now);
   assert.equal(award.kind,'action'); assert.equal(award.action.type,'points.add'); assert.equal(award.source,'model');
   for (const [name,type] of [['draft_redemption_request','redemption.request'],['draft_direct_redemption','reward.redeem']]) {
-    const result=await tools([[name,{rewardId:'reward-burger'}]]).chat('只查不兑，看看够不够换汉堡',state,now);
+    const service=tools([[name,{rewardId:'reward-burger'}]]);
+    const result=await service.chat('帮我处理一下汉堡这件事',state,now);
     assert.equal(result.kind,'action'); assert.equal(result.action.type,type); assert.equal(result.source,'model');
+    const inquiry=await service.chat('只查不兑，看看够不够换汉堡',state,now);
+    assert.equal(inquiry.query.type,'rewards'); assert.deepEqual(types(inquiry),[]);
   }
   assert.equal(JSON.stringify(state),before,'model proposals never perform the mutation');
 });

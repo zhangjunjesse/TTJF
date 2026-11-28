@@ -11,6 +11,11 @@
 
   var MAX_INTEGER = 9007199254740991;
   var own = Object.prototype.hasOwnProperty;
+  var PARENT_DEVICE_ACTIONS = ['points.add', 'pointItem.save', 'pointItem.delete', 'reward.save', 'reward.redeem',
+    'redemption.approve', 'task.save', 'task.delete', 'task.restore', 'pet.buy'];
+
+  function allowsParentDevice(type) { return PARENT_DEVICE_ACTIONS.indexOf(type) >= 0; }
+
   var GROWTH_THRESHOLDS = [0, 30, 100, 250, 500];
   var STAGE_NAMES = {
     plant: ['晶卵初醒', '晶叶幼龙', '踏星小龙', '星翼飞龙', '星辉守护龙'],
@@ -430,6 +435,7 @@
       id(row.rewardId, '奖励标识');
       text(row.name, '奖励名称', true, 120);
       integer(row.points, '兑换分值', 1);
+      if (row.quantity !== undefined && row.points % integer(row.quantity, '兑换数量', 1) !== 0) { fail('兑换记录的礼品单价无效'); }
       member(row.category, ['daily', 'weekend', 'outing'], '奖励类别');
       text(row.note, '兑换备注', false);
       storedTimestamp(row.at);
@@ -770,8 +776,11 @@
       progress: (xp - previousAt) / (nextAt - previousAt), stars: stars };
   }
   function availability(state, rewardId, now, zone) {
-    var balance = totals(state);
     var reward = find(state.rewards, rewardId);
+    return redemptionAvailability(state, reward, reward && reward.points, now, zone);
+  }
+  function redemptionAvailability(state, reward, cost, now, zone) {
+    var balance = totals(state);
     var parts = calendarParts(now, zone);
     var last = calendarKey(parts.date);
     if (!reward) { return { allowed: false, reason: '奖励不存在' }; }
@@ -783,10 +792,66 @@
     if (reward.category === 'outing' && parts.day < last.getUTCDate() - state.settings.monthEndDays + 1) {
       return { allowed: false, reason: '月度出游在每月最后' + state.settings.monthEndDays + '天可兑换' };
     }
-    if (balance.available < reward.points) {
-      return { allowed: false, reason: '还差 ' + (reward.points - balance.available) + ' 分' };
+    if (balance.available < cost) {
+      return { allowed: false, reason: '还差 ' + (cost - balance.available) + ' 分' };
     }
     return { allowed: true, reason: '' };
+  }
+  function rewardRecord(key, input, previous) {
+    var record = {
+      id: key,
+      name: text(field(input, previous, 'name', ''), '奖励名称', true, 120),
+      points: integer(field(input, previous, 'points'), '兑换分值', 1),
+      category: member(field(input, previous, 'category', 'daily'), ['daily', 'weekend', 'outing'], '奖励类别'),
+      enabled: bool(field(input, previous, 'enabled', true), '启用状态'),
+      icon: field(input, previous, 'icon', '')
+    };
+    if (!record.icon) { record.icon = { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[record.category]; }
+    member(record.icon, ['pencil', 'burger', 'mountain'], '奖励图标');
+    return record;
+  }
+  function namedRedemptionReward(state, action, quantity, expectedPoints) {
+    if (own.call(action, 'rewardId')) { fail('请只提供礼品标识或名称'); }
+    var name = text(action.rewardName, '礼品名称', true, 120);
+    var matches = state.rewards.filter(function (reward) { return reward.name.trim() === name; });
+    if (matches.length > 1) { fail('有多件同名礼品，请选择具体礼品'); }
+    if (matches.length === 1) { return matches[0]; }
+    if (expectedPoints % quantity !== 0) { fail('礼品单价须为整数，请核对数量和总扣分'); }
+    var key = id('reward-' + action.id, '奖励标识');
+    if (find(state.rewards, key)) { fail('礼品标识已被使用，请重新核对'); }
+    var reward = rewardRecord(key, { name: name, points: expectedPoints / quantity }, null);
+    state.rewards.push(reward);
+    return reward;
+  }
+  function redeemReward(state, action, now, zone, at) {
+    var byName = own.call(action, 'rewardName'), hasQuantity = own.call(action, 'quantity');
+    var approval = action.type === 'redemption.approve';
+    if (approval && (byName || hasQuantity)) { fail('兑换申请须按原礼品和数量批准'); }
+    var quantity = hasQuantity ? integer(action.quantity, '兑换数量', 1) : 1;
+    var expectedPoints = approval || byName || hasQuantity || own.call(action, 'expectedPoints') ? integer(action.expectedPoints, '确认分值', 1) : null;
+    var request, reward;
+    if (approval) {
+      request = find(state.requests, id(action.requestId, '申请标识'));
+      if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
+      reward = find(state.rewards, request.rewardId);
+    } else if (byName) {
+      reward = namedRedemptionReward(state, action, quantity, expectedPoints);
+    } else {
+      reward = find(state.rewards, id(action.rewardId, '奖励标识'));
+    }
+    if (!reward) { fail('奖励不存在'); }
+    var cost = integer(reward.points * quantity, '兑换总分', 1);
+    if (expectedPoints !== null && expectedPoints !== cost) { fail('礼品价格已变化，请按最新分值重新确认'); }
+    var permission = redemptionAvailability(state, reward, cost, now, zone);
+    if (!permission.allowed) { fail(permission.reason); }
+    var record = {
+      id: id('redeem-' + action.id, '兑换记录标识'), rewardId: reward.id,
+      name: reward.name, points: cost, category: reward.category,
+      note: text(action.note, '兑换备注', false), at: at
+    };
+    if (byName || hasQuantity) { record.quantity = quantity; }
+    state.redemptions.push(record);
+    if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
   }
   function normalize(state) {
     totals(state);
@@ -962,27 +1027,7 @@
       if (request.status === 'approved') { fail('已经确认的兑换不能取消'); }
       request.status = 'cancelled'; request.updatedAt = at;
     } else if (action.type === 'reward.redeem' || action.type === 'redemption.approve') {
-      request = null;
-      if (action.type === 'redemption.approve') {
-        request = find(next.requests, id(action.requestId, '申请标识'));
-        if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
-        key = request.rewardId;
-      } else { key = id(action.rewardId, '奖励标识'); }
-      previous = find(next.rewards, key);
-      if (!previous) { fail('奖励不存在'); }
-      if (request || own.call(action, 'expectedPoints')) {
-        integer(action.expectedPoints, '确认分值', 1);
-        if (action.expectedPoints !== previous.points) { fail('礼品价格已变化，请按最新分值重新确认'); }
-      }
-      permission = availability(next, key, current, zone);
-      if (!permission.allowed) { fail(permission.reason); }
-      record = {
-        id: id('redeem-' + action.id, '兑换记录标识'), rewardId: previous.id,
-        name: previous.name, points: previous.points, category: previous.category,
-        note: text(action.note, '兑换备注', false), at: at
-      };
-      next.redemptions.push(record);
-      if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
+      redeemReward(next, action, current, zone, at);
     } else if (action.type === 'pointItem.save') {
       input = object(action.item, '加分项');
       key = optionalId(input.id, '加分项标识') || id('item-' + action.id, '加分项标识');
@@ -1006,16 +1051,7 @@
       input = object(action.reward, '奖励');
       key = optionalId(input.id, '奖励标识') || id('reward-' + action.id, '奖励标识');
       previous = find(next.rewards, key);
-      record = {
-        id: key,
-        name: text(field(input, previous, 'name', ''), '奖励名称', true, 120),
-        points: integer(field(input, previous, 'points'), '兑换分值', 1),
-        category: member(field(input, previous, 'category', 'daily'), ['daily', 'weekend', 'outing'], '奖励类别'),
-        enabled: bool(field(input, previous, 'enabled', true), '启用状态'),
-        icon: field(input, previous, 'icon', '')
-      };
-      if (!record.icon) { record.icon = { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[record.category]; }
-      member(record.icon, ['pencil', 'burger', 'mountain'], '奖励图标');
+      record = rewardRecord(key, input, previous);
       if (previous) { next.rewards[next.rewards.indexOf(previous)] = record; }
       else { next.rewards.push(record); }
     } else if (action.type === 'settings.update') {
@@ -1119,5 +1155,5 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
-    availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems, petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
+    availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems, petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

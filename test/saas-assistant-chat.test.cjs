@@ -124,6 +124,67 @@ test('assistant edited award receipt reflects the actual ledger, rolls back with
   assert.equal(calls.at(-1).draft.action.payload.points, 7, 'future conversation context sees the committed effect');
 });
 
+test('申请 refreshes a pending redemption against the current ledger after another client awards points', async t => {
+  const { createAssistantService } = require('../assistant-service.cjs');
+  const f = await H.fixture(t, { assistantService: createAssistantService({apiKey:''}) });
+  const owner = await H.family(f, await H.register(f, 'refresh-redemption@example.test'));
+  await H.setup(f, owner);
+  const enabled = await H.request(f.server, 'POST', '/api/parent/device', {enabled:true,credential:H.PIN}, owner);
+  assert.equal(enabled.status, 200);
+  const fund = (revision, id) => H.request(f.server, 'POST', '/api/action', {revision,action:H.credit(id, 3)}, owner);
+  const start = await fund(2, 'fund-books');
+  assert.equal(start.status, 200);
+  const { generation } = (await read(f, owner)).body;
+  const first = (await turn(f, owner, generation, '兑换书两本减2分')).body.draft;
+  const updated = await fund(first.sourceRevision, 'another-award');
+  assert.equal(updated.status, 200);
+  const refreshed = (await turn(f, owner, generation, '申请')).body.draft;
+  assert.equal(refreshed.sourceRevision, updated.body.revision);
+  assert.notEqual(command(refreshed).action.id, command(first).action.id);
+  const debit = await H.request(f.server, 'POST', '/api/action', command(refreshed), owner);
+  assert.equal(debit.status, 200);
+  assert.deepEqual(M.totals(debit.body.state), {earned:6,spent:2,available:4});
+});
+
+test('assistant direct redemption creates a gift and spends its batch total in one authorized, replayable transaction', async t => {
+  const payload = { rewardName: '书', quantity: 2, expectedPoints: 2 };
+  const proposal = { kind: 'action', title: '确认兑换', summary: '书 × 2', action: { type: 'reward.redeem', payload } };
+  const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });
+  const owner = await H.family(f, await H.register(f, 'chat-two-books@example.test'));
+  await H.setup(f, owner, 'math');
+  const credit = H.credit('starting-points', 2);
+  const funded = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: credit, grant: await H.grant(f, owner, credit) }, owner);
+  assert.equal(funded.status, 200);
+  const initial = (await read(f, owner)).body;
+  const proposed = await turn(f, owner, initial.generation, '兑换书两本，减2分');
+  const body = command(proposed.body.draft);
+  const denied = await H.request(f.server, 'POST', '/api/action', body, owner);
+  assert.equal(denied.status, 403);
+  const authorized = { ...body, grant: await grant(f, owner, body) };
+  await f.database.exec("CREATE TRIGGER reject_book_receipt BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END");
+  assert.equal((await H.request(f.server, 'POST', '/api/action', authorized, owner)).status, 503);
+  const rolledBack = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
+  assert.equal(rolledBack.revision, funded.body.revision);
+  assert.deepEqual(rolledBack.state, funded.body.state);
+  await f.database.exec('DROP TRIGGER reject_book_receipt');
+  const applied = await H.request(f.server, 'POST', '/api/action', authorized, owner);
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  const { revision, state } = applied.body;
+  assert.equal(revision, funded.body.revision + 1);
+  assert.equal(state.rewards.length, 1); assert.equal(state.rewards[0].points, 1);
+  assert.equal(state.redemptions.length, 1); assert.equal(state.redemptions[0].quantity, 2);
+  assert.deepEqual(M.totals(state), { earned: 2, spent: 2, available: 0 });
+  const chat = (await read(f, owner)).body, receipt = chat.messages.at(-1).result;
+  assert.equal(receipt.action.payload.rewardId, state.rewards[0].id);
+  assert.equal(receipt.action.payload.quantity, 2); assert.equal(receipt.action.payload.expectedPoints, 2);
+  assert.match(receipt.summary, /书 × 2.*-2 分/); assert.match(receipt.summary, /已新增礼品/);
+  const replay = await H.request(f.server, 'POST', '/api/action', body, owner);
+  assert.equal(replay.status, 200); assert.equal(replay.body.revision, revision); assert.deepEqual(replay.body.state, state);
+  assert.deepEqual((await read(f, owner)).body, chat);
+  const changed = await H.request(f.server, 'POST', '/api/action', { ...body, action: { ...body.action, quantity: 1 } }, owner);
+  assert.equal(changed.body.code, 'ACTION_ID_REUSED');
+});
+
 test('assistant committed receipt snapshots every supported action from the submitted target and persisted values', async t => {
   let proposal;
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });
