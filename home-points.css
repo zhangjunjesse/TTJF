@@ -322,6 +322,25 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .ledger-award-amount small { margin-left: 3px; font-size: 13px; font-weight: 550; letter-spacing: 0; }
 .ledger-award-meta { grid-area: time; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding-top: 7px; border-top: 1px solid #d3e0cd; color: #455b49; font-size: 13px; line-height: 19px; }
 .ledger-award-meta time { color: #334e3b; font-variant-numeric: tabular-nums; }
+.ledger-award-category { grid-column: 1 / -1; margin: 0; color: #405845; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.authorization-summary:has(.point-category-field) { display: block; }
+.sheet .authorization-summary .point-category-field { margin: 12px 0 0; }
+.sheet .point-category-field > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; }
+.point-category-field select { min-width: 0; max-width: 100%; }
+.point-category-origin { color: #536653; font-size: 12px; font-weight: 400; }
+.sheet.ledger-award-dialog .point-category-field { padding: 0; border: 0; background: transparent; }
+.sheet.ledger-award-dialog .point-category-field select { min-height: 44px; padding: 8px 12px; border: 1px solid #afbfb0; border-radius: 11px; color: #23382b; background: #fff; font-size: 16px; }
+.sheet.ledger-award-dialog .point-category-field select:focus-visible { outline: 2px solid #477552; outline-offset: 1px; }
+.point-categories-entry { margin-bottom: 12px; }
+.point-category-group + .point-category-group { margin-top: 24px; }
+.point-category-group h3 { margin: 0 0 4px; color: #506656; font-size: 14px; font-weight: 600; }
+.sheet.ledger-sheet .point-category-group .manage-row { justify-content: space-between; min-height: 52px; gap: 8px; }
+.sheet.ledger-sheet .point-category-group .manage-row b { min-width: 0; font-weight: 550; }
+.sheet.ledger-sheet .point-category-group .manage-row > .icon { color: #6b8069; }
+.sheet.ledger-sheet .record-category-button { min-height: 44px; padding: 5px 0 5px 6px; gap: 12px; color: #294d36; font-size: 14px; }
+.record-category-button > span { min-width: 0; overflow-wrap: anywhere; }
+.record-category-edit { flex: none; text-decoration: underline; text-underline-offset: 3px; }
+.points-record-detail-meta > .record-category { align-items: center; padding-block: 0; }
 .ledger-award-reason, .ledger-award-template { grid-column: 1 / -1; margin: 0; color: #405845; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ledger-award-dialog .parent-dialog-prompt { margin: 13px 0 8px; padding: 0; border: 0; background: transparent; color: #405548; font-size: 14px; line-height: 20px; font-weight: 500; }
 .ledger-award-dialog.points-confirm-dialog .parent-dialog-prompt { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
@@ -415,8 +434,8 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .sheet.ledger-sheet[data-form-kind="points"] .template-duplicate .text-button { min-height: 48px; color: #315b3e; }
 .sheet.ledger-sheet[data-form-kind="pointItem"] .template-help { margin: 0 0 24px; padding: 0 0 18px; border-bottom: 1px solid #dde5d8; color: #61715e; font-size: 13px; line-height: 22px; }
 .sheet.ledger-sheet[data-form-kind="pointItem"] .btn.danger { min-height: 48px; margin-top: 4px; padding: 11px 14px; border: 1px solid #ddcec3; border-radius: 11px; color: #8f483c; background: #fff; box-shadow: none; font-size: 14px; }
-.sheet.ledger-sheet[data-form-kind="point-list"] .template-create { gap: 5px; min-height: 48px; padding-inline: 12px; border: 0; border-radius: 12px; color: #2a543b; background: #edf3e7; box-shadow: none; font-size: 14px; line-height: 22px; font-weight: 600; }
-.sheet.ledger-sheet[data-form-kind="point-list"] .template-create .icon { width: 17px; height: 17px; margin: 0; }
+.sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create { gap: 5px; min-height: 48px; padding-inline: 12px; border: 0; border-radius: 12px; color: #2a543b; background: #edf3e7; box-shadow: none; font-size: 14px; line-height: 22px; font-weight: 600; }
+.sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create .icon { width: 17px; height: 17px; margin: 0; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-list { overflow: hidden; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-row { gap: 12px; min-height: 82px; padding: 16px 0; border-bottom: 1px solid #dce5d7; border-radius: 0; color: #263e2d; background: transparent; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-row:last-child { border-bottom: 1px solid #dce5d7; }
