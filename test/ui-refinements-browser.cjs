@@ -126,8 +126,7 @@ async function setup() {
     return state && (state.ready || state.view === 'families');
   });
   if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-  await Q.ready(page, familyId); await Q.home(page);
-  if (CASE === 'award' || CASE === 'balance') await B.homeView(page, 'companion');
+  await Q.ready(page, familyId); await Q.pointsHome(page);
   progress('Fixture ready');
 }
 async function openCustom(values = {}) {
@@ -136,6 +135,9 @@ async function openCustom(values = {}) {
 }
 async function review(marker, before) {
   await click(page, save);
+  return assertReview(marker, before);
+}
+async function assertReview(marker, before) {
   assert.equal((await ui(page)).authPhase, 'confirm');
   assert.ok(await page.$('.points-confirm-dialog[role="dialog"][aria-modal="true"]'));
   assert.equal(await page.$('#parent-form [name="answer"]'), null);
@@ -172,7 +174,8 @@ async function award() {
   await Q.check('Custom awards review child, behavior, amount and time before challenge; back preserves the editable draft', async () => {
     const before = await sql(), marker = env.calls.length;
     await openCustom(); const text = await review(marker, before);
-    assert.match(text, /合成核对行为/); assert.match(text, /确认加5分/); assert.match(text, /11:45/); assert.match(text, /主动收好书包/);
+    assert.match(text, /合成核对行为/); assert.match(text, /\+5分/); assert.match(text, /11:45/); assert.match(text, /主动收好书包/);
+    assert.match(await page.$eval(a('points-confirm'), node => node.textContent), /家长验证/);
     await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'points-confirm');
     await page.keyboard.press('Tab');
@@ -204,16 +207,10 @@ async function award() {
     await click(page, '.sheet-footer ' + a('parent-cancel'));
     await review(env.calls.length, before); await confirm(); await Q.shot(page, 'parent-pin'); await finish(PIN, true);
     assert.equal(await page.evaluate(() => window.__uiCompletedActions.filter(action => action.type === 'points.add').length), 1);
-    await page.waitForFunction(() => {
-      const renderer = window.FamilyFarmUI.diagnostics().renderer;
-      return renderer && renderer.credit && renderer.credit.success === true;
-    }, { timeout: 7000, polling: 'raf' });
-    const success = await page.evaluate(() => {
-      const art = document.querySelector('[data-credit-scene]');
-      return { credit: window.FamilyFarmUI.diagnostics().renderer.credit, imageReady: !!art && !!art.src && art.naturalWidth > 0 };
-    });
-    assert.equal(success.imageReady, true, 'successful award has a real rendered wallet frame');
-    Q.report.creditSuccess = success; await Q.shot(page, 'award-success-credit');
+    await page.waitForSelector('#toast.points-receipt', { visible: true });
+    assert.match(await page.$eval('#toast.points-receipt', node => node.textContent), /合成核对行为.*\+7 分/);
+    assert.equal(await page.$eval('[data-testid="available-points"]', node => node.textContent), '7');
+    await Q.shot(page, 'award-success-receipt');
     const after = await sql();
     assert.equal(M.totals(after.state).earned, M.totals(before.state).earned + 7);
     assert.equal(after.state.points.filter(row => row.name === '合成核对行为' && row.points === 7).length, 1);
@@ -225,7 +222,7 @@ async function award() {
   await Q.check('Choosing a common behavior still requires the same non-writing review', async () => {
     await Q.home(page); const before = await sql(), marker = env.calls.length;
     await click(page, a('choose-point', 'ui-common'));
-    const text = await review(marker, before); assert.match(text, /合成常用行为/); assert.match(text, /主动整理桌面/);
+    const text = await assertReview(marker, before); assert.match(text, /合成常用行为/); assert.match(text, /主动整理桌面/);
     await confirm({ keyboard: true }); assert.deepEqual(await sql(), before);
     await click(page, '.sheet-footer ' + a('parent-cancel')); assert.deepEqual(await sql(), before);
   });
@@ -355,7 +352,7 @@ async function templateDelete() {
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => { const s = window.FamilySaas.status(); return s.ready || s.view === 'families'; });
     if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-    await Q.ready(page, familyId); await Q.home(page); assert.deepEqual(await snapshot(page), after.state);
+    await Q.ready(page, familyId); await Q.pointsHome(page); assert.deepEqual(await snapshot(page), after.state);
     assert.equal(await page.$(a('choose-point', 'ui-common')), null); assert.ok(await Q.visible(page, a('choose-point', 'ui-retained')));
     assert.equal(await page.$eval('[data-testid="earned-points"]', node => Number(node.textContent)), 5);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), 5);
@@ -468,7 +465,7 @@ async function voice() {
     await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'points');
     assert.equal(await page.$eval('[name="name"]', node => node.value), '合成语音行为');
     assert.deepEqual(await sql(), before); assert.deepEqual(recent(marker, '/api/parent/challenge'), []); assert.deepEqual(recent(marker, '/api/action'), []);
-    const text = await review(marker, before); assert.match(text, /确认加11分/); assert.match(text, /完整读完故事并主动分享/);
+    const text = await review(marker, before); assert.match(text, /\+11分/); assert.match(text, /完整读完故事并主动分享/);
     await Q.shot(page, 'voice-award-review'); await confirm({ keyboard: true }); await finish(PIN, false, true);
     const after = await sql(); assert.equal(M.totals(after.state).earned, M.totals(before.state).earned + 11);
     assert.equal(recent(marker, '/api/action').filter(call => call.action && call.action.type === 'points.add').length, 1);
@@ -505,16 +502,14 @@ async function retry() {
 }
 async function balance() {
   async function wallet(earned, available) {
-    await Q.home(page);
-    await B.homeView(page, 'companion');
+    await Q.pointsHome(page);
     assert.equal(await page.$eval('[data-testid="earned-points"]', node => Number(node.textContent)), earned);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), available);
-    assert.match(await page.$eval('.credit-score', node => node.getAttribute('aria-label')), new RegExp('历史总积分' + earned + '，可兑换积分' + available));
-    assert.equal(await page.$eval(a('add-points'), node => node.textContent.trim()), '立即加分');
+    assert.match(await page.$eval('.points-wallet ' + a('records'), node => node.getAttribute('aria-label')), new RegExp('历史总积分' + earned + '，可兑换积分' + available));
+    assert.equal(await page.$eval(a('add-points'), node => node.textContent.trim()), '加分');
   }
   await Q.check('An optional blank reason saves once with a template, survives reload, and has an honest empty-history label', async () => {
     await wallet(0, 0);
-    await B.homeView(page, 'points');
     const before = await sql(), marker = env.calls.length;
     await openCustom({ name: '合成喂猫', points: 20, reason: '' });
     await click(page, '#editor-form [name="saveAsTemplate"]');
@@ -549,7 +544,7 @@ async function balance() {
     assert.match(row, /合成喂猫/); assert.match(row, /未填写原因/); assert.doesNotMatch(row, /礼品/);
     await Q.shot(page, 'empty-reason-ledger');
   });
-  await Q.check('Redeeming the full balance lowers only redeemable points; historical growth and the Three.js treasury remain', async () => {
+  await Q.check('Redeeming the full balance lowers only redeemable points and preserves the historical award', async () => {
     await wallet(20, 20);
     await click(page, a('jump-rewards')); await click(page, a('redeem', 'ui-gift')); await click(page, save); await Q.settled(page);
     await Q.home(page); await click(page, a('jump-rewards'));
@@ -558,9 +553,10 @@ async function balance() {
     await page.waitForSelector('#parent-form [name="answer"]'); await finish();
     await wallet(20, 0);
     assert.deepEqual(M.totals((await sql()).state), { earned: 20, spent: 20, available: 0 });
-    await page.waitForFunction(() => { const image = document.querySelector('[data-credit-scene]'); return image && image.complete && image.naturalWidth > 0; });
+    assert.match(await page.$eval('.points-recent-list', node => node.textContent), /合成喂猫/);
     await Q.shot(page, 'historical-total-after-full-redemption');
-    await click(page, a('choose-point', 'ui-common')); await B.fillForm(page, { reason: '' });
+    await click(page, a('choose-point', 'ui-common')); await click(page, '.sheet-footer ' + a('parent-cancel'));
+    await B.fillForm(page, { reason: '' });
     await review(env.calls.length, await sql()); await confirm(); await finish();
     await wallet(25, 5);
     assert.equal((await sql()).state.points.at(-1).reason, '', 'a preset reason is optional on each award');

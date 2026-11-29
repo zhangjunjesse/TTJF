@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f1f2e9">
+  <title>伙伴游戏运营 · 小小向前</title>
+  <link rel="stylesheet" href="/operator-partner-games.css">
+  <script src="/operator-partner-games.js" defer></script>
+</head>
+<body>
+  <main class="operator-shell">
+    <header class="operator-header">
+      <div><p class="eyebrow">小小向前 · 运营</p><h1>伙伴游戏</h1></div>
+      <a class="back-link" href="/">返回家庭首页</a>
+    </header>
+    <p id="operator-account" class="account"></p>
+    <p id="operator-status" class="status" role="status" aria-live="polite">正在核对运营权限…</p>
+    <section id="operator-controls" hidden>
+      <div class="current"><span>当前开放</span><strong id="current-game"></strong></div>
+      <form id="game-form" hidden>
+        <fieldset id="game-options" disabled><legend>选择开放的游戏</legend><div id="game-list" class="game-list"></div></fieldset>
+        <div class="save-row"><button type="button" id="preview-game" aria-expanded="false" aria-controls="game-preview" disabled>预览所选游戏</button><button id="save-game" class="primary" type="submit" disabled>保存运营设置</button></div>
+      </form>
+    </section>
+    <section id="game-preview" class="preview" hidden aria-labelledby="preview-title">
+      <div class="preview-heading"><h2 id="preview-title" tabindex="-1">游戏预览</h2><button id="close-preview" type="button">关闭预览</button></div>
+      <div id="preview-frame"></div>
+    </section>
+    <p id="operator-retry" hidden><button id="reload-settings" type="button">重新读取</button></p>
+    <noscript><p>请启用 JavaScript 后管理游戏。</p></noscript>
+  </main>
+</body>
+</html>

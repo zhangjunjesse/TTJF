@@ -152,6 +152,10 @@ docker compose --env-file .env.saas.production -f compose.production.yml up -d
 
 Compose 强制库路径为 `/app/data/ttjf.sqlite`，端口默认只发布到主机 `127.0.0.1:4180`。容器恢复后需要通过 Compose override 把 `environment.SQLITE_FILE` 改为同一持久卷内的恢复文件路径；仅修改 `.env.saas.production` 的同名变量不会覆盖 Compose 的强制值。桥接代理地址配置要与实际入口一致，生产镜像应固定经过审查的摘要。本轮未运行容器，不能把模板存在或配置语法检查称作部署通过。
 
+## 伙伴游戏运营
+
+在运行配置中用 `PARTNER_GAME_OPERATOR_EMAILS` 指定已验证账号的邮箱，多个邮箱用逗号分隔。重启服务后，这些账号可登录同站点的 `/operator/partner-games` 查看、预览和选择已打包的游戏。空目录时家庭页显示暂无开放游戏。家庭所有者需要单独取得运营权限。
+
 ## 原有业务及运维边界
 
 - 家庭日固定上海；浏览器设备时区不改变兑换日与积分日期。作物按经过时长成熟。

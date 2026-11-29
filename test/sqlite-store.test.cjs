@@ -242,7 +242,7 @@ test('SQLite UUID comparisons, foreign keys and unique identities preserve case-
 test('SQLite migrations are queued/idempotent, preserve supplied databases and refuse unrelated schemas', async t => {
   const f = fixture(t), database = await f.open();
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }]);
   const supplied = await f.store({ database });
   await supplied.close();
   assert.equal((await database.query('SELECT 1 AS value')).rows[0].value, 1);
@@ -251,7 +251,7 @@ test('SQLite migrations are queued/idempotent, preserve supplied databases and r
   await other.exec('CREATE TABLE unrelated(value TEXT) STRICT;');
   await assert.rejects(migrate(other), /another schema/);
   assert.deepEqual((await other.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows, [{ name: 'unrelated' }]);
-  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(6)');
+  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(7)');
   await assert.rejects(migrate(database), /unsupported/);
 });
 
@@ -281,7 +281,7 @@ test('SQLite version 3 upgrades to current schema without changing existing acco
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual((await database.query('SELECT * FROM saas_users')).rows, accounts);
   assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, families);
   assert.deepEqual((await database.query('SELECT * FROM saas_parent_devices')).rows, []);
@@ -313,7 +313,7 @@ test('SQLite version 4 gains photos while retaining the existing family, session
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6]);
   for (let index = 0; index < tables.length; index++) {
     assert.deepEqual((await database.query('SELECT * FROM ' + tables[index])).rows, before[index], tables[index] + ' survives the upgrade');
   }
@@ -327,6 +327,26 @@ test('SQLite version 4 gains photos while retaining the existing family, session
   assert.deepEqual((await database.query('SELECT * FROM saas_award_photo_discards')).rows, []);
   await database.exec('DROP TABLE saas_award_photo_discards');
   await assert.rejects(assertDatabaseSchema(database, { allowOlder: true }), /missing or incomplete/, 'v5 must contain its cancellation table');
+});
+
+test('SQLite version 5 gains only an empty partner selection and preserves existing photos and family state', async t => {
+  const f = fixture(t), database = await f.open();
+  for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql']) {
+    await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+  }
+  const existing = await family(database);
+  const photoId = crypto.randomUUID(), bytes = Buffer.alloc(32, 12);
+  await database.query('INSERT INTO saas_award_photos(family_id,id,uploaded_by,data,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6)',
+    [existing.id, photoId, existing.owner, bytes, AT, AFTER]);
+  const before = (await database.query('SELECT * FROM saas_families')).rows;
+  const photos = (await database.query('SELECT * FROM saas_award_photos')).rows;
+  await assertDatabaseSchema(database, { allowOlder: true });
+  await migrate(database);
+  assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, before);
+  assert.deepEqual((await database.query('SELECT * FROM saas_award_photos')).rows, photos);
+  assert.deepEqual((await database.query("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'saas_partner_*'")).rows,
+    [{ name: 'saas_partner_game_settings' }]);
+  assert.deepEqual((await database.query('SELECT * FROM saas_partner_game_settings')).rows, []);
 });
 
 test('SQLite uses DELETE journaling, FULL synchronization, foreign keys and a bounded busy wait', async t => {

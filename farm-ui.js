@@ -331,6 +331,7 @@
   function dispose() { releaseScene(); navigationSnapshot = null; restoreNavigation = false; focusKey = ''; pendingFocus = null; lighting = 'day'; previewStage = null; companionKey = ''; }
   root.FamilyFarmUI = { setup: function (adapter) { host = adapter; }, home: home, panel: panel, handle: handle, beforeRender: beforeRender, afterRender: afterRender, tick: tick, react: react, complete: complete, releaseScene: releaseScene, dispose: dispose, status: status, diagnostics: function () { return { visible: visible, mode: activeMode, previewStage: previewStage, sceneState: sceneState, sceneError: sceneError, renderer: controller && controller.diagnostics ? controller.diagnostics() : null }; } };
   root.FamilyFarmUI.dragonPortrait = dragonPortrait;
+  root.FamilyFarmUI.companionTools = companionTools;
   document.addEventListener('visibilitychange', function () { if (controller) controller.pause(document.hidden || !visible || !scopeReady()); });
   root.addEventListener('pagehide', function () { if (controller) controller.pause(true); });
   root.addEventListener('pageshow', function () { if (host) afterRender(); });
