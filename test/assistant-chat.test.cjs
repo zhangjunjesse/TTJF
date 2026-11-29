@@ -281,6 +281,140 @@ test('redemption drafts clarify conflicting amounts, ambiguous names and missing
   }
   assert.deepEqual((await local().chat('申请兑换书',state,now)).action,{type:'redemption.request',payload:{rewardId:'reward-plain-book'}});
 });
+
+function recordedGiftTurn(text, result, committed = false) {
+  return [
+    {role:'user',text},
+    {role:'assistant',text:result.summary || result.question || result.answer,result,...(committed ? {committed:true} : {})}
+  ];
+}
+
+function assertGiftPriceQuestion(result, name) {
+  assert.deepEqual(types(result), [], JSON.stringify(result));
+  assert.ok(result.question?.includes(name), JSON.stringify(result));
+  assert.match(result.question, /价格|单价|定价|几分|多少.*分/);
+}
+
+function assertGiftSetting(result, name, points) {
+  assert.equal(result.kind, 'action', JSON.stringify(result));
+  assert.equal(result.action.type, 'reward.save');
+  assert.equal(result.action.payload.reward.name, name);
+  assert.equal(result.action.payload.reward.points, points);
+}
+
+for (const [mode, serviceFor] of [['local', local], ['connected', tools]]) {
+  test('gift dialogue ('+mode+'): a quoted exchange still offers the exact unlisted ruler set after a catalog miss', async () => {
+    const state = M.apply(seed(), {id:'short-ruler',type:'reward.save',reward:{name:'尺子',points:2}}, now);
+    const before = JSON.stringify(state);
+    const service = serviceFor([['draft_reward',{name:'尺子套装',points:5}]]);
+    const first = '兑换尺子套装扣5分。', retry = '5分兑换尺子套装。';
+    const action = {type:'reward.redeem',payload:{rewardName:'尺子套装',quantity:1,expectedPoints:5}};
+    const card = await service.chat(first, state, now);
+    assert.deepEqual(card.action, action);
+    const oldReply = {kind:'clarify',question:'没有找到尺子套装，请先添加礼品。'};
+    const recovered = await service.chat(retry, state, now, {messages:recordedGiftTurn(first, oldReply)});
+    assert.deepEqual(recovered.action, action, JSON.stringify(recovered));
+    const repeated = await service.chat(retry, state, now, {messages:recordedGiftTurn(first, card),draft:card});
+    if (repeated.kind === 'answer') assert.match(repeated.answer, /核对|确认|卡片/);
+    else assert.deepEqual(repeated.action, action, JSON.stringify(repeated));
+    assert.equal(JSON.stringify(state), before);
+  });
+
+  test('gift dialogue ('+mode+'): explicitly listing the ruler set uses its own preceding quote without spending points', async () => {
+    const state = seed(), before = JSON.stringify(state);
+    const service = serviceFor([['draft_direct_redemption',{rewardName:'尺子套装',quantity:1,totalPoints:5}]]);
+    const priced = '5分兑换尺子套装。';
+    const history = recordedGiftTurn(priced, {kind:'clarify',question:'礼品列表里没有尺子套装。'});
+    const listing = await service.chat('增加可兑换礼品，尺子套装。', state, now, {messages:history});
+    assertGiftSetting(listing, '尺子套装', 5);
+    const saved = M.apply(state, {id:'ruler-listing',type:listing.action.type,...listing.action.payload}, now);
+    assert.deepEqual(M.totals(saved), M.totals(state));
+    assert.deepEqual(saved.requests, state.requests);
+    assert.deepEqual(saved.redemptions, state.redemptions);
+    const different = await service.chat('增加兑换礼品书。', state, now, {messages:history});
+    assertGiftPriceQuestion(different, '书');
+    assert.equal(JSON.stringify(state), before);
+  });
+
+  test('gift dialogue ('+mode+'): a catalog exchange offers an application, and 申请兑换 returns its card or receipt', async () => {
+    const state = M.apply(seed(), {id:'ruler-set',type:'reward.save',reward:{name:'尺子套装',points:5}}, now);
+    const before = JSON.stringify(state);
+    const service = serviceFor([['read_rewards',{rewardId:'reward-ruler-set'}]]);
+    const ask = '兑换尺子套装。', apply = '申请兑换';
+    const expected = {type:'redemption.request',payload:{rewardId:'reward-ruler-set'}};
+    const card = await service.chat(ask, state, now);
+    assert.deepEqual(card.action, expected, JSON.stringify(card));
+    const eligibility = T.executeTool('read_rewards', {rewardId:'reward-ruler-set'}, state, now);
+    const fromOldReply = await service.chat(apply, state, now, {messages:recordedGiftTurn(ask, eligibility)});
+    assert.deepEqual(fromOldReply.action, expected);
+    const pending = await service.chat(apply, state, now, {messages:recordedGiftTurn(ask, card),draft:card});
+    assert.deepEqual(types(pending), []);
+    assert.match(pending.answer, /核对|确认|卡片/);
+    const requested = M.apply(state, {id:'ruler-request',type:card.action.type,...card.action.payload}, now);
+    const receipt = await service.chat(apply, requested, now, {messages:recordedGiftTurn(ask, card, true)});
+    assert.deepEqual(types(receipt), []);
+    assert.match(receipt.answer, /已.*(申请|提交|办理)|申请.*已/);
+    assert.equal(requested.requests.filter(row => row.rewardId === 'reward-ruler-set').length, 1);
+    assert.deepEqual(M.totals(requested), M.totals(state));
+    assert.equal(JSON.stringify(state), before);
+  });
+
+  test('gift dialogue ('+mode+'): asking for the book price and then explicitly adding it only prepares a catalog item', async () => {
+    const service = serviceFor([['draft_direct_redemption',{rewardName:'礼品书',quantity:1,totalPoints:1}]]);
+    const state = seed(), before = JSON.stringify(state);
+    const exchange = '兑换礼品书。', add = '增加兑换礼品书。';
+    const price = await service.chat(exchange, state, now);
+    assertGiftPriceQuestion(price, '书');
+    assert.doesNotMatch(price.question, /[「“"]礼品书[」”"]/);
+    const messages = recordedGiftTurn(exchange, price);
+    const second = await service.chat(add, state, now, {messages});
+    assertGiftPriceQuestion(second, '书');
+    const listing = await service.chat('1积分一本', state, now, {messages:[...messages,...recordedGiftTurn(add, second)]});
+    assertGiftSetting(listing, '书', 1);
+    const saved = M.apply(state, {id:'book-listing',type:listing.action.type,...listing.action.payload}, now);
+    assert.deepEqual(M.totals(saved), M.totals(state));
+    assert.deepEqual(saved.requests, state.requests);
+    assert.deepEqual(saved.redemptions, state.redemptions);
+    assert.equal(JSON.stringify(state), before);
+  });
+
+  test('gift dialogue ('+mode+'): the eraser price statement is a catalog setting, while asking about it spends nothing', async () => {
+    const service = serviceFor([['draft_direct_redemption',{rewardName:'橡皮擦',quantity:1,totalPoints:1}]]);
+    const state = seed(), before = JSON.stringify(state);
+    const result = await service.chat('1分可以换一个橡皮擦。', state, now);
+    assertGiftSetting(result, '橡皮擦', 1);
+    const catalog = M.apply(state, {id:'eraser-listing',type:result.action.type,...result.action.payload}, now);
+    const inquiry = await service.chat('1分可以换一个橡皮擦吗？', catalog, now);
+    assert.deepEqual(types(inquiry), []);
+    assert.equal(inquiry.query?.type, 'rewards');
+    assert.deepEqual(inquiry.data.rows.map(row => [row.name,row.points,row.allowed]), [['橡皮擦',1,true]]);
+    for (const text of ['5分兑换尺子套装吗？','不要用5分兑换尺子套装。']) {
+      assert.deepEqual(types(await service.chat(text, state, now)), [], text);
+    }
+    assert.equal(JSON.stringify(state), before);
+  });
+
+  test('gift dialogue ('+mode+'): applying after a two-book quote keeps the same two-point purchase', async () => {
+    const state = M.apply(seed(), {id:'book',type:'reward.save',reward:{name:'书',points:1}}, now);
+    const before = JSON.stringify(state);
+    const service = serviceFor([['draft_redemption_request',{rewardId:'reward-book'}]]);
+    const ask = '兑换书两本，减2分。';
+    const card = await service.chat(ask, state, now);
+    assert.deepEqual(card.action, {type:'reward.redeem',payload:{rewardId:'reward-book',quantity:2,expectedPoints:2}});
+    const pending = await service.chat('申请', state, now, {messages:recordedGiftTurn(ask, card),draft:card});
+    assert.deepEqual(types(pending), []);
+    assert.match(pending.answer, /核对|确认|卡片/);
+    const paid = M.apply(state, {id:'two-books',type:card.action.type,...card.action.payload}, now);
+    const purchases = paid.redemptions.filter(row => row.rewardId === 'reward-book');
+    assert.deepEqual(purchases.map(row => [row.quantity,row.points]), [[2,2]]);
+    assert.equal(M.totals(paid).available, M.totals(state).available - 2);
+    const receipt = await service.chat('申请', paid, now, {messages:recordedGiftTurn(ask, card, true)});
+    assert.deepEqual(types(receipt), []);
+    assert.match(receipt.answer, /已.*(兑换|办理)/);
+    assert.equal(JSON.stringify(state), before);
+  });
+}
+
 test('model redemption tools resolve a complete reward name, quantity and quoted total against the catalog',async()=>{
   const state=M.apply(seed(),{id:'paper-book',type:'reward.save',reward:{name:'书',points:1}},now);
   const run=args=>tools([['draft_direct_redemption',args]]).chat('按刚刚说的办法办理',state,now);

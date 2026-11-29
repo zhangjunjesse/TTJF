@@ -185,6 +185,55 @@ test('assistant direct redemption creates a gift and spends its batch total in o
   assert.equal(changed.body.code, 'ACTION_ID_REUSED');
 });
 
+test('a gift price reply completes the original redemption and confirmation can be retried without spending again', async t => {
+  const { createAssistantService } = require('../assistant-service.cjs');
+  const readRewards = { id: 'eligibility', type: 'function', function: { name: 'read_rewards', arguments: '{}' } };
+  const assistantService = createAssistantService({ apiKey: 'test-only', chatEnabled: true, fetch: async () =>
+    Response.json({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [readRewards] } }] }) });
+  const f = await H.fixture(t, { assistantService });
+  const owner = await H.family(f, await H.register(f, 'chat-gift-price@example.test'));
+  const setup = await H.setup(f, owner, 'math');
+  const credit = H.credit('fund-gift-price', 3);
+  const funded = await H.request(f.server, 'POST', '/api/action', { revision: setup.body.revision, action: credit,
+    grant: await H.grant(f, owner, credit, setup.body.revision) }, owner);
+  assert.equal(funded.status, 200);
+  const ledger = async () => (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
+  const { generation } = (await read(f, owner)).body;
+
+  const asked = await turn(f, owner, generation, '兑换礼品书。');
+  assert.equal(asked.status, 200);
+  assert.equal(asked.body.draft, undefined);
+  const question = asked.body.messages.at(-1).text;
+  assert.match(question, /书/);
+  assert.match(question, /价格|单价|多少分|多少积分|几分/);
+
+  const priced = await turn(f, owner, generation, '1积分一本');
+  assert.equal(priced.status, 200);
+  assert.ok(priced.body.draft, priced.body.messages.at(-1).text);
+  const body = command(priced.body.draft);
+  assert.equal(body.action.type, 'reward.redeem');
+  assert.equal(body.action.rewardName, '书');
+  assert.equal(body.action.quantity ?? 1, 1);
+  assert.equal(body.action.expectedPoints, 1);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', body, owner)).status, 403);
+  assert.deepEqual(await ledger(), funded.body);
+
+  const applied = await H.request(f.server, 'POST', '/api/action', { ...body, grant: await grant(f, owner, body) }, owner);
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  assert.equal(applied.body.revision, funded.body.revision + 1);
+  const { rewards, redemptions } = applied.body.state;
+  assert.deepEqual(rewards.map(row => [row.name, row.points]), [['书', 1]]);
+  assert.deepEqual(redemptions.map(row => [row.rewardId, row.points]), [[rewards[0].id, 1]]);
+  assert.deepEqual(M.totals(applied.body.state), { earned: 3, spent: 1, available: 2 });
+  const receipt = (await read(f, owner)).body.messages.at(-1);
+  assert.equal(receipt.committed, true);
+  assert.equal(receipt.result.receipt.record.id, redemptions[0].id);
+
+  const replay = await H.request(f.server, 'POST', '/api/action', body, owner);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await ledger(), applied.body);
+});
+
 test('assistant committed receipt snapshots every supported action from the submitted target and persisted values', async t => {
   let proposal;
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });
