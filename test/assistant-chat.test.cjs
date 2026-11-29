@@ -84,14 +84,30 @@ test('award and template drafts accept active household categories, a deliberate
   assert.equal(JSON.stringify(state),before);
 });
 
+test('a stated award or rule and the parent’s explicit category survive a conflicting model suggestion',async()=>{
+  const state=seed();
+  const service=tools([['draft_award',{name:'跳绳',points:4,categoryId:'exercise'}]]);
+  for (const [label,id] of [['学习','study'],['未分类','']]) {
+    const draft=await service.chat('今天阅读加3分，分类是'+label,state,now);
+    assert.deepEqual(draft.action,{type:'points.add',payload:{name:'阅读',points:3,categoryId:id}});
+  }
+  const rule=await service.chat('以后阅读每次加5分，归入学习',state,now);
+  assert.equal(rule.action.type,'pointItem.save');
+  assert.equal(rule.action.payload.item.points,5);
+  assert.equal(rule.action.payload.item.categoryId,'study');
+  const unknown=await service.chat('今天阅读加3分，归入还未创建的分类',state,now);
+  assert.equal(unknown.kind,'clarify');
+});
+
 test('the model sees bounded active category choices and a mentioned custom category beyond the limit',async()=>{
   const state=seed();
   state.pointCategories=Array.from({length:20},(_,i)=>({id:'category-'+i,name:'活动第'+i+'项',archived:i===0}));
-  await tools([['draft_award',{name:'合作',points:3,categoryId:'category-19'}]],(_url,_options,request)=>{
+  const result=await tools([['draft_award',{name:'合作',points:3,categoryId:'category-19'}]],(_url,_options,request)=>{
     const categories=JSON.parse(request.messages[1].content).context.pointCategories;
     assert.ok(categories.length<=12); assert.ok(categories.some(row=>row.id==='category-19'));
     assert.ok(categories.every(row=>row.id!=='category-0' && Object.keys(row).sort().join(',')==='id,name'));
-  }).chat('合作加3分，归入活动第19项',state,now);
+  }).chat('合作加3分，参考活动第19项',state,now);
+  assert.equal(result.source,'model');
   await tools([['read_balance',{}]],(_url,_options,request)=>{
     assert.deepEqual(JSON.parse(request.messages[1].content).context.pointCategories,[]);
   }).chat('余额还有多少',state,now);

@@ -168,18 +168,21 @@ function localAwardNotation(text,state,now) {
   const score=amount[2].replace(/[０-９]/g,char=>String.fromCharCode(char.charCodeAt(0)-0xFEE0));
   return T.executeTool('draft_award',{name:behavior,points:T.numericValues(score+'分')[0]},state,now);
 }
+function withPointCategory(original,categoryId,state,now) {
+  const type=original?.kind==='form' && original.form==='pointItem'?'pointItem.save':original?.action?.type;
+  if (type!=='points.add' && type!=='pointItem.save') return null;
+  if (categoryId===null) return T.clarify('请选择当前家庭启用的积分分类，或选未分类。');
+  const fields=original.fields || original.action.payload.item || original.action.payload;
+  const edited={...fields,categoryId};
+  return T.normalizeAction({type,payload:type==='pointItem.save'?{item:edited}:edited},state,now);
+}
 function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
   const selection=A.pointCategoryClause(text,state);
   if (selection) {
     const original=selection.text?localSingle(selection.text,state,now,options):T.activeDraft(options);
-    const type=original && (original.kind==='form'?'pointItem.save':original.action?.type);
-    if (type==='points.add' || type==='pointItem.save') {
-      if (selection.categoryId===null) return T.clarify('请选择当前家庭启用的积分分类，或选未分类。');
-      const fields=original.fields || original.action.payload.item || original.action.payload;
-      const edited={...fields,categoryId:selection.categoryId};
-      return T.normalizeAction({type,payload:type==='pointItem.save'?{item:edited}:edited},state,now);
-    }
+    const result=withPointCategory(original,selection.categoryId,state,now);
+    if (result) return result;
     if (!selection.text) return T.clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
   }
   const period=T.periodFromText(text);
@@ -264,9 +267,12 @@ function localSingle(text,state,now,options={}) {
   }
   return {kind:'clarify',question:result.question && !/当前是本地指令演示/.test(result.question)?result.question:'可以帮你查积分、设置常用行为、整理本次加分、核对礼品或提醒。请说具体想做什么。'};
 }
-function localChat(text,state,now,options={}) {
+function instructionParts(text) {
   const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
-  const parts=sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
+  return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
+}
+function localChat(text,state,now,options={}) {
+  const parts=instructionParts(text);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
   return T.deferFollowups(T.joinSteps(parts.map(part=>localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,text:part}))),text);
 }
@@ -288,9 +294,14 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const categoryQuery=T.categoryQueryFromText(text,state);
     if (categoryQuery) return T.fitResult(tagged(T.queryResult(categoryQuery,state,now),'local'),state,now);
     const categoryEdit=A.pointCategoryClause(text,state);
-    if (categoryEdit && !categoryEdit.text) {
+    const singleCategoryEdit=categoryEdit && instructionParts(text).length===1;
+    if (singleCategoryEdit) {
       const prior=draftState(options.draft,options.draftStatus);
-      return tagged(localSingle(text,state,now,{...options,draft:prior.draft}),'local');
+      const localOptions={...options,draft:prior.draft,draftStatus:prior.status};
+      if (!categoryEdit.text) return tagged(localSingle(text,state,now,localOptions),'local');
+      const requested=localSingle(categoryEdit.text,state,now,localOptions);
+      const selected=withPointCategory(requested,categoryEdit.categoryId,state,now);
+      if (selected) return T.fitResult(tagged(selected,'local'),state,now);
     }
     if (enabled && !apiKey) throw new Error('ASSISTANT_UNAVAILABLE');
     if (!enabled) {
@@ -325,7 +336,11 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          return T.executeTool(call.function.name,args,state,now);
+          const step=T.executeTool(call.function.name,args,state,now);
+          if (singleCategoryEdit && message.tool_calls.length===1) {
+            return withPointCategory(step,categoryEdit.categoryId,state,now) || step;
+          }
+          return step;
         });
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
