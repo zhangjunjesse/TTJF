@@ -59,6 +59,10 @@
               "type": "string",
               "maxLength": 120
             },
+            "exactBehavior": {
+              "type": "boolean",
+              "description": "家长指明具体行为的完整名称时，随 behavior 传 true，仅统计同名流水及同名模板的历史流水。按关键词查看相关行为时省略。"
+            },
             "categoryId": {
               "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
               "description": "指定一个当前家庭的积分分类，仅返回列入该分类的加分。未分类（含旧记录）用空字符串。"
@@ -98,6 +102,10 @@
             "behavior": {
               "type": "string",
               "maxLength": 120
+            },
+            "exactBehavior": {
+              "type": "boolean",
+              "description": "家长指明具体行为的完整名称时，随 behavior 传 true，仅统计同名流水及同名模板的历史流水。按关键词查看相关行为时省略。"
             },
             "after": {
               "type": "array",

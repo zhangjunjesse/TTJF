@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../model.js');
+const {queryResult} = require('../assistant-tools.cjs');
 const {createAssistantService} = require('../assistant-service.cjs');
 
 const now = new Date('2026-11-25T08:00:00Z');
@@ -37,7 +38,8 @@ for (const [text, behavior, points] of [
   test('行为积分只统计该行为 · '+text, async () => {
     const state = family(), before = structuredClone(state);
     const period = text.startsWith('本周') ? 'week' : 'last7';
-    for (const service of [local, connected('read_week_summary',{period,behavior})]) {
+    const categoryId = behavior === '运动' ? 'exercise' : 'study';
+    for (const service of [local, connected('read_category_trends',{period,categoryId})]) {
       const result = await service.chat(text,state,now);
       assert.equal(result.kind,'answer');
       assert.equal(result.data.earned,points,result.answer);
@@ -47,9 +49,9 @@ for (const [text, behavior, points] of [
   });
 }
 
-test('询问合适的分值时读取常用行为，而非分类总分或余额', async () => {
+test('询问合适的分值时读取常用行为规则', async () => {
   const state = family(), before = structuredClone(state);
-  for (const service of [local, connected('read_guidance',{topic:'points',behavior:'运动'})]) {
+  for (const service of [local, connected('read_category_trends',{categoryId:'exercise'})]) {
     const result = await service.chat('运动该给多少积分合适',state,now);
     assert.equal(result.query?.type,'guidance',result.answer);
     assert.deepEqual(result.data.rows.map(row => [row.name,row.points]),[['运动',7]]);
@@ -57,28 +59,50 @@ test('询问合适的分值时读取常用行为，而非分类总分或余额',
   assert.deepEqual(state,before);
 });
 
-// A category question is answered from the ledger before the provider can offer an award.
 const wrongTool = connected('draft_award',{name:'额外奖励',points:88});
+
+test('具体行为排除名称相近的其他行为，仍统计旧模板流水', async () => {
+  const state = family();
+  state.points.push(
+    {id:'sports-day',name:'运动会',categoryId:'exercise',points:19,at:now.toISOString()},
+    {id:'study',name:'学习',categoryId:'study',points:10,at:now.toISOString()},
+    {id:'vocabulary',name:'学习英语单词',categoryId:'study',points:23,at:now.toISOString()},
+    {id:'japanese',name:'学习日语',categoryId:'study',points:4,at:now.toISOString()},
+    {id:'old-template',itemId:'move',name:'以前的名称',points:2,at:now.toISOString()}
+  );
+  for (const [text,points] of [['本周学习英语加了几分',3],['本周学习日语加了几分',4],['运动这个行为加了几分？',7],['今天运动这个行为的积分流水',2]]) {
+    const result = await wrongTool.chat(text,state,now);
+    assert.equal(result.data?.earned,points,result.answer);
+    assert.equal(queryResult(result.query,state,now).data.earned,points);
+  }
+  const related = await connected('read_ledger',{period:'week',behavior:'运动'}).chat('帮我看看这些相关记录',state,now);
+  assert.equal(related.data.earned,26);
+});
 
 test('“对比”放在“上周”前后都查询同一个上海自然周', async () => {
   const state = family(), before = structuredClone(state);
-  for (const text of ['对比上周学习和运动的积分','上周学习和运动的积分对比']) {
+  for (const text of ['对比上周学习和运动的积分','上周学习和运动的积分对比','请帮我对比一下上周学习和运动的积分']) {
     const result = await wrongTool.chat(text,state,now);
     assert.equal(result.kind,'answer',text);
     assert.deepEqual([result.data.from,result.data.to],['2026-11-16','2026-11-22'],result.answer);
     assert.deepEqual(result.data.rows.map(row => [row.name,row.points]),[['学习',8],['运动',11]]);
   }
-  const change = await wrongTool.chat('学习比上周进步了吗',state,now);
-  assert.deepEqual([change.data.from,change.data.to,change.data.previousFrom,change.data.previousTo],
-    ['2026-11-23','2026-11-25','2026-11-16','2026-11-18']);
+  for (const text of ['学习比上周进步了吗','这周学习和上周相比积分怎么样']) {
+    const change = await wrongTool.chat(text,state,now);
+    assert.deepEqual([change.data?.from,change.data?.to,change.data?.previousFrom,change.data?.previousTo],
+      ['2026-11-23','2026-11-25','2026-11-16','2026-11-18'],text);
+  }
   assert.deepEqual(state,before);
 });
 
 for (const [text,unknown] of [
   ['最近太空学习类积分怎么样','太空学习'],
+  ['最近太空学习类总积分多少','太空学习'],
   ['太空学习类的积分明细','太空学习'],
+  ['太空学习类最近三笔加分记录','太空学习'],
   ['昨天学习和美术这两个分类各得了多少分','美术'],
   ['学习和美术各得了多少分','美术'],
+  ['学习类的积分和美术类的积分分别多少','美术'],
   ['昨天美术和学习各得了多少分','美术']
 ]) {
   test('找不到完整分类名就询问家长 · '+text, async () => {
@@ -98,7 +122,8 @@ test('家庭创建了近似名称后，以完整分类名查询和对比', async
     {id:'paint', name:'画星图', categoryId:'arts', points:9, at:now.toISOString()});
   for (const [text,expected] of [
     ['最近太空学习类积分怎么样',[['太空学习',13]]],
-    ['学习、太空学习和科学和美术分别多少分',[['学习',20],['太空学习',13],['科学和美术',9]]]
+    ['学习、太空学习和科学和美术分别多少分',[['学习',20],['太空学习',13],['科学和美术',9]]],
+    ['本周学习和太空学习两个分类各得了多少分',[['学习',20],['太空学习',13]]]
   ]) {
     const result = await wrongTool.chat(text,state,now);
     assert.deepEqual(result.data?.rows.map(row => [row.name,row.points]),expected,text);

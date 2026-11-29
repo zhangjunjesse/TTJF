@@ -196,7 +196,7 @@ function localSingle(text,state,now,options={}) {
   if (withoutGreeting!==text) return localSingle(withoutGreeting,state,now,{...options,text:withoutGreeting});
   const query=T.readQueryFromText(text,state); if (query) return T.queryResult(query,state,now);
   const correction=applyCorrection(text,state,now,options); if (correction) return correction;
-  if (/该(?:给|加|奖)|(?:给|加)几分|(?:给|加).*多少分.*(?:合适|好)|分值.*(?:建议|合适)/.test(text)) return T.executeTool('read_guidance',{topic:'points',behavior:text.slice(0,120)},state,now);
+  if (T.pointGuidanceFromText(text)) return T.executeTool('read_guidance',{topic:'points',behavior:text.slice(0,120)},state,now);
   if (weekGuidance) return T.executeTool('read_guidance',{topic:'week',...(period?{period}:{})},state,now);
   if (/七日|7日|七天|7天|最近一周|本周.*(?:小结|总结)|一周.*(?:小结|总结)/.test(text) && !/规则|每次|提醒/.test(text)) return T.executeTool('read_week_summary',{},state,now);
   if (/流水|积分记录|加分记录|消费记录|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return T.executeTool('read_ledger',{},state,now);

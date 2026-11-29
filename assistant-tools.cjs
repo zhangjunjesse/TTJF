@@ -55,12 +55,16 @@ function periodFromText(text) {
   if (/最近\s*(?:7|七)\s*(?:天|日)|过去\s*(?:7|七)\s*(?:天|日)|近七日|近7日|七日|7日|七天|7天|最近一周|近一周/.test(text)) return 'last7';
   return /本周|这周|本星期|这个星期/.test(text)?'week':'';
 }
+const behaviorQualifier=/这一?[个项]行为/;
+function pointGuidanceFromText(text) {
+  return /该(?:给|加|奖)|(?:给|加)几分|(?:给|加).*多少(?:个)?(?:积分|分).*(?:合适|好)|分值.*(?:建议|合适)/.test(text);
+}
 function behaviorFromText(text,state) {
-  const phrase=text.replace(/最近\s*(?:7|七)\s*(?:天|日)|过去\s*(?:7|七)\s*(?:天|日)|近七日|近7日|七日|7日|七天|7天|最近一周|近一周|本周|这周|本星期|这个星期/g,'')
+  const phrase=replaceCategoryPeriods(text,()=>'').replace(/七日|7日|七天|7天/g,'')
     .replace(/^(?:(?:那|请|帮我|看看|查看|查询|统计|查一下|看一下|我想知道|我想看)[，,\s]*)+/,'').replace(/[？?。！!\s]+$/,'');
   const match=/^(?:给)?(.*?)(?:一共|总共|累计)?(?:加了|获得了?|拿了|得了|奖励了?|加分|得分)(?:几分|多少(?:个)?积分|多少分)?$/.exec(phrase) || /^(.*?)(?:的)?(?:积分|加分)?(?:小结|总结|汇总|统计|流水|明细|记录)$/.exec(phrase);
   if (!match) return '';
-  let value=match[1].trim().replace(/(?:一共|总共|累计)$/,'');
+  const value=match[1].trim().replace(/(?:一共|总共|累计)$/,'').replace(/这一?[个项]行为(?:的)?$/,'').trim();
   if (state && value===state.childName || /^(?:我|他|她|孩子|宝宝|全部|总共|所有行为|积分|一共|总积分)?$/.test(value)) return '';
   return value.length<=120?value:'';
 }
@@ -73,7 +77,7 @@ function categoryMentions(text,state) {
     const match=choices.find(row=>text.startsWith(row.name,at));
     if (match) {
       matches.add(match);
-      remaining+=' ';
+      remaining+='\0'.repeat(match.name.length);
       at+=match.name.length;
     } else {
       remaining+=text[at++];
@@ -86,17 +90,18 @@ const categoryPeriods=[
   ['lastWeek',/上(?:一?个|一)?(?:星期|礼拜|周)/g],['week',/(?:本|这(?:一?个|一)?)(?:星期|礼拜|周)(?:至今|以来)?/g],
   ['lastMonth',/上(?:一?个|一)?月/g],['month',/(?:本|这(?:一?个|一)?)月(?:至今|以来)?/g]
 ];
+function replaceCategoryPeriods(text,replace) {
+  let rest=text.replace(/(?:最近的?|过去的?|近|比前)\s*([零〇一二两三四五六七八九十百\d０-９]+)\s*(天|日|周|个?星期|个?礼拜)/g,
+    (match,amount,unit)=>replace(match,numeralValue(amount.normalize('NFKC'))*(/天|日/.test(unit)?1:7)));
+  for (const [period,pattern] of categoryPeriods) {
+    rest=rest.replace(pattern,match=>replace(match,period));
+  }
+  return rest;
+}
 function categoryPeriodFromText(text) {
   const periods=new Set();
-  let rest=text.normalize('NFKC').replace(/(?:最近的?|过去的?|近|比前)\s*([零〇一二两三四五六七八九十百\d]+)\s*(天|日|周|个?星期|个?礼拜)/g,(_match,amount,unit)=>{
-    const days=numeralValue(amount)*(/天|日/.test(unit)?1:7);
-    periods.add(days);
-    return '@';
-  });
-  for (const [period,pattern] of categoryPeriods) {
-    rest=rest.replace(pattern,()=>{periods.add(period);return '@';});
-  }
-  const unsupported=/[年月日天周季旬]|星期|礼拜|学期|假期|小时|凌晨|早[上晨]|上午|下午|中午|傍晚|晚上|夜[间里]|[昨今明]晚|以来|以前|之前|之后|截至|截止|至今|历史累计|(?:所有|全部)时间|从@|[一二三四五六七八九十\d]号|\d[-/.]\d|[上下大]@|@\s*(?:[一二三四五六七\d初末底]|到|至)/.test(rest);
+  const rest=replaceCategoryPeriods(text.normalize('NFKC'),(_match,period)=>{periods.add(period);return '@';});
+  const unsupported=/[年月日天周季旬]|星期|礼拜|学期|假期|小时|凌晨|早[上晨]|上午|下午|中午|傍晚|晚上|夜[间里]|[昨今明]晚|以来|以前|之前|之后|截至|截止|至今|历史累计|(?:所有|全部)时间|从@|[一二三四五六七八九十\d]号|\d[-/.]\d|[上大]@|@\s*(?:[一二三四五六七\d初末底]|到|至)/.test(rest);
   if (unsupported) return null;
   if (!periods.size) return {period:'last7'};
   if (periods.size>1) {
@@ -109,8 +114,31 @@ function categoryPeriodFromText(text) {
   }
   const [value]=periods;
   if (typeof value==='number') return value>=1 && value<=365?{days:value}:null;
-  if (value==='lastWeek' && /比上周/.test(text)) return {period:'week'};
+  if (value==='lastWeek' && /(?<!对)比\s*上(?:一?个|一)?(?:星期|礼拜|周)/.test(text)) return {period:'week'};
   return {period:value};
+}
+function requestedCategoryNames(text,remaining) {
+  // Preserve offsets into the parent's wording, including dates and conjunctions inside household labels.
+  const syntax=replaceCategoryPeriods(remaining,match=>' '.repeat(match.length));
+  const separators=[...syntax.matchAll(/以及|和|与|跟|、/g)];
+  const prefix=/^(?:[\s“「]|请问?|帮我|麻烦|我想(?:知道|了解|看|查)|(?:我家|我们家)的?|看看|(?:查看|查询|查|看|列出|对比|比较)(?:一下|下)?|相比|(?:最新|最近|前)\s*[零〇一二两三四五六七八九十百\d]+\s*笔|最近|近期|的)+/;
+  const predicate=/分别|各(?:自)?(?=得|获|拿|加|有|多|几)|哪(?:个|些|种|一?类|几笔)|有(?:哪些|多少|几|没)|(?:最新|最近|前)\s*[零〇一二两三四五六七八九十百\d]+\s*笔|获得|加了|得了|拿了|总共|一共|合计|总积分|积分|加分|得分|笔数|次数|统计|趋势|增长|进步|表现|明细|流水|记录|逐笔|怎么样/;
+  const categorySuffix=/(?:[这那]?[两几零〇一二三四五六七八九十百\d]+(?:个|项|种)?)?(?:分类|类别|类)(?:的)?$/;
+  const labels=[];
+  let explicit=false;
+  let start=0;
+  for (const end of [...separators,{index:syntax.length,0:''}]) {
+    const part=syntax.slice(start,end.index), lead=part.match(prefix)?.[0].length || 0;
+    const subject=part.slice(lead).split(predicate,1)[0].trimEnd();
+    const qualified=categorySuffix.test(subject);
+    if (qualified) explicit=true;
+    if (separators.length || qualified) {
+      const label=subject.replace(categorySuffix,'').replace(/[\s”」的]+$/,'');
+      if (label && !/^(?:按|各个?|所有|全部|每个|哪个)$/.test(label)) labels.push(text.slice(start+lead,start+lead+label.length));
+    }
+    start=end.index+end[0].length;
+  }
+  return {labels,explicit};
 }
 function categoryRanking(text) {
   if (!/最多|最高|最快|最大|最明显|最频繁|哪(?:个|种|一?类).*?(?:多|高|快)/.test(text)) return '';
@@ -124,23 +152,36 @@ function categoryQueryFromText(text,state) {
   const asking=/多少|几(?:分|笔|次)|哪(?:个|些|种|一?类)|有没|是否|查询|查看|看看|查一下|列出|明细|流水|逐笔|统计|趋势|对比|最多|[吗呢？?]/.test(remaining);
   const giving=/(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子)?[\s，,:：]*[零〇一二两三四五六七八九十百\d０-９]+\s*(?:个)?(?:积分|分(?!钟)|份)|[+＋]\s*[零〇一二两三四五六七八九十百\d０-９]+\s*分/.test(remaining);
   if (giving || !asking && (numericValues(remaining.normalize('NFKC')).length || /记(?:一笔|一次|一下)|补记|登记|(?:按|给|替|帮我|请).*(?:加|记|奖).*分|(?:加分|记分)[。！!\s]*$/.test(remaining))) return null;
+  if (pointGuidanceFromText(remaining)) return matches.length?{type:'guidance',topic:'points',behavior:text.slice(0,120)}:null;
   const categoryQuery=/按分类|各(?:个|项)?分类|哪(?:个|些|种)分类|哪一?类.*(?:积分|加分|涨分|增长)|(?:分类|类别)(?:的)?(?:积分|统计|小结|趋势|对比|分析)|按(?:积分)?类别/.test(remaining);
-  const byCategory=/分类|类别|类的?(?:积分|加分)?(?:明细|记录|流水)/.test(remaining) || matches.some(row=>!row.id || row.name.endsWith('类') || text.includes(row.name+'类'));
+  const {labels:requested,explicit}=requestedCategoryNames(text,remaining);
+  const byCategory=explicit || /分类|类别|类的?(?:积分|加分)?(?:明细|记录|流水)/.test(remaining) || matches.some(row=>!row.id || row.name.endsWith('类') || text.includes(row.name+'类'));
   const records=byCategory && /记录/.test(remaining) || /(?:加分|积分)记录/.test(remaining);
   const details=/流水|明细|逐(?:笔|条)|哪几笔|具体哪|(?:最新|最近|前)\s*[零〇一二两三四五六七八九十百\d]+\s*笔/.test(remaining) ||
     records && !/统计|总共|多少|几笔|最多|增长|变化|对比|趋势/.test(remaining);
-  if (details) {
-    if (!byCategory) return null;
-    if (matches.length!==1) return {type:'clarification',question:'想查看哪个分类的加分明细？请说一个家庭分类名称，也可以说“未分类”。'};
+  const behavior=behaviorFromText(text,state);
+  const specificBehavior=behavior && matches.length && !byCategory && !requested.length && !matches.some(row=>row.name===behavior);
+  if (behaviorQualifier.test(remaining) || specificBehavior) {
+    const recorded=behavior && (state.points.some(row=>row.name===behavior) || state.pointItems.some(row=>row.name===behavior));
+    if (!recorded) return null;
+    const range=categoryPeriodFromText(text.replace(behavior,' '));
+    if (!range) return {type:'clarification',question:'想查这个行为在哪几天的加分？请说一个支持的时段，或最近多少天。'};
+    const filter={...range,behavior,exactBehavior:true};
+    if (details) return {type:'ledger',...filter};
+    return ['week','last7'].includes(range.period)?{type:'week',...filter}:{type:'ledger',...filter,summaryOnly:true};
   }
+  if (details && !byCategory) return null;
   const trend=/进步|退步|增长|涨|变化|增加|减少|对比|表现|趋势|比(?:上周|前|过去|以前)|上升|下降/.test(remaining);
   const read=/积分|加分|多少分|几分|几笔|多少笔|统计|小结|得分|鼓励/.test(remaining);
   const named=/([^，,。？?\s]+?)类(?:别)?(?:的)?(?:积分|加分|统计|趋势)/.exec(text);
   const asksForRecords=asking || /最近|近期|近[零〇一二两三四五六七八九十百\d]+[日天]|过去|以前|周|星期|礼拜|[年月日天季]|记录|我们家|我家|了没|怎么样/.test(remaining);
-  if (!details && !categoryQuery && !(matches.length && asksForRecords && (trend || read)) && !named) return null;
+  if (!details && !categoryQuery && !((matches.length || requested.length && byCategory) && asksForRecords && (trend || read)) && !named) return null;
   const period=categoryPeriodFromText(remaining);
   if (!period) return {type:'clarification',question:'这个时间范围暂时无法按分类统计。想看今天、昨天、前天、本周、上周、本月、上个月，还是最近 1 到 365 天？'};
+  const missing=requested.find(name=>!matches.some(row=>row.name===name));
+  if (missing) return {type:'clarification',question:'当前家庭没有名为“'+missing+'”的积分分类。想查看哪个分类？'};
   if (details) {
+    if (matches.length!==1) return {type:'clarification',question:'想查看哪个分类的加分明细？请说一个家庭分类名称，也可以说“未分类”。'};
     const count=/(?:最新|最近|前)\s*([零〇一二两三四五六七八九十百\d]+)\s*笔/.exec(remaining.normalize('NFKC'));
     const limit=count && numeralValue(count[1]);
     if (count && (limit<1 || limit>50)) return {type:'clarification',question:'一次可以显示 1 到 50 笔加分明细。想看几笔？'};
@@ -160,7 +201,8 @@ function readQueryFromText(text,state) {
   if (/(?:加|给|奖励|记)\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分(?!钟)|积分)/.test(text)) return null;
   const categoryQuery=categoryQueryFromText(text,state);
   if (categoryQuery) return categoryQuery;
-  const period=periodFromText(text), behavior=period?behaviorFromText(text,state):'';
+  if (pointGuidanceFromText(text)) return null;
+  const period=periodFromText(text) || (behaviorQualifier.test(text)?'last7':''), behavior=period?behaviorFromText(text,state):'';
   if (/流水|(?:积分|加分|消费)(?:记录|明细)|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return {type:'ledger',...(period?{period}:{}),...(behavior?{behavior}:{})};
   if (period && /小结|总结|汇总|统计|几分|多少(?:个)?积分|多少分|得分/.test(text) && !/规则|每次|提醒|该给/.test(text)) return {type:'week',period,...(behavior?{behavior}:{})};
   if (/余额|多少(?:个)?积分|还有多少分|剩(?:余|下)多少分|查积分|累计.*分|已(?:消费|兑换).*分/.test(text) && !/新增|添加|改为|改成/.test(text)) return {type:'balance'};
@@ -180,7 +222,11 @@ function dateRange(now,period,days=7) {
   const window=reportWindow({period,days},now);
   return {from:M.addDays(window.end,1-window.days,ZONE),to:window.end,...(period || days===7?{period:period || 'last7'}:{})};
 }
-function behaviorMatcher(behavior,state) {
+function behaviorMatcher(behavior,state,exact) {
+  if (exact) {
+    const templates=new Set(state.pointItems.filter(item=>!item.deleted && item.name===behavior).map(item=>item.id));
+    return row=>row.name===behavior || templates.has(row.itemId);
+  }
   const canonical=value=>value.replace(/读书/g,'阅读');
   const selected=new Set(namedMatches(state.pointItems,behavior,'name').map(item=>item.id)), phrase=canonical(behavior);
   return row=>selected.has(row.itemId) || canonical(row.name).includes(phrase) || phrase.includes(canonical(row.name));
@@ -367,6 +413,7 @@ function read(name, args, state, now) {
   const today = M.dateKey(now,ZONE), totals = M.totals(state);
   if (name === 'read_balance') return answer('积分余额','现在可用 ' + totals.available + ' 分，累计获得 ' + totals.earned + ' 分，已消费 ' + totals.spent + ' 分。',{type:'balance'},totals);
   if (name === 'read_ledger' || name === 'read_week_summary') {
+    if (args.exactBehavior && !args.behavior) return clarify('想精确查询哪个行为？请说出完整的行为名称。');
     let categoryName='';
     if (own(args,'categoryId')) {
       categoryName=args.categoryId===''?'未分类':entity(M.pointCategories(state),args.categoryId)?.name;
@@ -377,18 +424,20 @@ function read(name, args, state, now) {
     if (allHistory && !categoryName) return clarify('想查看哪个分类历次的加分明细？请说一个家庭分类。');
     const days=name==='read_week_summary'?7:(args.days || 7);
     const range=allHistory?{period:'all',to:today}:dateRange(now,args.period,days), since=range.from;
-    const all=ledgerRows(state,since,range.to,args.categoryId), matches=args.behavior && behaviorMatcher(args.behavior,state), rows=matches?all.filter(row=>row.kind==='award' && matches(row)):all;
+    const all=ledgerRows(state,since,range.to,args.categoryId), matches=args.behavior && behaviorMatcher(args.behavior,state,args.exactBehavior), rows=matches?all.filter(row=>row.kind==='award' && matches(row)):all;
     const earned = rows.filter(row => row.points > 0).reduce((sum,row) => sum+row.points,0), spent = -rows.filter(row => row.points < 0).reduce((sum,row) => sum+row.points,0);
+    const behaviorScope=copy(args,['behavior','exactBehavior']);
+    const behaviorLabel=args.behavior?'，“'+args.behavior+'”'+(args.exactBehavior?'加分':'相关加分'):'';
     if (name === 'read_week_summary') {
-      if (args.behavior) return answer((range.period==='week'?'本周':'最近七日')+'行为加分',since+' 至 '+today+'，“'+args.behavior+'”相关加分共 '+earned+' 分（'+rows.length+' 笔）。这里只统计该行为的真实加分记录。',{type:'week',period:range.period,behavior:args.behavior},{...range,behavior:args.behavior,earned,count:rows.length});
+      if (args.behavior) return answer((range.period==='week'?'本周':'最近七日')+'行为加分',since+' 至 '+today+behaviorLabel+'共 '+earned+' 分（'+rows.length+' 笔）。这里只统计该行为的真实加分记录。',{type:'week',period:range.period,...behaviorScope},{...range,behavior:args.behavior,earned,count:rows.length});
       const completed = state.tasks.filter(row => !row.deleted && row.done && row.date >= since && row.date <= today).length;
       const label=range.period==='week'?'本周':'最近七日', data = {...range,earned,spent,net:earned-spent,completed,available:totals.available};
       return answer(label+'小结',label+' '+since + ' 至 ' + today + '：获得 ' + earned + ' 分，消费 ' + spent + ' 分，净变化 ' + (earned-spent) + ' 分；该范围安排中已完成 ' + completed + ' 条提醒。当前可用 ' + totals.available + ' 分。',{type:'week',period:range.period},data);
     }
-    const query={type:'ledger',...(allHistory?{}:{days}),...(args.period?{period:args.period}:{}),...copy(args,['categoryId']),...(args.behavior?{behavior:args.behavior}:{})};
+    const query={type:'ledger',...(allHistory?{}:{days}),...(args.period?{period:args.period}:{}),...copy(args,['categoryId']),...behaviorScope};
     const dates=allHistory?'截至 '+range.to:since+' 至 '+range.to;
     const summary=categoryName?dates+'，“'+categoryName+'”分类共获得 '+earned+' 分（'+rows.length+' 笔加分）。':
-      dates+(args.behavior?'，“'+args.behavior+'”相关加分':'')+'：共获得 '+earned+' 分，消费 '+spent+' 分（'+rows.length+' 笔记录）。';
+      dates+behaviorLabel+'：共获得 '+earned+' 分，消费 '+spent+' 分（'+rows.length+' 笔记录）。';
     if (args.summaryOnly) return answer('积分合计',summary,{...query,summaryOnly:true},{...range,total:rows.length,earned,spent});
     const data={...range,...pageRows(rows,args.limit || 20),earned,spent};
     const details=data.rows.length?'\n'+data.rows.map(row => row.day+' '+row.name+' '+(row.points>0?'+':'')+row.points+' 分').join('\n')+moreText(data):'\n没有符合条件的积分流水。';
@@ -559,4 +608,4 @@ function executeTool(name,args,state,now,options) {
   const type={done:'task.toggle',undo:'task.toggle',ack:'task.ack',snooze:'task.snooze'}[args.operation];
   return normalizeAction({type,payload:{taskId:args.taskId,...(type==='task.snooze'?{minutes:10}:{})}},state,now);
 }
-module.exports={ZONE,ROUTES,plain,copy,clarify,route,read,toolDefinitions,modelPointCategories,validateCall,executeTool,normalizeAction,queryResult,joinSteps,deferFollowups,resolveFollowup,fitResult,isDraftCancellation,conversationTopic,conversationReply,periodFromText,categoryQueryFromText,readQueryFromText,sameDraftCorrection,activeDraft,namedMatches,numericValues,noRedemption};
+module.exports={ZONE,ROUTES,plain,copy,clarify,route,read,toolDefinitions,modelPointCategories,validateCall,executeTool,normalizeAction,queryResult,joinSteps,deferFollowups,resolveFollowup,fitResult,isDraftCancellation,conversationTopic,conversationReply,periodFromText,pointGuidanceFromText,categoryQueryFromText,readQueryFromText,sameDraftCorrection,activeDraft,namedMatches,numericValues,noRedemption};
