@@ -135,6 +135,70 @@ async function template() {
   });
 }
 
+async function assistantReplacement() {
+  async function applyInstruction(text, expectedDraft) {
+    await click(page, '.sheet ' + action('assistant-open'));
+    await B.fill(page, '#assistant-chat-input', text);
+    await click(page, '#assistant-chat-send');
+    await page.waitForFunction(expected => document.querySelector('.assistant-draft-pending')?.textContent.includes(expected), {}, expectedDraft);
+    await click(page, chatApply);
+    await page.waitForSelector(editCategory, {visible:true});
+  }
+  for (const manual of [false, true]) {
+    await Q.check(manual ? 'Replacing a draft keeps the category the parent chose' : 'Replacing a reading draft with stargazing removes the reading suggestion', async () => {
+      await click(page, action('add-points')); await click(page, action('points-new'));
+      await applyInstruction('读书加3分', '学习');
+      assert.equal(await page.$eval(editCategory, node => node.value), 'study');
+      if (manual) await page.select(editCategory, 'exercise');
+      await applyInstruction('观星加2分', '观星');
+      const editor = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
+      await click(page, Q.save);
+      const review = await page.$eval(reviewCategory, node => node.selectedOptions[0].textContent);
+      await confirm();
+      const rows = (await stored()).points, row = rows.at(-1);
+      assert.deepEqual({editor, review, name:row.name, points:row.points, category:row.categoryId, count:rows.length},
+        {editor:manual ? '运动' : '未分类（暂无建议）', review:manual ? '运动' : '未分类（暂无建议）',
+         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:manual ? 2 : 1});
+      await click(page, '[data-assistant-action="close"]');
+    });
+  }
+}
+
+async function legacyTemplate() {
+  await fixtureAction({id:'legacy-reading', type:'points.add', name:'自主阅读', points:5, saveAsTemplate:true});
+  const itemId = 'item-legacy-reading';
+  const templateFrom = state => state.pointItems.find(item => item.id === itemId);
+  assert.equal(Object.hasOwn(templateFrom(await stored()), 'categoryId'), false);
+  await page.reload({waitUntil:'load'}); await Q.ready(page, family);
+  for (const manual of [false, true]) {
+    await Q.check(manual ? 'A parent can explicitly keep a reading template uncategorized' : 'A legacy reading template displays and retains automatic matching when edited', async () => {
+      await Q.home(page); await click(page, action('add-points')); await click(page, action('point-list'));
+      const edit = action('point-item-edit', itemId);
+      const list = await page.$eval(edit, node => node.innerText);
+      await click(page, edit);
+      await B.fillForm(page, {points:7});
+      if (manual) await page.select(editCategory, '');
+      const editor = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
+      await click(page, Q.save);
+      const pin = '#parent-form [name="answer"]';
+      await page.waitForSelector(pin, {visible:true});
+      const summary = await page.$eval('.authorization-summary', node => node.textContent);
+      await B.fill(page, pin, Q.PIN); await click(page, Q.parentSubmit);
+      await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'point-list' && !window.FamilyDemo.getUI().pending);
+      const saved = templateFrom(await stored());
+      await Q.home(page); await click(page, action('choose-point', itemId));
+      const review = await page.$eval(reviewCategory, node => node.selectedOptions[0].textContent);
+      await confirm();
+      const row = (await stored()).points.at(-1);
+      assert.deepEqual({editor, template:saved.categoryId, review, recorded:row.categoryId, points:row.points, itemId:row.itemId},
+        {editor:manual ? '未分类' : '按行为自动匹配', template:manual ? '' : undefined, review:manual ? '未分类' : '学习',
+         recorded:manual ? '' : 'study', points:7, itemId});
+      if (!manual) assert.match(list, /按行为自动匹配/);
+      assert.match(summary, manual ? /积分分类未分类/ : /积分分类按行为自动匹配/);
+    });
+  }
+}
+
 async function matching() {
   await Q.check('An automatic choice can learn a matching category created after the first award', async () => {
     await click(page, action('add-points')); await click(page, action('points-new'));
@@ -169,8 +233,9 @@ async function matching() {
 }
 
 Q.execute(async () => {
-  assert.ok(['history','assistant','template','matching'].includes(scenario));
+  const cases = {history, assistant, template, matching, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  assert.ok(Object.hasOwn(cases, scenario));
   await setup();
-  await ({history,assistant,template,matching})[scenario]();
+  await cases[scenario]();
   assert.deepEqual(Q.report.pageErrors, []);
 });
