@@ -11,6 +11,12 @@
 
   var MAX_INTEGER = 9007199254740991;
   var own = Object.prototype.hasOwnProperty;
+  var POINT_CATEGORY_DEFAULTS = [
+    { id: 'study', name: '学习', archived: false, words: /学习|阅读|读书|作业|写字|练字|背诵|背单词|复习|预习|练习题|数学|语文|英语/ },
+    { id: 'exercise', name: '运动', archived: false, words: /运动|锻炼|跑步|跳绳|游泳|骑车|骑行|打球|篮球|足球|羽毛球|乒乓球|体操/ },
+    { id: 'chores', name: '家务', archived: false, words: /家务|扫地|拖地|打扫卫生|打扫房间|洗碗|刷碗|洗衣|晾衣|叠衣|叠被|倒垃圾|擦桌|收拾房间|整理房间|浇花/ },
+    { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
+  ];
   var GROWTH_THRESHOLDS = [0, 30, 100, 250, 500];
   var STAGE_NAMES = {
     plant: ['晶卵初醒', '晶叶幼龙', '踏星小龙', '星翼飞龙', '星辉守护龙'],
@@ -261,6 +267,52 @@
       validate(rows[i]);
     }
   }
+  function pointCategoryCatalog(state) {
+    return state.pointCategories === undefined ? POINT_CATEGORY_DEFAULTS : state.pointCategories;
+  }
+  function pointCategories(state) {
+    return pointCategoryCatalog(state).map(function (row) {
+      return { id: row.id, name: row.name, archived: row.archived };
+    });
+  }
+  function categoryName(value) {
+    var name = text(value, '分类名称', true, 24);
+    if (name === '未分类') { fail('“未分类”是保留名称'); }
+    return name;
+  }
+  function categoryIndex(state) {
+    var names = Object.create(null), byId = Object.create(null);
+    validateRows(pointCategoryCatalog(state), '加分分类', function (row) {
+      var name = categoryName(row.name).toLowerCase();
+      if (names[name]) { fail('分类名称已使用，可编辑或恢复原分类'); }
+      names[name] = true;
+      bool(row.archived, '分类停用状态');
+      byId[row.id] = row;
+    });
+    return byId;
+  }
+  function checkStoredCategory(byId, value) {
+    if (value !== undefined && value !== '' && !byId[id(value, '加分分类标识')]) { fail('加分分类不存在'); }
+  }
+  function setPointCategory(categories, record, value) {
+    if (value === '') { record.categoryId = ''; return; }
+    var category = find(categories, id(value, '加分分类标识'));
+    if (!category) { fail('加分分类不存在'); }
+    if (category.archived && category.id !== record.categoryId) { fail('该分类已停用，请重新选择'); }
+    record.categoryId = category.id;
+  }
+  function savePointCategory(categories, action) {
+    actionFields(action, ['category']);
+    var input = object(action.category, '加分分类');
+    if (Object.keys(input).some(function (key) { return ['id', 'name', 'archived'].indexOf(key) < 0; })) { fail('加分分类包含无效字段'); }
+    var key = optionalId(input.id, '加分分类标识');
+    var previous = key ? find(categories, key) : null;
+    if (key && !previous) { fail('加分分类不存在'); }
+    var record = { id: key || id('category-' + action.id, '加分分类标识'), name: categoryName(field(input, previous, 'name')),
+      archived: bool(field(input, previous, 'archived', false), '分类停用状态') };
+    if (previous) { categories[categories.indexOf(previous)] = record; }
+    else { categories.push(record); }
+  }
   function farmInitialized(state) { return !!(state.farm && state.farm.initialized); }
   function farmBatchId(value) {
     // Prefix plus plot suffix must still fit when the public action ID is 200 characters.
@@ -399,10 +451,12 @@
       if (row.ackAt !== undefined && row.ackAt !== '') { storedTimestamp(row.ackAt); }
       if (row.snoozeUntil !== undefined && row.snoozeUntil !== '') { storedTimestamp(row.snoozeUntil); }
     });
+    var categoriesById = categoryIndex(state);
     validateRows(state.pointItems, '加分项', function (row) {
       text(row.name, '加分项名称', true, 120);
       integer(row.points, '加分项分值', 1);
       text(row.reason, '预设原因', false);
+      checkStoredCategory(categoriesById, row.categoryId);
       bool(row.enabled, '启用状态');
     });
     validateRows(state.rewards, '奖励', function (row) {
@@ -418,6 +472,7 @@
       integer(row.points, '加分分值', 1);
       text(row.reason, '加分原因', false);
       optionalId(row.itemId, '加分项标识');
+      checkStoredCategory(categoriesById, row.categoryId);
       storedTimestamp(row.at);
       if (row.photoIds !== undefined) {
         awardPhotoIds(row.photoIds).forEach(function (photoId) {
@@ -746,6 +801,83 @@
     });
     return ranked.map(function (row) { return row.item; });
   }
+  function behaviorText(value) {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+  }
+  function historicalCategory(points, activeIds, matches) {
+    var votes = Object.create(null), most = 0, suggested;
+    points.forEach(function (row) {
+      if (!own.call(row, 'categoryId') || !matches(row)) { return; }
+      var choice = activeIds[row.categoryId] ? row.categoryId : '';
+      votes[choice] = (votes[choice] || 0) + 1;
+    });
+    Object.keys(votes).forEach(function (categoryId) {
+      if (votes[categoryId] > most) { most = votes[categoryId]; suggested = categoryId; }
+      else if (votes[categoryId] === most) { suggested = ''; }
+    });
+    return suggested;
+  }
+  function suggestPointCategory(state, input) {
+    var active = pointCategories(state).filter(function (category) { return !category.archived; });
+    var activeIds = Object.create(null);
+    active.forEach(function (category) { activeIds[category.id] = true; });
+    var name = behaviorText(input.name), reason = behaviorText(input.reason);
+    if (input.itemId) {
+      var item = find(state.pointItems, input.itemId);
+      if (!item || !item.enabled) { return ''; }
+      if (own.call(item, 'categoryId')) { return activeIds[item.categoryId] ? item.categoryId : ''; }
+      if (!name) { name = behaviorText(item.name); }
+      var byItem = historicalCategory(state.points, activeIds, function (row) { return row.itemId === item.id; });
+      if (byItem !== undefined) { return byItem; }
+    } else if (name) {
+      var templates = state.pointItems.filter(function (entry) {
+        return entry.enabled && own.call(entry, 'categoryId') && behaviorText(entry.name) === name;
+      });
+      if (templates.length) {
+        var choice = templates[0].categoryId;
+        return activeIds[choice] && templates.every(function (entry) { return entry.categoryId === choice; }) ? choice : '';
+      }
+    }
+    if (name) {
+      var byName = historicalCategory(state.points, activeIds, function (row) {
+        return (!input.itemId || !row.itemId) && behaviorText(row.name) === name;
+      });
+      if (byName !== undefined) { return byName; }
+    }
+    var exact = active.filter(function (category) {
+      var label = behaviorText(category.name);
+      return label === name || label === reason;
+    });
+    if (exact.length) { return exact.length === 1 ? exact[0].id : ''; }
+    var words = name + ' ' + reason;
+    var matches = active.filter(function (category) {
+      return POINT_CATEGORY_DEFAULTS.some(function (rule) { return category.name === rule.name && rule.words.test(words); });
+    });
+    return matches.length === 1 ? matches[0].id : '';
+  }
+  function categoryAnalysis(state, now, days, zone, previousOffsetDays) {
+    days = integer(days === undefined ? 7 : days, '统计天数', 1);
+    previousOffsetDays = integer(previousOffsetDays === undefined ? days : previousOffsetDays, '对比间隔天数', days);
+    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
+    var to = dateKey(now, zone), from = addDays(to, 1 - days, zone);
+    var previousTo = addDays(to, -previousOffsetDays, zone), previousFrom = addDays(from, -previousOffsetDays, zone);
+    var categories = pointCategories(state).concat([{ id: '', name: '未分类' }]);
+    var byId = Object.create(null);
+    var rows = categories.map(function (category) {
+      var row = { categoryId: category.id, name: category.name, points: 0, count: 0, previousPoints: 0, previousCount: 0 };
+      byId[category.id] = row;
+      return row;
+    });
+    state.points.forEach(function (record) {
+      var day = dateKey(record.at, zone);
+      if (day < previousFrom || day > to) { return; }
+      var row = byId[record.categoryId || ''];
+      if (day <= previousTo) { row.previousPoints += record.points; row.previousCount += 1; }
+      else if (day >= from) { row.points += record.points; row.count += 1; }
+    });
+    return { from: from, to: to, previousFrom: previousFrom, previousTo: previousTo,
+      rows: rows.filter(function (row) { return row.count || row.previousCount; }) };
+  }
   function growthStages(kind) {
     kind = member(kind === undefined ? 'plant' : kind, ['plant', 'capybara'], '伙伴种类');
     return STAGE_NAMES[kind].map(function (name, index) { return { stage: index + 1, at: GROWTH_THRESHOLDS[index], name: name }; });
@@ -798,6 +930,7 @@
     if (next.petCare === undefined) { next.petCare = []; }
     if (next.petScene === undefined) { next.petScene = 'home'; }
     if (next.farm === undefined) { next.farm = null; }
+    if (next.pointCategories === undefined) { next.pointCategories = pointCategories(next); }
     next.tasks.forEach(function (task) {
       if (task.ackAt === undefined) { task.ackAt = ''; }
       if (task.snoozeUntil === undefined) { task.snoozeUntil = ''; }
@@ -914,6 +1047,13 @@
         previous.ackAt = '';
         previous.snoozeUntil = timestamp(current.getTime() + 10 * 60000);
       }
+    } else if (action.type === 'pointCategory.save') {
+      savePointCategory(next.pointCategories, action);
+    } else if (action.type === 'points.categorize') {
+      actionFields(action, ['pointId', 'categoryId']);
+      record = find(next.points, id(action.pointId, '加分记录标识'));
+      if (!record) { fail('加分记录不存在'); }
+      setPointCategory(next.pointCategories, record, action.categoryId);
     } else if (action.type === 'points.add') {
       key = optionalId(action.itemId, '加分项标识');
       previous = key ? find(next.pointItems, key) : null;
@@ -934,11 +1074,17 @@
         reason: text(action.reason, '加分原因', false),
         at: at
       };
+      if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, record, action.categoryId); }
+      else if (previous && own.call(previous, 'categoryId') && (!previous.categoryId || !find(next.pointCategories, previous.categoryId).archived)) {
+        record.categoryId = previous.categoryId;
+      }
       if (own.call(action, 'photoIds')) { record.photoIds = awardPhotoIds(action.photoIds); }
       if (action.saveAsTemplate) {
         record.itemId = id('item-' + action.id, '加分项标识');
         if (find(next.pointItems, record.itemId)) { fail('新常用项标识已存在，请重新确认'); }
-        next.pointItems.push({ id: record.itemId, name: record.name, points: record.points, reason: record.reason, enabled: true });
+        var template = { id: record.itemId, name: record.name, points: record.points, reason: record.reason, enabled: true };
+        if (own.call(record, 'categoryId')) { template.categoryId = record.categoryId; }
+        next.pointItems.push(template);
       }
       next.points.push(record);
     } else if (action.type === 'redemption.request') {
@@ -994,6 +1140,8 @@
         reason: text(field(input, previous, 'reason', ''), '预设原因', false),
         enabled: bool(field(input, previous, 'enabled', true), '启用状态')
       };
+      if (previous && own.call(previous, 'categoryId')) { record.categoryId = previous.categoryId; }
+      if (own.call(input, 'categoryId')) { setPointCategory(next.pointCategories, record, input.categoryId); }
       if (previous) { next.pointItems[next.pointItems.indexOf(previous)] = record; }
       else { next.pointItems.push(record); }
     } else if (action.type === 'pointItem.delete') {
@@ -1040,6 +1188,7 @@
       childAvatar: '',
       pet: { kind: 'plant', name: '芽芽' },
       tasks: [],
+      pointCategories: pointCategories({}),
       pointItems: [],
       rewards: [],
       points: [],
@@ -1082,6 +1231,7 @@
         task('task-plant', '给小植物浇水', 2, '09:00', '看看它有没有长出新叶子', false),
         task('event-birthday', '妈妈生日', 7, '', '一起准备一张亲手做的贺卡', false, 'event')
       ],
+      pointCategories: pointCategories({}),
       pointItems: [
         { id: 'point-reading', name: '自主阅读', points: 5, reason: '今天主动读了一会儿自己选的书', enabled: true },
         { id: 'point-focus', name: '专心完成作业', points: 8, reason: '把今天的作业认真完成了', enabled: true },
@@ -1119,5 +1269,7 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
-    availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems, petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
+    availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
+    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, categoryAnalysis: categoryAnalysis,
+    petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

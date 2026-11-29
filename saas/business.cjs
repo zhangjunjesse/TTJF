@@ -7,7 +7,7 @@ const { createAwardPhotos } = require('./award-photos.cjs');
 // Private, immutable by callers: these are the existing daily business actions.
 const PUBLIC = new Set(['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel',
   'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare']);
-const DEVICE_ACTIONS = new Set(['points.add', 'redemption.approve', 'reward.redeem']);
+const DEVICE_ACTIONS = new Set(['points.add', 'points.categorize', 'pointCategory.save', 'redemption.approve', 'reward.redeem']);
 
 function createBusiness({ store, auth, now, assistant }) {
   const at = () => new Date(now());
