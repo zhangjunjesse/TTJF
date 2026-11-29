@@ -58,35 +58,92 @@ function periodFromText(text) {
 function behaviorFromText(text,state) {
   const phrase=text.replace(/最近\s*(?:7|七)\s*(?:天|日)|过去\s*(?:7|七)\s*(?:天|日)|近七日|近7日|七日|7日|七天|7天|最近一周|近一周|本周|这周|本星期|这个星期/g,'')
     .replace(/^(?:(?:那|请|帮我|看看|查看|查询|统计|查一下|看一下|我想知道|我想看)[，,\s]*)+/,'').replace(/[？?。！!\s]+$/,'');
-  const match=/^(?:给)?(.*?)(?:一共|总共|累计)?(?:加了|获得了?|拿了|得了|奖励了?|加分|得分)(?:几分|多少(?:个)?积分|多少分)?$/.exec(phrase) || /^(.*?)(?:的)?(?:积分)?(?:小结|总结|汇总|统计|流水|记录)$/.exec(phrase);
+  const match=/^(?:给)?(.*?)(?:一共|总共|累计)?(?:加了|获得了?|拿了|得了|奖励了?|加分|得分)(?:几分|多少(?:个)?积分|多少分)?$/.exec(phrase) || /^(.*?)(?:的)?(?:积分|加分)?(?:小结|总结|汇总|统计|流水|明细|记录)$/.exec(phrase);
   if (!match) return '';
   let value=match[1].trim().replace(/(?:一共|总共|累计)$/,'');
   if (state && value===state.childName || /^(?:我|他|她|孩子|宝宝|全部|总共|所有行为|积分|一共|总积分)?$/.test(value)) return '';
   return value.length<=120?value:'';
 }
-function categoryQueryFromText(text,state) {
-  if (!state || /提醒|礼品|兑换|能换|够换|模板|规则|常用行为|设置|新建|新增|归入|归到|归为|分到|改为|改成|然后|另外|顺便|同时|并且|[；;]|[，,]\s*再|举例|假如|假设|什么是|如何使用|怎么用/.test(text)) return null;
-  const giving=/(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子)?[\s，,:：]*[零〇一二两三四五六七八九十百\d０-９]+\s*(?:个)?(?:积分|分(?!钟)|份)|[+＋]\s*[零〇一二两三四五六七八九十百\d０-９]+\s*分/.test(text);
-  if (giving) return null;
+function categoryMentions(text,state) {
   const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
-  const matches=catalog.filter(row=>text.includes(row.name));
-  const categoryQuery=/按分类|各(?:个|项)?分类|哪个分类|哪些分类|哪一?类.*(?:积分|加分|涨分|增长)|(?:分类|类别)(?:的)?(?:积分|统计|小结|趋势|对比|分析)|按(?:积分)?类别/.test(text);
-  const trend=/进步|退步|增长|涨|变化|增加|减少|对比|表现|趋势|比(?:上周|前|过去|以前)|上升|下降/.test(text);
-  const read=/积分|加分|多少分|几分|几笔|多少笔|统计|小结|得分/.test(text);
+  const choices=catalog.filter(row=>text.includes(row.name)).sort((a,b)=>b.name.length-a.name.length);
+  const matches=new Set();
+  let remaining='';
+  for (let at=0; at<text.length;) {
+    const match=choices.find(row=>text.startsWith(row.name,at));
+    if (match) {
+      matches.add(match);
+      remaining+=' ';
+      at+=match.name.length;
+    } else {
+      remaining+=text[at++];
+    }
+  }
+  return {matches:[...matches],remaining};
+}
+const categoryPeriods=[
+  ['dayBeforeYesterday',/前天|前日/g],['yesterday',/昨天|昨日/g],['today',/今天|今日/g],
+  ['lastWeek',/上(?:一?个|一)?(?:星期|礼拜|周)/g],['week',/(?:本|这(?:一?个|一)?)(?:星期|礼拜|周)(?:至今|以来)?/g],
+  ['lastMonth',/上(?:一?个|一)?月/g],['month',/(?:本|这(?:一?个|一)?)月(?:至今|以来)?/g]
+];
+function categoryPeriodFromText(text) {
+  const periods=new Set();
+  let rest=text.normalize('NFKC').replace(/(?:最近的?|过去的?|近|比前)\s*([零〇一二两三四五六七八九十百\d]+)\s*(天|日|周|个?星期|个?礼拜)/g,(_match,amount,unit)=>{
+    const days=numeralValue(amount)*(/天|日/.test(unit)?1:7);
+    periods.add(days);
+    return '@';
+  });
+  for (const [period,pattern] of categoryPeriods) {
+    rest=rest.replace(pattern,()=>{periods.add(period);return '@';});
+  }
+  const unsupported=/[年月日天周季旬]|星期|礼拜|学期|假期|小时|凌晨|早[上晨]|上午|下午|中午|傍晚|晚上|夜[间里]|[昨今明]晚|以来|以前|之前|之后|截至|截止|至今|历史累计|(?:所有|全部)时间|从@|[一二三四五六七八九十\d]号|\d[-/.]\d|[上下大]@|@\s*(?:[一二三四五六七\d初末底]|到|至)/.test(rest);
+  if (unsupported) return null;
+  if (!periods.size) return {period:'last7'};
+  if (periods.size>1) {
+    if (periods.size===2 && /比/.test(text)) {
+      for (const [current,previous] of [['week','lastWeek'],['today','yesterday'],['yesterday','dayBeforeYesterday']]) {
+        if (periods.has(current) && periods.has(previous)) return {period:current};
+      }
+    }
+    return null;
+  }
+  const [value]=periods;
+  if (typeof value==='number') return value>=1 && value<=365?{days:value}:null;
+  if (value==='lastWeek' && /比上周/.test(text)) return {period:'week'};
+  return {period:value};
+}
+function categoryRanking(text) {
+  if (!/最多|最高|最快|最大|最明显|最频繁|哪(?:个|种|一?类).*?(?:多|高|快)/.test(text)) return '';
+  if (/增长|增分|增加|增幅|涨|进步|提升|上升/.test(text)) return 'growth';
+  return /次数|笔数|记录|频繁|几笔|几次|鼓励(?!分)/.test(text)?'count':'points';
+}
+function categoryQueryFromText(text,state) {
+  if (!state) return null;
+  const {matches,remaining}=categoryMentions(text,state);
+  if (/提醒|礼品|兑换|能换|够换|模板|规则|常用行为|设置|新建|新增|添加|修改|删除|归入|归到|归为|分到|改为|改成|然后|另外|顺便|同时|并且|[；;]|[，,]\s*再|举例|假如|假设|什么是|如何使用|怎么用/.test(remaining)) return null;
+  const asking=/多少|几(?:分|笔|次)|哪(?:个|些|种|一?类)|有没|是否|查询|查看|看看|查一下|统计|趋势|对比|最多|[吗呢？?]/.test(remaining);
+  const giving=/(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子)?[\s，,:：]*[零〇一二两三四五六七八九十百\d０-９]+\s*(?:个)?(?:积分|分(?!钟)|份)|[+＋]\s*[零〇一二两三四五六七八九十百\d０-９]+\s*分/.test(remaining);
+  if (giving || !asking && (numericValues(remaining.normalize('NFKC')).length || /记(?:一笔|一次|一下)|补记|登记|(?:按|给|替|帮我|请).*(?:加|记|奖).*分|(?:加分|记分)[。！!\s]*$/.test(remaining))) return null;
+  const categoryQuery=/按分类|各(?:个|项)?分类|哪(?:个|些|种)分类|哪一?类.*(?:积分|加分|涨分|增长)|(?:分类|类别)(?:的)?(?:积分|统计|小结|趋势|对比|分析)|按(?:积分)?类别/.test(remaining);
+  const details=/流水|明细|逐(?:笔|条)|哪几笔|具体哪|(?:最新|最近|前)\s*[零〇一二两三四五六七八九十百\d]+\s*笔/.test(remaining) ||
+    /(?:加分|积分)记录/.test(remaining) && !/统计|总共|多少|几笔|最多|增长|趋势/.test(remaining);
+  if (details) {
+    const byCategory=/分类|类别/.test(remaining) || matches.some(row=>!row.id || text.includes(row.name+'类'));
+    return byCategory?{type:'clarification',question:'分类统计可查总分和笔数。要看这个分类的合计，还是按具体行为名称查看逐笔流水？'}:null;
+  }
+  const trend=/进步|退步|增长|涨|变化|增加|减少|对比|表现|趋势|比(?:上周|前|过去|以前)|上升|下降/.test(remaining);
+  const read=/积分|加分|多少分|几分|几笔|多少笔|统计|小结|得分|鼓励/.test(remaining);
   const named=/([^，,。？?\s]+?)类(?:别)?(?:的)?(?:积分|加分|统计|趋势)/.exec(text);
-  const asksForRecords=/最近|近期|近[零〇一二两三四五六七八九十百\d]+[日天]|过去|以前|这周|本周|上周|星期|今天|今日|记录|我们家|我家|多少|几分|几笔|哪个|哪一?类|了吗|了没|统计|趋势|怎么样/.test(text);
+  const asksForRecords=asking || /最近|近期|近[零〇一二两三四五六七八九十百\d]+[日天]|过去|以前|周|星期|礼拜|[年月日天季]|记录|我们家|我家|了没|怎么样/.test(remaining);
   if (!categoryQuery && !(matches.length && asksForRecords && (trend || read)) && !named) return null;
-  const query={type:'category_trends'};
-  const recent=/(?:最近|过去|近)\s*([零〇一二两三四五六七八九十百\d]+)\s*(?:天|日)/.exec(text);
-  if (/(?:本|这)周|(?:本|这个)星期|比上周/.test(text)) query.period='week';
-  else if (recent) query.days=numericValues(recent[1]+'分')[0];
-  else if (/上周|上(?:个)?星期|上一周/.test(text)) query.period='lastWeek';
-  else if (/今天|今日/.test(text)) query.days=1;
-  else query.period='last7';
-  if (/(?:最多|最快|最大|最明显|哪个.*(?:涨|增|多|快)|哪类.*(?:涨|增|多|快))/.test(text)) query.rankGrowth=true;
+  const period=categoryPeriodFromText(remaining);
+  if (!period) return {type:'clarification',question:'这个时间范围暂时无法按分类统计。想看今天、昨天、前天、本周、上周、本月、上个月，还是最近 1 到 365 天？'};
+  if (matches.length>12) return {type:'clarification',question:'一次可以比较 12 个分类。想先看哪些分类？'};
+  const query={type:'category_trends',...period}, rankBy=categoryRanking(remaining);
+  if (rankBy) query.rankBy=rankBy;
   if (matches.length===1) query.categoryId=matches[0].id;
-  else if (matches.length>1) query.categoryIds=matches.map(row=>row.id).slice(0,12);
-  else if (!matches.length && named && !categoryQuery) query.categoryName=named[1].replace(/^(?:(?:查看|查询|看看|最近|本周|这周|的|近七天|近7天))+/, '');
+  else if (matches.length>1) query.categoryIds=matches.map(row=>row.id);
+  else if (named && !categoryQuery) query.categoryName=named[1].replace(/^(?:(?:查看|查询|看看|最近|本周|这周|的|近七天|近7天))+/, '');
   return query;
 }
 function readQueryFromText(text,state) {
@@ -95,7 +152,7 @@ function readQueryFromText(text,state) {
   const categoryQuery=categoryQueryFromText(text,state);
   if (categoryQuery) return categoryQuery;
   const period=periodFromText(text), behavior=period?behaviorFromText(text,state):'';
-  if (/流水|积分记录|加分记录|消费记录|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return {type:'ledger',...(period?{period}:{}),...(behavior?{behavior}:{})};
+  if (/流水|(?:积分|加分|消费)(?:记录|明细)|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return {type:'ledger',...(period?{period}:{}),...(behavior?{behavior}:{})};
   if (period && /小结|总结|汇总|统计|几分|多少(?:个)?积分|多少分|得分/.test(text) && !/规则|每次|提醒|该给/.test(text)) return {type:'week',period,...(behavior?{behavior}:{})};
   if (/余额|多少(?:个)?积分|还有多少分|剩(?:余|下)多少分|查积分|累计.*分|已(?:消费|兑换).*分/.test(text) && !/新增|添加|改为|改成/.test(text)) return {type:'balance'};
   return null;
@@ -123,12 +180,47 @@ function pageRows(rows,limit=12) {
   return {rows:rows.slice(0,limit),total:rows.length,hasMore:rows.length>limit,limit};
 }
 function moreText(page) { return page.hasMore?'\n仅显示前 '+page.rows.length+' 条，共 '+page.total+' 条；更多内容请到对应记录页面查看。':''; }
+function categoryWindow(args,now) {
+  const parts=M.calendarParts(now,ZONE), today=parts.date, weekDays=(parts.weekday+6)%7+1;
+  switch (args.period) {
+    case 'today': return {end:today,days:1,label:'今天',previous:'昨天'};
+    case 'yesterday': return {end:M.addDays(today,-1,ZONE),days:1,label:'昨天',previous:'前天'};
+    case 'dayBeforeYesterday': return {end:M.addDays(today,-2,ZONE),days:1,label:'前天',previous:'前一天'};
+    case 'week': return {end:today,days:weekDays,offset:7,label:'本周',previous:'上周同期'};
+    case 'lastWeek': return {end:M.addDays(today,-weekDays,ZONE),days:7,label:'上周',previous:'前一周'};
+    case 'month': return {end:today,days:parts.day,label:'本月',previous:'此前'+parts.day+'天'};
+    case 'lastMonth': {
+      const end=M.addDays(today,-parts.day,ZONE), days=M.calendarParts(end,ZONE).day;
+      return {end,days,label:'上个月',previous:'此前'+days+'天'};
+    }
+    default: {
+      const days=args.days || 7;
+      return {end:today,days,label:'近'+days+'天',previous:'前'+days+'天'};
+    }
+  }
+}
+const categoryRankValue={
+  points:row=>row.points,
+  count:row=>row.count,
+  growth:row=>row.points-row.previousPoints
+};
+function categoryRankSummary(rows,rankBy) {
+  if (!rows.some(row=>row.count || row.previousCount)) return '这两段时间里，账本都没有加分记录。';
+  const metric=categoryRankValue[rankBy], most=metric(rows[0]), leaders=rows.filter(row=>metric(row)===most);
+  if (!most && rankBy!=='growth') return '本期没有加分记录。';
+  const names=leaders.slice(0,4).map(row=>row.name).join('、')+(leaders.length>4?'等 '+leaders.length+' 个分类':'');
+  const tied=leaders.length>1?'并列':'', perCategory=leaders.length>1?'，本期各 ':'，本期 ';
+  if (rankBy==='points') return tied+'获得积分最多的是'+names+perCategory+most+' 分。';
+  if (rankBy==='count') return tied+'加分次数最多的是'+names+perCategory+most+' 笔。';
+  if (most>0) return tied+'增分最多的是'+names+'，比上期多 '+most+' 分。';
+  return most===0?'没有分类比上期增分，'+names+'的分数持平。':'这些分类都比上期少，'+names+'的降幅最小（'+Math.abs(most)+' 分）。';
+}
 function categoryTrends(args,state,now) {
-  if (args.days && args.period) return clarify('请选择本周、最近七天或一个具体天数。');
-  const parts=M.calendarParts(now,ZONE), weekDays=(parts.weekday+6)%7+1;
-  const week=args.period==='week', lastWeek=args.period==='lastWeek', days=week?weekDays:args.days || 7;
-  const end=lastWeek?M.addDays(parts.date,-weekDays,ZONE):now;
-  const report=M.categoryAnalysis(state,end,days,ZONE,week?7:days);
+  if (args.days && args.period) return clarify('想查哪个日历时段，或最近多少天？请选择一种。');
+  const rankBy=args.rankBy || (args.rankGrowth?'growth':'');
+  if (args.rankGrowth && rankBy!=='growth') return clarify('想比较本期积分、加分次数，还是比上期多了多少分？');
+  const window=categoryWindow(args,now);
+  const report=M.categoryAnalysis(state,window.end,window.days,ZONE,window.offset);
   const {from,to,previousFrom,previousTo}=report;
   const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
   const nameMatch=own(args,'categoryName') && catalog.find(row=>row.name===args.categoryName);
@@ -140,24 +232,20 @@ function categoryTrends(args,state,now) {
   let rows=report.rows;
   if (targets.length) rows=targets.map(target=>report.rows.find(row=>row.categoryId===target.id) ||
     {categoryId:target.id,name:target.name,points:0,count:0,previousPoints:0,previousCount:0});
-  const change=row=>row.points-row.previousPoints;
-  if (args.rankGrowth) rows.sort((left,right)=>change(right)-change(left));
+  if (rankBy) {
+    const metric=categoryRankValue[rankBy];
+    rows.sort((left,right)=>metric(right)-metric(left));
+  }
   const data={from,to,previousFrom,previousTo,...pageRows(rows,args.limit)};
   const selected=ids.length===1?{categoryId:ids[0]}:ids.length?{categoryIds:ids}:{};
-  const query={type:'category_trends',...(args.days?{days}:{period:args.period || 'last7'}),...selected,...(args.rankGrowth?{rankGrowth:true}:{}),limit:data.limit};
-  const period=week?'本周':lastWeek?'上周':'近'+days+'天', previous=week?'上周同期':lastWeek?'前一周':'前'+days+'天';
-  const heading=period+' '+from+' 至 '+to+'\n'+previous+' '+previousFrom+' 至 '+previousTo;
+  const query={type:'category_trends',...(args.days?{days:args.days}:{period:args.period || 'last7'}),...selected,...copy(args,['rankBy','rankGrowth']),limit:data.limit};
+  const heading=window.label+' '+from+' 至 '+to+'\n'+window.previous+' '+previousFrom+' 至 '+previousTo;
   const lines=data.rows.map(row=>{
     const change=row.points-row.previousPoints;
     return row.name+' · '+row.points+' 分（'+row.count+' 笔），上期 '+row.previousPoints+' 分（'+row.previousCount+' 笔），'+
       (change===0?'分数持平':(change>0?'多 ':'少 ')+Math.abs(change)+' 分')+'。';
   });
-  if (args.rankGrowth && rows.length) {
-    const most=change(rows[0]), leaders=rows.filter(row=>change(row)===most);
-    const names=leaders.slice(0,4).map(row=>row.name).join('、')+(leaders.length>4?'等 '+leaders.length+' 个分类':'');
-    lines.unshift(most>0?(leaders.length>1?'并列':'')+'增分最多的是'+names+'，比上期多 '+most+' 分。':
-      most===0?'没有分类比上期增分，'+names+'的分数持平。':'这些分类都比上期少，'+names+'的降幅最小（'+Math.abs(most)+' 分）。');
-  }
+  if (rankBy && rows.length) lines.unshift(categoryRankSummary(rows,rankBy));
   if (!lines.length) lines.push('这两段时间里，账本都没有加分记录。');
   return answer('分类加分对比',heading+'\n'+lines.join('\n')+moreText(data),query,data);
 }
@@ -326,24 +414,24 @@ function read(name, args, state, now) {
 }
 function queryResult(query,state,now) {
   if (!plain(query) || typeof query.type !== 'string') return clarify('请选择要查询的积分、流水、规则、礼品或提醒。');
-  const mapping = {balance:'read_balance',ledger:'read_ledger',week:'read_week_summary',seven_days:'read_week_summary',category_trends:'read_category_trends',rules:'read_rules',point_items:'read_rules',rewards:'read_rewards',requests:'read_requests',tasks:'read_tasks',settings:'read_family_settings',guidance:'read_guidance'};
+  const mapping = {balance:'read_balance',ledger:'read_ledger',week:'read_week_summary',seven_days:'read_week_summary',category_trends:'read_category_trends',clarification:'ask_clarification',rules:'read_rules',point_items:'read_rules',rewards:'read_rewards',requests:'read_requests',tasks:'read_tasks',settings:'read_family_settings',guidance:'read_guidance'};
   const args = {...query}; delete args.type;
   if (query.type === 'redeemable') return executeTool('read_rewards',{...args,onlyEligible:true},state,now);
   if (query.type === 'reward_gap') return executeTool('read_rewards',args,state,now);
   return mapping[query.type] ? executeTool(mapping[query.type],args,state,now) : clarify('暂时不能查询这项内容，请打开对应界面。');
 }
-function numericValues(text) {
+function numeralValue(token) {
+  if (/^\d+$/.test(token)) return Number(token);
   const digits = {'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+  let total=0,current=0;
+  for (const char of token) { if (own(digits,char)) current=digits[char]; else if (char==='十') { total+=(current||1)*10; current=0; } else if (char==='百') { total+=(current||1)*100; current=0; } }
+  return total+current;
+}
+function numericValues(text) {
   return [...text.matchAll(/(?:积分|分值)\s*(?:为|是|[:：])?\s*([零〇一二两三四五六七八九十百\d]+)|([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分(?!钟))/g)].filter(match => {
     const token=match[1] || match[2], at=match.index+match[0].indexOf(token), before=text.slice(0,at), after=text.slice(at+token.length);
     return !/[.．点]\s*$|(?:[-－]|负)\s*$/.test(before) && !/^\s*[.．点]/.test(after);
-  }).map(match => {
-    const token = match[1] || match[2];
-    if (/^\d+$/.test(token)) return Number(token);
-    let total=0,current=0;
-    for (const char of token) { if (own(digits,char)) current=digits[char]; else if (char==='十') { total+=(current||1)*10; current=0; } else if (char==='百') { total+=(current||1)*100; current=0; } }
-    return total+current;
-  });
+  }).map(match=>numeralValue(match[1] || match[2]));
 }
 function activeDraft(options) {
   const result = options.draft;

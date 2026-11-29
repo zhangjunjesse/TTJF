@@ -118,15 +118,16 @@
       "type": "function",
       "function": {
         "name": "read_category_trends",
-        "description": "从本家庭账本汇总实际加分和笔数。period=week 比较本周至今天与上周同期，lastWeek 比较上个完整自然周与前一周，last7 比较近七日与前七日。其他最近 N 天仅传 days。全部分类省略筛选，指定分类选择 categoryName、categoryId 或 categoryIds 之一，未分类用空 ID。问哪些分类涨分最多时传 rankGrowth=true。after 可等待指定草稿确认后再查。",
+        "description": "按上海家庭日期汇总分类加分和笔数。today、yesterday、dayBeforeYesterday 各查一天。week 查本周至今天，与上周同期比较。lastWeek 查上个完整自然周。month 查本月至今天，lastMonth 查上个完整自然月，均与此前等长天数比较。last7 查近七天，其他最近 N 天仅传 days。超出这些范围时向家长说明并询问。指定分类时只填 categoryName、categoryId 或 categoryIds，保留完整分类名，未分类用空 ID。rankBy 可按本期积分、笔数或相对上期的积分增量排名。逐笔行为流水使用 read_ledger。after 可等待指定草稿确认后再查。",
         "parameters": {
           "type": "object",
           "properties": {
             "categoryId": { "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$" },
             "categoryIds": { "type": "array", "items": { "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$" }, "minItems": 2, "maxItems": 12, "uniqueItems": true },
             "categoryName": { "type": "string", "minLength": 1, "maxLength": 24 },
-            "period": { "type": "string", "enum": ["week", "lastWeek", "last7"] },
-            "rankGrowth": { "type": "boolean" },
+            "period": { "type": "string", "enum": ["today", "yesterday", "dayBeforeYesterday", "week", "lastWeek", "month", "lastMonth", "last7"] },
+            "rankBy": { "type": "string", "enum": ["points", "count", "growth"], "description": "points 为本期获得积分，count 为本期加分笔数，growth 为本期比上期多出的积分。" },
+            "rankGrowth": { "type": "boolean", "description": "兼容已有查询。true 等同 rankBy=growth。" },
             "days": { "type": "integer", "minimum": 1, "maximum": 365 },
             "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
             "after": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 5 }, "minItems": 1, "maxItems": 6, "uniqueItems": true }

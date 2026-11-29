@@ -193,6 +193,93 @@ test('explicit scores, draft category changes and template labels retain their o
     assert.equal(missing.kind,'clarify'); assert.match(missing.question,/哪笔加分/);
   }
 });
+test('category reports keep the whole household label and a separately mentioned shorter label',async()=>{
+  const state=seed();
+  state.pointCategories.push({id:'together',name:'亲子学习',archived:false});
+  state.points=[
+    {id:'plain',name:'练字',categoryId:'study',points:2,at:now.toISOString()},
+    {id:'both',name:'共读',categoryId:'together',points:13,at:now.toISOString()}
+  ];
+  for (const [text,expected] of [
+    ['最近亲子学习类有多少积分？',[['亲子学习',13]]],
+    ['最近学习和亲子学习分别多少分？',[['学习',2],['亲子学习',13]]],
+    ['亲子学习和学习这周分别多少分？',[['亲子学习',13],['学习',2]]]
+  ]) {
+    const result=await local().chat(text,state,now);
+    assert.deepEqual(result.data?.rows.map(row=>[row.name,row.points]),expected,text);
+  }
+});
+
+test('category reports respect the requested Shanghai day, calendar month and rolling length',async()=>{
+  const sampled=new Date('2026-03-01T15:59:59Z'), state=seed();
+  state.points=[
+    ['2026-01-31T15:59:59Z',29],['2026-01-31T16:00:00Z',4],['2026-02-27T04:00:00Z',1],
+    ['2026-02-28T15:59:59Z',7],['2026-02-28T16:00:00Z',5],['2026-03-01T16:00:00Z',101]
+  ].map(([at,points],index)=>({id:'period-'+index,name:'练字',categoryId:'study',at,points}));
+  const service=tools([['draft_award',{name:'错误操作',points:88}]]);
+  for (const [phrase,from,to,points] of [
+    ['今天','2026-03-01','2026-03-01',5],['昨天','2026-02-28','2026-02-28',7],
+    ['前天','2026-02-27','2026-02-27',1],['本月','2026-03-01','2026-03-01',5],
+    ['上个月','2026-02-01','2026-02-28',12],['近三十天','2026-01-31','2026-03-01',46],
+    ['近30天','2026-01-31','2026-03-01',46],['上一周','2026-02-16','2026-02-22',0]
+  ]) {
+    const text=phrase+'学习类得了多少分？', result=await service.chat(text,state,sampled);
+    assert.deepEqual([result.data?.from,result.data?.to,result.data?.rows[0].points],[from,to,points],text);
+    assert.match(result.answer,new RegExp(from+' 至 '+to),text);
+  }
+  for (const phrase of ['去年','2026年2月10日至2月18日','15号','上周三','上周末','昨天晚上','从上个月到今天','截至昨天','全部时间','近400天']) {
+    const result=await service.chat(phrase+'学习类得了多少分？',state,sampled);
+    assert.equal(result.kind,'clarify',phrase);
+    assert.match(result.question,/时间|日期|时段|天数/,phrase);
+  }
+});
+
+test('category rankings distinguish earned points, award count and change, including ties and empty periods',async()=>{
+  const sampled=new Date('2026-03-01T12:00:00Z'), state=seed();
+  state.points=[
+    ['exercise',90,'2026-02-16'],['exercise',91,'2026-02-25'],
+    ['study',7,'2026-02-15'],['study',2,'2026-02-25'],['study',2,'2026-02-26'],['study',1,'2026-02-27'],
+    ['chores',13,'2026-02-28']
+  ].map(([categoryId,points,date],index)=>({id:'rank-'+index,name:'行为'+index,categoryId,points,at:date+'T04:00:00Z'}));
+  for (const [text,id,heading] of [
+    ['最近哪个分类获得的积分最多？','exercise',/积分最多的是运动.*91 分/],
+    ['最近哪个分类的加分次数最多？','study',/次数最多的是学习.*3 笔/],
+    ['最近哪个分类的积分增长最多？','chores',/增分最多的是家务.*多 13 分/]
+  ]) {
+    const result=await local().chat(text,state,sampled);
+    assert.equal(result.data?.rows[0].categoryId,id,text);
+    assert.match(result.answer,heading,text);
+  }
+  state.points.push({id:'tie',name:'整理',categoryId:'chores',points:78,at:'2026-02-26T04:00:00Z'});
+  const tied=await local().chat('本周学习、运动和家务哪个分类积分最多？',state,sampled);
+  assert.match(tied.answer,/并列.*运动、家务.*91 分/);
+  for (const rankBy of ['points','count','growth']) {
+    const result=await tools([['read_category_trends',{period:'today',categoryId:'study',rankBy}]]).chat('查一下这一项',state,sampled);
+    assert.equal(result.kind,'answer',rankBy);
+    assert.match(result.answer,/没有加分记录/,rankBy);
+    assert.doesNotMatch(result.answer,/最多的是/,rankBy);
+  }
+});
+
+test('category reports leave award commands and behavior ledger requests on their own paths',async()=>{
+  let state=M.createEmptyFamily({childName:'小禾'},now);
+  state=M.apply(state,{id:'by-name',type:'points.add',name:'运动',categoryId:'study',points:5},now,'Asia/Shanghai');
+  state=M.apply(state,{id:'by-category',type:'points.add',name:'跳绳',categoryId:'exercise',points:19},now,'Asia/Shanghai');
+  for (const text of ['查看最近7天运动的积分流水','查看最近7天运动的加分明细']) {
+    const ledger=await local().chat(text,state,now);
+    assert.equal(ledger.query?.type,'ledger',text);
+    assert.deepEqual(ledger.data?.rows.map(row=>[row.name,row.points]),[['运动',5]],text);
+  }
+  const details=await local().chat('最近运动类积分明细，具体哪几笔？',state,now);
+  assert.equal(details.kind,'clarify');
+  assert.match(details.question,/分类/);
+  for (const text of ['今天帮我记一笔学习加分，分值是3','今天给学习加些积分','今天按运动加分']) {
+    const award=await tools([['draft_award',{name:'练字',points:3}]]).chat(text,state,now);
+    assert.equal(award.action?.type,'points.add',text);
+    assert.equal(award.action.payload.points,3);
+  }
+});
+
 test('local: a homophone in an award keeps the behavior and score without awarding ordinary portions',async()=>{
   const service=local(), state=seed();
   state.pointItems.push({id:'water-plants',name:'照看薄荷',points:5,enabled:true});
