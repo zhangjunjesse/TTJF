@@ -195,8 +195,106 @@ async function unavailableGame(env) {
   });
 }
 
+function privateControlsCleared() {
+  return document.getElementById('operator-controls').hidden && document.getElementById('save-game').disabled &&
+    document.getElementById('preview-game').disabled && !document.getElementById('operator-account').textContent &&
+    !document.getElementById('current-game').textContent && !document.querySelector('input[name="game"], #preview-frame iframe') &&
+    !document.body.textContent.includes('目录测试页') && !document.body.textContent.includes('partner-operator@example.test');
+}
+
+async function startTrial(page, env) {
+  await openOperator(page, env);
+  await Q.click(page, 'input[name="game"]');
+  await Q.click(page, '#preview-game');
+  await page.waitForFunction(() => document.getElementById('operator-status').textContent.includes('可以试玩'));
+}
+
+async function sessionLogout(env) {
+  const storageUnavailable = CASE === 'session-broadcast';
+  const portal = await env.newPage({ storageUnavailable });
+  if (!storageUnavailable) await portal.evaluateOnNewDocument(() => { window.BroadcastChannel = undefined; });
+  const credentials = await Q.signInFixture(portal, operator);
+  await Q.fixtureFamily(credentials, '运营家庭', '合成孩子');
+  const sibling = await env.newPage({ context: portal.browserContext(), storageUnavailable });
+  await Promise.all([portal.emulateFocusedPage(true), sibling.emulateFocusedPage(true)]);
+  await sibling.goto(env.origin); await Q.ready(sibling); await Q.account(sibling);
+  Q.active(portal); portal.setDefaultTimeout(6000);
+  await startTrial(portal, env);
+  await Q.check('Logout in the family app clears a visible operator preview before the server revokes the session', async () => {
+    const isLogout = request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/auth/logout';
+    const holdLogout = request => { if (!isLogout(request)) request.continue().catch(() => {}); };
+    await sibling.setRequestInterception(true); sibling.on('request', holdLogout);
+    let held;
+    try {
+      [held] = await Promise.all([sibling.waitForRequest(isLogout), Q.click(sibling, Q.sa('logout'))]);
+      assert.equal((await env.request('/api/session', { headers: credentials })).body.authenticated, true);
+      assert.equal(await portal.evaluate(() => document.visibilityState), 'visible');
+      await portal.waitForFunction(privateControlsCleared);
+      const reads = env.calls.filter(call => call.path === api).length;
+      await portal.evaluate(() => {
+        window.dispatchEvent(new Event('focus'));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+        document.getElementById('reload-settings').click();
+      });
+      assert.equal(await portal.evaluate(privateControlsCleared), true);
+      await held.continue(); held = null;
+      await Q.waitView(sibling, 'login');
+      await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
+      assert.equal(await portal.evaluate(privateControlsCleared), true);
+      assert.equal(env.calls.filter(call => call.path === api).length, reads + 1, 'Only the settled logout may recheck the session');
+    } finally {
+      if (held) await held.continue().catch(() => {});
+      sibling.off('request', holdLogout); await sibling.setRequestInterception(false);
+    }
+    await Q.click(portal, '#reload-settings');
+    await portal.waitForFunction(() => document.getElementById('operator-status').textContent.includes('登录已过期'));
+    await Q.login(sibling, operator);
+    await portal.waitForSelector('#operator-controls', { visible: true });
+    assert.match(await portal.$eval('#operator-account', node => node.textContent), /partner-operator@example\.test/);
+    assert.equal(await portal.$('input[name="game"]:checked, #preview-frame iframe'), null);
+  });
+}
+
+async function sessionRecheck(env) {
+  const portal = await accountPage(env, operator);
+  await startTrial(portal, env);
+  await Q.check('Reactivation clears private controls before the network replies and rejects stale successful responses', async () => {
+    await portal.evaluate(path => {
+      window.__qaTransport.arm({ path, method: 'GET', status: 200 });
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }, api);
+    await portal.waitForFunction(() => window.__qaTransport.pending().length === 1);
+    assert.equal(await portal.evaluate(privateControlsCleared), true, 'mask old account data during the held permission check');
+    await portal.setOfflineMode(true);
+    try {
+      await portal.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+      await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
+      await portal.evaluate(() => window.__qaTransport.release());
+      assert.equal(await portal.evaluate(privateControlsCleared), true);
+      assert.match(await portal.$eval('#operator-status', node => node.textContent), /网络|连上/);
+    } finally {
+      await portal.setOfflineMode(false);
+    }
+    await Q.click(portal, '#reload-settings');
+    await portal.waitForSelector('#operator-controls', { visible: true });
+    assert.equal(await portal.$('input[name="game"]:checked, #preview-frame iframe'), null);
+    await portal.setOfflineMode(true);
+    try {
+      await portal.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
+      assert.equal(await portal.evaluate(privateControlsCleared), true);
+    } finally {
+      await portal.setOfflineMode(false);
+    }
+  });
+}
+
 async function run() {
-  const cases = { empty, catalog, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame };
+  const cases = { empty, catalog, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
+    'session-storage': sessionLogout, 'session-broadcast': sessionLogout, 'session-recheck': sessionRecheck };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
   Q.phase('partner-operator-' + CASE);
   const options = { partnerGameOperatorEmails: [operator] };
