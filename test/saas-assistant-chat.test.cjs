@@ -6,6 +6,7 @@ const path = require('node:path');
 const M = require('../model.js');
 const S = require('../saas/security.cjs');
 const H = require('../saas/testing.cjs');
+const { createAssistantService } = require('../assistant-service.cjs');
 const T = require('../assistant-tools.cjs');
 const { backupDatabase, restoreDatabase } = require('../tools/saas-db.cjs');
 const { createStore } = require('../saas/store.cjs');
@@ -32,6 +33,39 @@ async function grant(f, user, body) {
     answer: numbers ? String(+numbers[0] + +numbers[1]) : H.PIN }, user);
   assert.equal(verified.status, 200); return verified.body.grant;
 }
+
+test('family chat uses the saved template choice and reads behavior and category totals from its ledger', async t => {
+  let templateId;
+  const service = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async () =>
+    Response.json({choices:[{message:{tool_calls:[{id:'award',type:'function',function:{
+      name:'draft_award',arguments:JSON.stringify({itemId:templateId,categoryId:'study'})
+    }}]}}]})});
+  const f = await H.fixture(t,{assistantService:service});
+  const owner = await H.family(f,await H.register(f,'category-intent@example.test'));
+  let revision = (await H.setup(f,owner,'math')).body.revision;
+  async function commit(body) {
+    const applied = await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner);
+    assert.equal(applied.status,200,JSON.stringify(applied.body));
+    revision = applied.body.revision;
+    return applied.body.state;
+  }
+  const created = await commit({revision,action:{id:'preset',type:'pointItem.save',item:{name:'阅读',points:3,categoryId:''}}});
+  templateId = created.pointItems[0].id;
+  const {generation} = (await read(f,owner)).body;
+  const proposed = await turn(f,owner,generation,'按阅读模板加分');
+  const booked = await commit(command(proposed.body.draft));
+  assert.equal(booked.points[0].categoryId,'');
+  assert.equal((await read(f,owner)).body.messages.at(-1).result.receipt.record.categoryName,'未分类');
+  for (const [id,name,points] of [['english','学习英语',3],['writing','练字',17]]) {
+    await commit({revision,action:{id,type:'points.add',name,points,categoryId:'study'}});
+  }
+  const behavior = await turn(f,owner,generation,'本周学习英语加了几分');
+  assert.match(behavior.body.messages.at(-1).result.answer,/3 分/);
+  assert.doesNotMatch(behavior.body.messages.at(-1).result.answer,/20 分|练字/);
+  const category = await turn(f,owner,generation,'本周学习类积分是多少');
+  assert.match(category.body.messages.at(-1).result.answer,/20 分（2 笔）/);
+  assert.equal((await H.request(f.server,'GET','/api/state',undefined,owner)).body.revision,revision);
+});
 
 test('assistant context accepts omitted, legacy string and object values as JSON, with normalized retries scoped to the account and family', async t => {
   const calls = []; let fail = false;
