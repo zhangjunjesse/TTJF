@@ -25,7 +25,7 @@ const OUT = path.join(process.env.TEST_ARTIFACT_DIR ? path.resolve(process.env.T
 const SOURCES = ['package.json', 'docs/saas-design.md', 'saas-server.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/auth.cjs', 'saas/families.cjs', 'saas/business.cjs', 'saas/mail.cjs', 'saas/migrations/001-initial.sql', 'saas-client.js', 'saas.css', 'app.js', 'model.js', 'styles.css', 'index.html', 'runtime.js', 'farm-ui.js', 'farm-scene.js', 'test/saas-browser.cjs', 'test/saas-full-browser.cjs', 'test/browser.cjs', 'assistant.js', 'assistant-service.cjs', 'saas/lifecycle.cjs', 'saas/network.cjs', 'saas/maintenance.cjs', 'saas/migrations/002-lifecycle.sql', 'package-lock.json', 'docs/saas-completion.md'];
 const sha = file => crypto.createHash('sha256').update(fs.readFileSync(path.resolve(ROOT, file))).digest('hex');
 SOURCES.push('saas/assistant-chat.cjs', 'saas/migrations/003-assistant-chat.sql', 'assistant-panel.js', 'assistant-panel.css', 'assistant-chat.cjs', 'assistant-tools.cjs', 'config/assistant/system.md', 'config/assistant/tools.json', 'config/assistant/legacy-system.md', 'config/assistant/point-item-create-system.md', 'saas/sqlite.cjs', 'tools/saas-db.cjs', 'world-ui.js', 'farm-world.css', 'farm/scene.js', 'farm/world-stations.js', 'home-points.js', 'home-points.css');
-SOURCES.push('partner-game.js', 'partner-game.css', 'saas/partner-games.cjs', 'saas/migrations/006-partner-game-settings.sql');
+SOURCES.push('partner-game-entry.js', 'partner-game.js', 'partner-game.css', 'saas/partner-games.cjs', 'saas/migrations/006-partner-game-settings.sql');
 if (SCRIPT === 'test/partner-operator-browser.cjs') SOURCES.push('operator-partner-games.html', 'operator-partner-games.css', 'operator-partner-games.js');
 if (!SOURCES.includes(SCRIPT)) SOURCES.push(SCRIPT);
 const hashes = () => Object.fromEntries(SOURCES.filter(file => fs.existsSync(path.join(ROOT, file))).map(file => [file, sha(file)]));
@@ -158,7 +158,7 @@ async function seedLegacyFarm(page, label) {
   await pointsHome(page);
   assert.equal((await snapshot(page)).farm, null, 'Legacy fixture starts with an empty new family');
   await click(page, action('preferences')); await click(page, action('pet-hub'));
-  assert.equal(await page.$(action('farm-open')), null, 'Fresh families cannot start another game from the archive');
+  assert.equal(await visible(page, '.legacy-farm-entry ' + action('farm-open')), true, 'A new family can find its yard in the archive');
   await home(page);
   const before = await env.api(page, '/api/state'), familyId = before.body.familyId;
   const response = await env.api(page, '/api/action', 'POST', {

@@ -7,7 +7,7 @@ test('the bundled catalog is empty and retired initial selections resolve to no 
   assert.deepEqual(GAMES, []);
   assert.ok(Object.isFrozen(GAMES));
   for (const value of [undefined, '', 'pear-yard', 'creek']) assert.equal(selectedPartnerGame(value), null);
-  for (const value of ['../game', 'https://example.test/game.html', '/games/example/index.html', null, false, 1]) {
+  for (const value of ['two--dashes', 'bad-', '../game', 'https://example.test/game.html', '/games/example/index.html', null, false, 1]) {
     assert.throws(() => selectedPartnerGame(value), /PARTNER_GAME_ID/);
   }
 });

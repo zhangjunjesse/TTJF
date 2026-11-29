@@ -16,7 +16,7 @@ const { createLifecycle } = require('./saas/lifecycle.cjs');
 const { createClientAddress } = require('./saas/network.cjs');
 const { createMaintenance, maintenanceConfig } = require('./saas/maintenance.cjs');
 const { initialAccountFromEnv, ensureInitialAccount } = require('./saas/initial-account.cjs');
-const { GAMES, selectedPartnerGame, publicGameAsset, GAME_POLICY, partnerGameOperatorEmails, createPartnerGames } = require('./saas/partner-games.cjs');
+const { GAMES, validatedCatalog, gameHtml, selectedPartnerGame, publicGameAsset, GAME_POLICY, partnerGameOperatorEmails, createPartnerGames } = require('./saas/partner-games.cjs');
 const { readVolcConfig, createVolcSession } = require('./saas/volc-asr.cjs');
 const { createAsrGateway, TICKET_PATH } = require('./saas/asr-gateway.cjs');
 const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -25,7 +25,7 @@ const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/
   '.webmanifest': 'application/manifest+json; charset=utf-8' });
 const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css', '/farm-ui.js',
   '/farm.css', '/farm-scene.js', '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/world-ui.js', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
-  '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
+  '/partner-game-entry.js', '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
 const OPERATOR_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.wav', '.ogg']);
 const BUSINESS = new Set(['/api/state', '/api/meta', '/api/parent/device', '/api/parent/challenge', '/api/parent/verify', '/api/action', '/api/assistant',
@@ -98,7 +98,7 @@ async function createSaasServer(options = {}) {
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) { throw new Error('Invalid maxBodyBytes'); }
   const asrConfig = options.asrConfig === undefined ? readVolcConfig(options.env || process.env) : options.asrConfig;
   const rootDir = fs.realpathSync(path.resolve(options.rootDir || __dirname));
-  const partnerGameCatalog = options.partnerGameCatalog ?? GAMES;
+  const partnerGameCatalog = validatedCatalog(options.partnerGameCatalog ?? GAMES);
   const initialPartnerGame = selectedPartnerGame(options.partnerGameId === undefined ? process.env.PARTNER_GAME_ID : options.partnerGameId, partnerGameCatalog);
   const partnerOperators = partnerGameOperatorEmails(options.partnerGameOperatorEmails === undefined ? process.env.PARTNER_GAME_OPERATOR_EMAILS : options.partnerGameOperatorEmails);
   const assistant = options.assistantService || require('./assistant-service.cjs').createAssistantService();
@@ -122,7 +122,7 @@ async function createSaasServer(options = {}) {
   const lifecycle = createLifecycle({ store, auth, now });
   let partnerGames;
   try {
-    partnerGames = await createPartnerGames({ store, auth, now, initialGame: initialPartnerGame, operators: partnerOperators, games: partnerGameCatalog });
+    partnerGames = await createPartnerGames({ store, auth, now, initialGame: initialPartnerGame, operators: partnerOperators, games: partnerGameCatalog, readGameHtml });
   }
   catch (error) {
     try { await store.close(); } finally { mail.close(); }
@@ -158,21 +158,25 @@ async function createSaasServer(options = {}) {
     response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME[path.extname(pathname).toLowerCase()] || 'application/octet-stream', 'Content-Length': bytes.length });
     response.end(request.method === 'HEAD' ? undefined : bytes);
   }
-  function serveHtmlFile(request, response, file, headers) {
+  function readHtmlFile(file) {
     if (!file) S.fail(404, 'NOT_FOUND', '未找到资源');
     const requested = path.resolve(rootDir, file);
-    let bytes;
     try {
       if (fs.realpathSync(requested) !== requested || !within(requested, rootDir) || !fs.statSync(requested).isFile()) throw new Error('outside HTML allowlist');
-      bytes = fs.readFileSync(requested);
+      return fs.readFileSync(requested);
     } catch (_) { S.fail(404, 'NOT_FOUND', '未找到资源'); }
+  }
+  function readGameHtml(game, pathname) {
+    return gameHtml(readHtmlFile(publicGameAsset(pathname, game)));
+  }
+  function serveHtml(request, response, bytes, headers) {
     response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME['.html'], 'Content-Length': bytes.length, ...headers });
     response.end(request.method === 'HEAD' ? undefined : bytes);
   }
   async function publicGame(request, response, pathname) {
     if (!partnerGameCatalog.some(game => game.entry === pathname)) S.fail(404, 'NOT_FOUND', '未找到资源');
     const selected = await store.transaction(client => partnerGames.current(client));
-    return serveHtmlFile(request, response, publicGameAsset(pathname, selected.game), { 'Content-Security-Policy': GAME_POLICY });
+    return serveHtml(request, response, readGameHtml(selected.game, pathname), { 'Content-Security-Policy': GAME_POLICY });
   }
   async function operatorPage(ctx, request, response) {
     return store.transaction(async client => {
@@ -189,9 +193,9 @@ async function createSaasServer(options = {}) {
         const query = new URL(request.url, publicOrigin).searchParams;
         const selected = query.size === 1 && query.getAll('gameId').length === 1 && partnerGameCatalog.find(game => game.id === query.get('gameId'));
         if (!selected) S.fail(400, 'VALIDATION_ERROR', '请选择已上架的游戏进行预览');
-        return serveHtmlFile(request, response, publicGameAsset(selected.entry, selected), { 'Content-Security-Policy': GAME_POLICY + '; sandbox allow-scripts' });
+        return serveHtml(request, response, readGameHtml(selected, selected.entry), { 'Content-Security-Policy': GAME_POLICY + '; sandbox allow-scripts' });
       }
-      return serveHtmlFile(request, response, 'operator-partner-games.html', { 'Content-Security-Policy': OPERATOR_POLICY, 'X-Frame-Options': 'DENY' });
+      return serveHtml(request, response, readHtmlFile('operator-partner-games.html'), { 'Content-Security-Policy': OPERATOR_POLICY, 'X-Frame-Options': 'DENY' });
     });
   }
   async function partnerSelection(ctx) {

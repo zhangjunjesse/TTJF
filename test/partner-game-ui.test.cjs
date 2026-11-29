@@ -43,6 +43,7 @@ function fixture(options = {}) {
     if (value && document.activeElement === nodes.panel) document.activeElement = null;
   } });
   const window = {
+    FamilyPartnerGameEntry: require('../partner-game-entry.js'),
     location: { origin: 'https://family.test' },
     addEventListener(name, callback) { listeners[name] = callback; }
   };

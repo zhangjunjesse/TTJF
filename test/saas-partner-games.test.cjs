@@ -92,4 +92,8 @@ test('a catalog containing an entry the family cannot open is rejected before st
   }
   const game = { id: 'sample', title: '目录测试', entry: '/games/other/index.html' };
   await assert.rejects(createSaasServer({ publicOrigin: H.ORIGIN, partnerGameCatalog: [game] }), /partnerGameCatalog/);
+  const valid = { ...game, entry: '/games/sample/index.html' };
+  for (const catalog of [[valid, valid], [{ ...valid, title: '' }], [undefined]]) {
+    await assert.rejects(createSaasServer({ publicOrigin: H.ORIGIN, partnerGameCatalog: catalog }), /partnerGameCatalog/);
+  }
 });

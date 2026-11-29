@@ -86,7 +86,7 @@ test('operators can preview, publish and switch registered test entries while fa
   const draft = PAGE + '/preview?gameId=' + b.id;
   const preview = await H.request(server, 'GET', draft, undefined, operator);
   assert.equal(preview.status, 200);
-  assert.equal(preview.body, '<!doctype html><title>乙</title>');
+  assert.ok(preview.body.startsWith('<!doctype html><title>乙</title>'));
   assert.match(preview.headers['content-security-policy'], /sandbox allow-scripts$/);
   assert.doesNotMatch(preview.headers['content-security-policy'], /allow-same-origin/);
   assert.equal((await H.request(server, 'GET', draft, undefined, owner)).status, 403);
@@ -181,6 +181,9 @@ test('a missing game document cannot replace the published selection', async t =
   fs.unlinkSync(path.join(rootDir, missing.entry.slice(1)));
   assert.equal((await H.request(server, 'GET', PAGE + '/preview?gameId=' + missing.id, undefined, operator)).status, 404);
   assert.equal((await save(server, operator, published.body.revision, missing.id)).status, 404);
+  fs.writeFileSync(path.join(rootDir, missing.entry.slice(1)), '\n  ');
+  assert.equal((await H.request(server, 'GET', PAGE + '/preview?gameId=' + missing.id, undefined, operator)).status, 404);
+  assert.equal((await save(server, operator, published.body.revision, missing.id)).status, 404);
   assert.deepEqual((await read(server, operator)).body, published.body);
   assert.equal((await H.request(server, 'GET', current.entry)).status, 200);
 });
@@ -200,15 +203,15 @@ test('active and preview game files never follow junctions outside the static tr
   }
 });
 
-test('runtime packaging includes the guarded operator page and both public dependencies', async t => {
+test('runtime packaging includes the guarded operator page and its public dependencies', async t => {
   const docker = fs.readFileSync(path.join(ROOT, 'Dockerfile.saas'), 'utf8');
   const rules = fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8').split(/\r?\n/);
-  for (const file of ['operator-partner-games.html', 'operator-partner-games.js', 'operator-partner-games.css']) {
+  for (const file of ['operator-partner-games.html', 'partner-game-entry.js', 'operator-partner-games.js', 'operator-partner-games.css']) {
     assert.ok(docker.split(/\r?\n/).some(line => line.startsWith('COPY ') && line.split(/\s+/).includes(file)), file);
     assert.ok(rules.includes('!' + file), file);
   }
   const f = await H.fixture(t);
-  for (const file of ['operator-partner-games.js', 'operator-partner-games.css']) {
+  for (const file of ['partner-game-entry.js', 'operator-partner-games.js', 'operator-partner-games.css']) {
     const response = await H.request(f.server, 'GET', '/' + file);
     assert.equal(response.status, 200);
     assert.equal(response.body, fs.readFileSync(path.join(ROOT, file), 'utf8'));

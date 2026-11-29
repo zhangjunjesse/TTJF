@@ -32,6 +32,14 @@ async function openOperator(page, env) {
   return response.json();
 }
 
+async function familyHome(env) {
+  const page = await accountPage(env, 'game-family@example.test', true);
+  await page.goto(env.origin);
+  await Q.ready(page);
+  await Q.pointsHome(page);
+  return page;
+}
+
 async function empty(env) {
   const regular = await accountPage(env, 'partner-member@example.test', true);
   await Q.check('The operator page still requires an authorized account', async () => {
@@ -107,11 +115,8 @@ async function catalog(env) {
     assert.deepEqual(persisted.game, sample); assert.equal(persisted.revision, initial.revision + 1);
     await Q.shot(page, 'operator-sample-published');
   });
-  await Q.check('A separate family can play the published HTML game across a catalog refresh', async () => {
-    const family = await accountPage(env, 'game-family@example.test', true);
-    await family.goto(env.origin);
-    await Q.ready(family);
-    await Q.pointsHome(family);
+  await Q.check('A separate family keeps playing the published HTML game past its old 20-second timeout', async () => {
+    const family = await familyHome(env);
     const [document] = await Promise.all([
       family.waitForResponse(response => new URL(response.url()).pathname === sample.entry),
       Q.B.homeView(family, 'companion')
@@ -121,29 +126,89 @@ async function catalog(env) {
     const game = await iframe.contentFrame();
     await game.click('#play');
     assert.equal(await game.$eval('#score', node => node.textContent), '1');
-    const refreshed = await family.waitForResponse(response => new URL(response.url()).pathname === '/api/partner-game', { timeout: 22000 });
-    assert.deepEqual((await refreshed.json()).game, sample);
+    const firstPlay = performance.now(), refreshTimesMs = [];
+    while (refreshTimesMs.length < 3) {
+      const refreshed = await family.waitForResponse(response => new URL(response.url()).pathname === '/api/partner-game', { timeout: 22000 });
+      assert.equal(refreshed.status(), 200);
+      assert.deepEqual((await refreshed.json()).game, sample);
+      refreshTimesMs.push(Math.floor(performance.now() - firstPlay));
+      if (refreshTimesMs.length >= 2 && refreshTimesMs.at(-1) > 20000) break;
+    }
+    assert.ok(refreshTimesMs.at(-1) > 20000, 'The same game must keep running beyond the former load timeout');
     await game.click('#play');
-    assert.equal(await game.$eval('#score', node => node.textContent), '2');
+    const score = await game.$eval('#score', node => node.textContent);
+    assert.equal(score, '2');
+    Q.report.publishedGame = { gameId: sample.id, refreshTimesMs, score };
     assert.equal(await Q.visible(family, '[data-partner-game] .partner-game-status'), false);
     await Q.shot(family, 'family-playing-published-game');
   });
 }
 
+async function expiredPreview(env) {
+  const page = await accountPage(env, operator);
+  await Q.check('An expired operator preview cannot publish an error document', async () => {
+    const session = await openOperator(page, env);
+    await Q.click(page, 'input[name="game"]');
+    const loggedOut = await page.evaluate(async token => (await fetch('/api/auth/logout', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: '{}'
+    })).status, session.csrfToken);
+    assert.ok([200, 204].includes(loggedOut));
+    const [preview] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === route + '/preview'),
+      Q.click(page, '#save-game')
+    ]);
+    assert.equal(preview.status(), 401);
+    await page.waitForFunction(() => document.getElementById('operator-controls').hidden, { timeout: 27000 });
+    assert.match(await page.$eval('#operator-status', node => node.textContent), /登录已过期/);
+    assert.equal(await page.$('#preview-frame iframe'), null);
+    assert.deepEqual(env.calls.filter(call => call.path === api && call.method === 'POST'), []);
+  });
+}
+
+async function unavailableGame(env) {
+  const operatorPage = await accountPage(env, operator);
+  await openOperator(operatorPage, env);
+  await Q.click(operatorPage, 'input[name="game"]');
+  const [saved] = await Promise.all([
+    operatorPage.waitForResponse(response => new URL(response.url()).pathname === api && response.request().method() === 'POST'),
+    Q.click(operatorPage, '#save-game')
+  ]);
+  assert.equal(saved.status(), 200);
+  const family = await familyHome(env);
+  await Q.check('A failed game document stays unavailable until the family retries successfully', async () => {
+    const intercept = request => new URL(request.url()).pathname === sample.entry ? request.abort('connectionfailed') : request.continue();
+    await family.setRequestInterception(true);
+    family.on('request', intercept);
+    try {
+      await Q.B.homeView(family, 'companion');
+      await family.waitForSelector('[data-game-state="error"] [data-partner-retry]', { visible: true, timeout: 27000 });
+      assert.equal(await family.$('[data-partner-game] iframe'), null);
+      assert.equal(await Q.visible(family, '[data-partner-enter]'), false);
+    } finally {
+      family.off('request', intercept); await family.setRequestInterception(false);
+    }
+    await Q.click(family, '[data-partner-retry]');
+    const iframe = await family.waitForSelector('[data-game-state="ready"] iframe');
+    const game = await iframe.contentFrame();
+    await game.click('#play');
+    assert.equal(await game.$eval('#score', node => node.textContent), '1');
+  });
+}
+
 async function run() {
-  assert.ok(['empty', 'catalog'].includes(CASE), 'Unknown PARTNER_OPERATOR_CASE');
+  const cases = { empty, catalog, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame };
+  assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
   Q.phase('partner-operator-' + CASE);
   const options = { partnerGameOperatorEmails: [operator] };
   let staticRoot;
   try {
-    if (CASE === 'catalog') {
+    if (CASE !== 'empty') {
       staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-operator-catalog-'));
       writeSampleRoot(staticRoot);
       Object.assign(options, { staticRoot, partnerGameCatalog: [sample] });
     }
     const env = await Q.initialize(options);
-    if (CASE === 'catalog') await catalog(env);
-    else await empty(env);
+    await cases[CASE](env);
     assert.deepEqual(Q.report.pageErrors, []);
   } finally {
     if (staticRoot) {

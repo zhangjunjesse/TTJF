@@ -1725,8 +1725,7 @@
   }
   function petArchiveBody(status, f) {
     var tab = f.data.tab === 'explore' ? 'explore' : 'bag'; f.data.tab = tab; f.openedRevision = revision;
-    var archive = saas ? '<div class="menu-group legacy-farm-entry">' + menuRow('farm-open', '旧小院档案', '田地、收成与布置', 'archive') + '</div>' : '';
-    var tabs = archive + '<div class="pet-tabs" aria-label="旧收藏">' + [['bag', '旧道具'], ['explore', '旧探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
+    var tabs = '<div class="pet-tabs" aria-label="旧收藏">' + [['bag', '旧道具'], ['explore', '旧探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
     var note = '<p class="farm-legacy-note">探索里程 · ' + status.exploration + '</p>';
     if (tab === 'explore') return tabs + note + '<div class="pet-scene-list">' + status.scenes.map(function (scene) { return '<div class="pet-scene-card ' + (scene.unlocked ? 'unlocked' : 'locked') + '"><span class="scene-badge">' + icon(scene.unlocked ? 'star' : 'lock') + '</span><div><h3>' + esc(scene.name) + '</h3><small>' + scene.threshold + '里程 · ' + (scene.unlocked ? '已收藏' : '未到达') + '</small></div></div>'; }).join('') + '</div>';
     return tabs + note + '<div class="pet-supplies">' + status.catalog.map(function (item) { return '<div class="pet-supply-card" data-item-id="' + item.id + '"><span class="pet-item-art" aria-hidden="true">' + itemArt(item.id) + '</span><div><h3>' + esc(item.name) + '</h3><p>库存 ' + status.inventory[item.id] + ' 件</p></div>' + (status.inventory[item.id] > 0 ? careButton(item, status, 'inventory', true) : '<small>已用完</small>') + '</div>'; }).join('') + '</div>';
@@ -1738,11 +1737,13 @@
   }
   function petHubBody(f) {
     var status = playStatus(), tab = f.data.tab || 'bag'; ui.petTab = tab;
+    var yard = saas && status ? '<div class="menu-group legacy-farm-entry">' + menuRow('farm-open',
+      status.farmMode ? '旧小院档案' : '我的小院', status.farmMode ? '田地、收成与布置' : '免费开启，领取第一块田', 'archive') + '</div>' : '';
     if (status && status.farmMode) {
-      var archive = petArchiveBody(status, f);
+      var archive = yard + petArchiveBody(status, f);
       return archive + (saas && f.data.tab === 'bag' ? petHubCare(status) : '');
     }
-    var tabs = '<div class="pet-tabs" aria-label="伙伴">' + [['bag', '背包'], ['supply', '补给'], ['explore', '探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
+    var tabs = yard + '<div class="pet-tabs" aria-label="伙伴">' + [['bag', '背包'], ['supply', '补给'], ['explore', '探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
     if (!status) return tabs + empty('未连接');
     f.openedRevision = revision;
     var summary = '<div class="pet-resource-summary"><strong>今日共享免费 ' + status.freeRemaining + ' / ' + status.freeLimit + ' 次</strong><span>探索里程 ' + status.exploration + '</span><small>' + (local ? '本机日期 · ' : '家庭日 · ') + esc(status.familyDay) + '</small></div>' + (!local && !connected ? '<p class="availability-note">连接中断 · 未同步</p>' : '');

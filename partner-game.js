@@ -1,7 +1,7 @@
 /* The host displays the game selected for the family and releases it on exit. */
 (function (root) {
   'use strict';
-  var CHANNEL = 'ttjf-partner-game-v1', adapter = null, host = null, frame = null, game = null;
+  var entry = root.FamilyPartnerGameEntry, adapter = null, host = null, frame = null, game = null;
   var epoch = 0, scope = null, catalogRequest = null, loadTimer = null, selectionTimer = null;
   var state = 'idle';
 
@@ -64,7 +64,7 @@
     if (hadFocus) host.querySelector('[data-partner-retry]').focus();
   }
   function showSelection(value) {
-    if (value !== null && !validGame(value)) {
+    if (value !== null && !entry.validGame(value)) {
       fail('这次的游戏还没有准备好，请稍后重试。'); return;
     }
     var title = document.getElementById('partner-game-title');
@@ -97,13 +97,9 @@
     armLoadTimeout(generation);
     host.appendChild(frame);
   }
-  function validGame(value) {
-    return value && typeof value.id === 'string' && value.id.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.id) &&
-      value.entry === '/games/' + value.id + '/index.html' && typeof value.title === 'string';
-  }
   function armLoadTimeout(generation) {
     clearTimeout(loadTimer);
-    loadTimer = setTimeout(function () { if (current(generation) && state === 'loading') fail('游戏打开得有点慢，请重新试试。'); }, 20000);
+    loadTimer = setTimeout(function () { if (current(generation) && state === 'loading') fail('游戏打开得有点慢，请重新试试。'); }, entry.timeoutMs);
   }
   function markReady() {
     clearTimeout(loadTimer); loadTimer = null; setStatus('ready'); scheduleSelection();
@@ -140,7 +136,7 @@
   function receive(event) {
     if (!frame || !game || event.source !== frame.contentWindow || event.origin !== root.location.origin || !current(epoch)) return;
     var value = event.data;
-    if (!value || value.channel !== CHANNEL) return;
+    if (!value || value.channel !== entry.channel) return;
     if (value.type === 'ready') { markReady(); return; }
     if (value.type === 'error') fail('游戏画面暂时打不开，请重新试试。');
   }

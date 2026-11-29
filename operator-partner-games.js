@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var selection = null, credential = '', busy = false, epoch = 0;
+  var entry = window.FamilyPartnerGameEntry, trial = null;
   var controls = document.getElementById('operator-controls');
   var status = document.getElementById('operator-status');
   var preview = document.getElementById('game-preview');
@@ -14,6 +15,11 @@
     showDraft();
   }
   function closePreview() {
+    if (trial) {
+      clearTimeout(trial.timer);
+      if (trial.publish) { setBusy(false); message('已取消保存。'); }
+      trial = null;
+    }
     document.getElementById('preview-frame').textContent = '';
     preview.hidden = true; previewButton.setAttribute('aria-expanded', 'false');
   }
@@ -77,9 +83,8 @@
       adopt(result); message(result.games.length ? '保存后，所选游戏会显示在所有家庭的「伙伴」页。' : '暂无可选择的游戏。');
     });
   }
-  form.addEventListener('submit', function (event) {
-    event.preventDefault(); if (busy || !selection) return;
-    var selected = pendingGame(); if (!selected) return;
+  function publish(selected) {
+    closePreview();
     setBusy(true); message('正在保存…');
     request('POST', { revision: selection.revision, gameId: selected.id }, function (code, result) {
       setBusy(false);
@@ -87,20 +92,52 @@
         closePreview(); adopt(result); message('运营设置刚被更新，已为你读取最新设置。请核对后再保存。', 'error'); return;
       }
       if (code !== 200) { failed(code, result); return; }
-      closePreview(); adopt(result); message(result.game ? '已开放「' + result.game.title + '」。' : '暂无可选择的游戏。', 'success');
+      adopt(result); message(result.game ? '已开放「' + result.game.title + '」。' : '暂无可选择的游戏。', 'success');
     });
-  });
-  previewButton.addEventListener('click', function () {
-    if (busy || !selection) return;
-    if (!preview.hidden) { closePreview(); return; }
-    var draft = pendingGame(); if (!draft) return;
+  }
+  function previewFailed() {
+    closePreview(); setBusy(true);
+    request('GET', null, function (code, result) {
+      setBusy(false);
+      if (code !== 200) { failed(code, result); return; }
+      message('游戏暂时打不开，请核对后重新预览。', 'error');
+    });
+  }
+  function openPreview(draft, focus) {
     var frame = document.createElement('iframe');
+    trial = { frame: frame, game: draft, ready: false, publish: false, timer: setTimeout(previewFailed, entry.timeoutMs) };
+    frame.onerror = function () { if (trial && trial.frame === frame) previewFailed(); };
     frame.title = draft.title + ' · 运营试玩'; frame.setAttribute('sandbox', 'allow-scripts'); frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.src = '/operator/partner-games/preview?gameId=' + encodeURIComponent(draft.id); document.getElementById('preview-frame').appendChild(frame);
     document.getElementById('preview-title').textContent = draft.title + (selection.game && draft.id === selection.game.id ? ' · 预览' : ' · 尚未开放');
     preview.hidden = false; previewButton.setAttribute('aria-expanded', 'true');
-    preview.scrollIntoView({ block: 'start' });
-    document.getElementById('preview-title').focus({ preventScroll: true });
+    if (focus) {
+      preview.scrollIntoView({ block: 'start' });
+      document.getElementById('preview-title').focus({ preventScroll: true });
+    }
+  }
+  window.addEventListener('message', function (event) {
+    if (!trial || event.source !== trial.frame.contentWindow || event.origin !== 'null') return;
+    var value = event.data;
+    if (!value || value.channel !== entry.channel) return;
+    if (value.type === 'error') { previewFailed(); return; }
+    if (value.type !== 'ready' || trial.ready) return;
+    clearTimeout(trial.timer); trial.ready = true;
+    if (trial.publish) { trial.publish = false; publish(trial.game); }
+    else message('游戏已打开，可以试玩。');
+  });
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var draft = pendingGame(); if (busy || !draft) return;
+    if (trial && trial.game.id !== draft.id) closePreview();
+    if (trial && trial.ready) { publish(draft); return; }
+    if (!trial) openPreview(draft, false);
+    trial.publish = true; setBusy(true); message('正在确认游戏可以打开…');
+  });
+  previewButton.addEventListener('click', function () {
+    if (busy || !selection) return;
+    if (!preview.hidden) { closePreview(); return; }
+    var draft = pendingGame(); if (draft) openPreview(draft, true);
   });
   options.addEventListener('change', function () {
     closePreview(); showDraft();

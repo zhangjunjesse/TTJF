@@ -122,6 +122,9 @@ async function firstYard(page, env) {
     const after = (await env.api(page, '/api/state')).body;
     assert.equal(after.revision, before.revision + 1);
     assert.equal(after.state.farm.initialized, true);
+    await page.waitForFunction(() => FamilyDemo.getUI().form === 'petHub');
+    await click(page, yard);
+    await page.waitForFunction(() => FamilyDemo.getUI().form === 'farm' && FamilyDemo.getUI().farmStatus.initialized);
     await click(page, action('farm-home'));
     await B.reachable(page, action('add-points'));
   });

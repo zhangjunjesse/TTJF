@@ -1,14 +1,32 @@
 'use strict';
 const S = require('./security.cjs');
+const entry = require('../partner-game-entry.js');
 
 // Each reviewed entry has an id, title and /games/<id>/index.html entry.
 // Its HTML file is packaged at the same relative path under the static root.
 const GAMES = Object.freeze([]);
 const GAME_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+const readyMessage = JSON.stringify({ channel: entry.channel, type: 'ready' });
+const readyScript = Buffer.from('\n<script>window.addEventListener("load", function () { window.parent.postMessage(' + readyMessage + ', window.location.origin); });</script>');
+
+function validatedCatalog(games) {
+  if (!Array.isArray(games)) throw new Error('partnerGameCatalog must be an array');
+  const ids = new Set();
+  return Object.freeze(Array.from(games, game => {
+    if (!entry.validGame(game) || ids.has(game.id)) throw new Error('partnerGameCatalog requires unique canonical game IDs, titles and entry paths');
+    ids.add(game.id);
+    return Object.freeze({ id: game.id, title: game.title, entry: game.entry });
+  }));
+}
+
+function gameHtml(bytes) {
+  if (!bytes.toString('utf8').trim()) S.fail(404, 'NOT_FOUND', '游戏文件没有内容');
+  return Buffer.concat([bytes, readyScript]);
+}
 
 function selectedPartnerGame(value, games = GAMES) {
   if (value === undefined || value === '') return null;
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(value)) {
+  if (!entry.validId(value)) {
     throw new Error('PARTNER_GAME_ID must be a bundled game ID');
   }
   // A deployment may still have the ID of a game removed from this build.
@@ -16,9 +34,7 @@ function selectedPartnerGame(value, games = GAMES) {
 }
 
 function publicGameAsset(pathname, selected) {
-  if (!selected || typeof selected.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(selected.id)) return null;
-  const entry = '/games/' + selected.id + '/index.html';
-  return pathname === entry && selected.entry === entry ? entry.slice(1) : null;
+  return entry.validGame(selected) && pathname === selected.entry ? pathname.slice(1) : null;
 }
 
 function partnerGameOperatorEmails(value) {
@@ -29,7 +45,7 @@ function partnerGameOperatorEmails(value) {
   catch (_) { throw new Error('PARTNER_GAME_OPERATOR_EMAILS must contain valid email addresses'); }
 }
 
-async function createPartnerGames({ store, auth, now, initialGame, operators, games = GAMES }) {
+async function createPartnerGames({ store, auth, now, initialGame, operators, games, readGameHtml }) {
   if (initialGame) {
     await store.database.query(`INSERT INTO saas_partner_game_settings(singleton,game_id,revision,updated_by,updated_at)
       VALUES(1,$1,1,NULL,$2) ON CONFLICT(singleton) DO NOTHING`, [initialGame.id, new Date(now())]);
@@ -58,14 +74,16 @@ async function createPartnerGames({ store, auth, now, initialGame, operators, ga
   async function operatorSave(ctx, body) {
     return store.transaction(async client => {
       const who = await authorize(client, ctx);
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['revision', 'gameId'].includes(key)) ||
-          !Number.isSafeInteger(body.revision) || body.revision < 1 || !games.some(game => game.id === body.gameId)) {
+      const draft = games.find(game => game.id === body?.gameId);
+      if (!draft || Array.isArray(body) || Object.keys(body).some(key => !['revision', 'gameId'].includes(key)) ||
+          !Number.isSafeInteger(body.revision) || body.revision < 1) {
         S.fail(400, 'VALIDATION_ERROR', '请选择已上架的游戏后再保存');
       }
       const selection = await current(client);
       if (selection.revision !== body.revision) {
         return { status: 409, body: { ...operatorView(who, selection), code: 'PARTNER_SELECTION_CHANGED', error: '运营设置刚被更新，请核对后再保存' } };
       }
+      readGameHtml(draft, draft.entry);
       if (selection.game?.id !== body.gameId) {
         const revision = selection.revision + 1;
         if (!Number.isSafeInteger(revision)) S.fail(500, 'REVISION_LIMIT', '游戏设置版本号已达到上限');
@@ -80,4 +98,4 @@ async function createPartnerGames({ store, auth, now, initialGame, operators, ga
   return { current, authorize, operatorRead, operatorSave };
 }
 
-module.exports = { GAMES, GAME_POLICY, selectedPartnerGame, publicGameAsset, partnerGameOperatorEmails, createPartnerGames };
+module.exports = { GAMES, GAME_POLICY, validatedCatalog, gameHtml, selectedPartnerGame, publicGameAsset, partnerGameOperatorEmails, createPartnerGames };
