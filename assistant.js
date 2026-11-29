@@ -55,35 +55,35 @@
     return true;
   }
   function pointCategoryClause(text, state) {
-    var match = /(?:^|[，,\s]*)(?:(?:分类(?:改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|分到)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?|(不分类|不要分类|暂不分类))\s*[。！!]?$/i.exec(text);
-    if (!match && /常用|模板|每次|奖励|加分|[零〇一二两三四五六七八九十百\d]\s*分/.test(text)) {
-      match = /[，,]\s*([^，,]{1,24}类)\s*(?=[，,]|$)/.exec(text);
-    }
-    if (!match) { return null; }
-    var name = trim(match[1]), categoryId = '', category;
-    var prefix = trim(text.slice(0, match.index));
-    var negation = !match[2] && /(?:不要|别|不用|无需|不必|不能|不想|勿|不)(?:再)?$/.exec(prefix);
-    if (negation) {
-      return {text:trim(prefix.slice(0, negation.index)).replace(/[，,]$/, ''),categoryId:null,excludedName:name,
-        question:'这笔希望归入哪个分类？请在加分指令后补上分类，也可以选「未分类」。'};
-    }
-    if (!match[2] && name !== '未分类') {
-      var choices = M.pointCategories(state).filter(function (row) { return !row.archived; });
-      category = choices.filter(function (row) { return row.name === name; })[0] ||
-        choices.filter(function (row) { return row.name + '类' === name; })[0];
-      categoryId = category ? category.id : null;
-    }
-    var instruction = trim(text.slice(0, match.index) + text.slice(match.index + match[0].length));
-    instruction = instruction.replace(/[，,]\s*(?:本次|这次|这笔)$/, '');
-    if (/(?:不|别|勿)[^，,]*?(?:归[入为到]|分到|分类)/.test(instruction)) {
-      var previous = pointCategoryClause(instruction, state);
-      if (previous && previous.excludedName) {
-        if (previous.excludedName === name) { return previous; }
-        instruction = previous.text;
+    var sections = text.split(/([，,])/), instruction = '', found = false;
+    var selected = [], excluded = [], choices;
+    var acceptsLabel = /常用|模板|每次|奖励|加分|[零〇一二两三四五六七八九十百\d]\s*分/.test(text);
+    var assignment = /(?:(不要|不想|不必|不用|无需|不能|暂不|别|勿|不)(?:再)?|(?:但要|而要|请|要))?\s*(?:分类(?:改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|归在|分到|分在)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?\s*[。！!]?$|(?:暂不分类|不要分类|不分类)\s*[。！!]?$/;
+    for (var i = 0; i < sections.length; i += 2) {
+      var part = sections[i], match = assignment.exec(part);
+      var label = !match && i && acceptsLabel && /^\s*([^，,]{1,24}类)\s*$/.exec(part);
+      var rest = part;
+      if (match || label) {
+        found = true;
+        rest = match ? trim(part.slice(0, match.index)) : '';
+        var name = trim(match ? match[2] : label[1]), target = '';
+        if (name && name !== '未分类') {
+          if (!choices) { choices = M.pointCategories(state).filter(function (row) { return !row.archived; }); }
+          var category = choices.find(function (row) { return row.name === name; }) ||
+            choices.find(function (row) { return row.name === name.replace(/(?:分类|类别|类)$/, ''); });
+          target = category ? category.id : null;
+        }
+        var list = match && match[1] ? excluded : selected;
+        if (list.indexOf(target) < 0) { list.push(target); }
+        if (/^(?:请|帮我|把|将)*(?:这次|本次|这笔|这张|这个|当前|刚才的?)(?:加分|积分|常用行为|模板|草稿)?(?:先)?$/.test(rest)) { rest = ''; }
       }
+      if (rest) { instruction += (instruction && i ? sections[i - 1] : '') + rest; }
     }
-    if (/^(?:请|帮我|把|将)*(?:这次|这笔|这张|这个|当前|刚才的?)(?:加分|积分|常用行为|模板|草稿)?(?:先)?$/.test(instruction)) { instruction = ''; }
-    return { text: instruction, categoryId: categoryId };
+    if (!found) { return null; }
+    if (selected.length !== 1 || excluded.indexOf(selected[0]) >= 0) {
+      return {text:trim(instruction),categoryId:null,question:'这笔希望归入哪个分类？请在加分指令后补上一个分类，也可以选「未分类」。'};
+    }
+    return {text:trim(instruction),categoryId:selected[0]};
   }
   function plain(value) { return !!value && Object.prototype.toString.call(value) === '[object Object]'; }
   function candidates(list, phrase, field) {

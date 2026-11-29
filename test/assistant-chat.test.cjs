@@ -129,8 +129,15 @@ test('excluding a category asks for a choice before preparing any award',async()
   const intentional=await local().chat('读书加3分，这次不分类',state,now);
   assert.equal(intentional.action.payload.name,'读书');
   assert.equal(intentional.action.payload.categoryId,'');
-  const alternate=await local().chat('读书加3分，不要归入学习，归入运动',state,now);
-  assert.deepEqual(alternate.action.payload,{name:'读书',points:3,categoryId:'exercise'});
+  for (const wording of ['不要归入学习，归入运动','不要归入学习类，要归入运动类','归入运动，不要归入学习']) {
+    for (const service of [local(),tools([['draft_award',award.action.payload]])]) {
+      const alternate=await service.chat('读书加3分，'+wording,state,now);
+      assert.deepEqual(alternate.action?.payload,{name:'读书',points:3,categoryId:'exercise'},wording);
+    }
+  }
+  for (const wording of ['归入运动，不要归入运动类','归入学习类，归入运动']) {
+    assert.equal((await local().chat('读书加3分，'+wording,state,now)).kind,'clarify',wording);
+  }
 });
 
 test('a provider cannot replace a saved template category or an explicit selection on the form',async()=>{

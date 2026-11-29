@@ -1116,7 +1116,7 @@
   }
   function applyAssistantFields(f, patch, keys) {
     if (f.data.categorySource === 'assistant' && patch.categoryId === undefined &&
-        ['itemId', 'name', 'reason'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); })) {
+        ['itemId', 'name'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); })) {
       choosePointCategory(f, '@auto');
     }
     (keys || Object.keys(patch)).forEach(function (key) {

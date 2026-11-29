@@ -11,6 +11,7 @@ const source = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
 const APP = source('app.js'), CLIENT = source('saas-client.js'), FARM = source('farm-ui.js'), HOME = source('home-points.js');
 const HOME_PREFERENCE = 'ttjf-device-home-v1';
 const NOW = new Date('2026-11-16T08:00:00Z');
+const { createAssistantService } = require('../assistant-service.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const USER = { id: 'user-one', email: 'owner@example.test', verified: true };
 const FAMILIES = [{ id: 'family-a', name: '甲家庭', role: 'owner' }, { id: 'family-b', name: '乙家庭', role: 'owner' }];
@@ -774,4 +775,19 @@ test('v14 BroadcastChannel logout lock still works when localStorage is blocked'
   initiator.pending('/api/auth/logout').respond(200, { ok: true }); observer.pending('/api/session').respond(200, { authenticated: false }); assert.equal(observer.window.FamilySaas.status().view, 'login');
 });
 
-
+test('adding a reason to the same template keeps the category already selected in the editor',async()=>{
+  const h=harness(), service=createAssistantService({apiKey:''});
+  h.login();
+  h.api.open('pointItem',{points:'',enabled:true});
+  for (const text of ['观星每次3分，归为运动','原因：第一次找到北斗星']) {
+    h.api.get().ui.form.data.aiText=text;
+    h.api.ai('pointItemCreate');
+    const request=h.pending('/api/assistant');
+    const result=await service.interpret(text,h.state(),NOW,{context:request.body.context});
+    request.respond(200,{familyId:'family-a',userId:'user-one',result});
+  }
+  assert.match(h.html(),/value="exercise" selected>运动/);
+  const form=h.api.get().ui.form;
+  const item=h.api.makeAction(form,form.data).item;
+  assert.deepEqual([item.name,item.points,item.categoryId,item.reason],['观星',3,'exercise','第一次找到北斗星']);
+});
