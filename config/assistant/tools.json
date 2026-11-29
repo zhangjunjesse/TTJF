@@ -30,7 +30,7 @@
       "type": "function",
       "function": {
         "name": "read_ledger",
-        "description": "查询最近若干上海家庭日的真实积分合计和流水，包含加分、礼品扣分与伙伴道具消费。days=N表示含今天的最近N个家庭日，默认7；period=week为周一至今天，last7为最近七日，指定period时优先于days。只问获得或消费合计时用summaryOnly=true。earned、spent和total按完整匹配记录计算，limit只限制明细，不能用截断明细重新相加代替合计。behavior仅筛该行为加分；上下文未列出的记录仍可在本地完整读取。可选after引用本轮先前候选的零起始下标；确认保存这些候选后，再按最新记录查询。",
+        "description": "按上海家庭日期查询真实积分合计和流水，包括加分、礼品扣分与伙伴道具消费。days=N 为含今天的最近 N 天，默认 7。period 优先于 days。按行为名称查加分用 behavior，明确按某个分类查逐笔加分用 categoryId，二者选其一。只问合计时用 summaryOnly=true。earned、spent、total 按完整匹配记录计算，limit 只限制明细。可用 after 引用本轮先前候选的零起始下标，在家长确认后按最新账本查询。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -52,14 +52,16 @@
             },
             "period": {
               "type": "string",
-              "enum": [
-                "week",
-                "last7"
-              ]
+              "enum": ["today", "yesterday", "dayBeforeYesterday", "week", "lastWeek", "month", "lastMonth", "last7", "all"],
+              "description": "按上海日期查今天、昨天、前天、本周至今天、上个完整自然周、本月至今天、上个完整自然月或最近七天。指定 categoryId 只问最近几笔且未给日期时，用 all 并填 limit，从该分类历次加分中选取。"
             },
             "behavior": {
               "type": "string",
               "maxLength": 120
+            },
+            "categoryId": {
+              "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
+              "description": "指定一个当前家庭的积分分类，仅返回列入该分类的加分。未分类（含旧记录）用空字符串。"
             },
             "after": {
               "type": "array",

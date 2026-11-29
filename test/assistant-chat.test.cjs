@@ -270,14 +270,50 @@ test('category reports leave award commands and behavior ledger requests on thei
     assert.equal(ledger.query?.type,'ledger',text);
     assert.deepEqual(ledger.data?.rows.map(row=>[row.name,row.points]),[['运动',5]],text);
   }
-  const details=await local().chat('最近运动类积分明细，具体哪几笔？',state,now);
-  assert.equal(details.kind,'clarify');
-  assert.match(details.question,/分类/);
+  const details=await local().chat('列出最近七天运动类的加分明细',state,now);
+  assert.equal(details.query?.type,'ledger');
+  assert.deepEqual(details.data?.rows.map(row=>[row.name,row.points]),[['跳绳',19]]);
+  assert.match(details.answer,/运动.*19 分/);
   for (const text of ['今天帮我记一笔学习加分，分值是3','今天给学习加些积分','今天按运动加分']) {
     const award=await tools([['draft_award',{name:'练字',points:3}]]).chat(text,state,now);
     assert.equal(award.action?.type,'points.add',text);
     assert.equal(award.action.payload.points,3);
   }
+});
+
+test('single-category ledger lists only matching awards by Shanghai date, including old uncategorized awards and archived names',async()=>{
+  const sampled=new Date('2026-03-01T16:00:00Z');
+  let state=M.createEmptyFamily({childName:'小禾'},sampled);
+  const act=(action,at=sampled)=>{state=M.apply(state,action,at,'Asia/Shanghai');};
+  act({id:'c',type:'pointCategory.save',category:{name:'亲子学习'}});
+  const together=state.pointCategories.at(-1).id;
+  act({id:'old',type:'points.add',name:'寒假共读',categoryId:together,points:4},'2026-01-06T04:00:00Z');
+  act({id:'s1',type:'points.add',name:'亲子学习',categoryId:'study',points:5},'2026-03-01T15:59:58Z');
+  act({id:'s2',type:'points.add',name:'共读',categoryId:together,points:19},'2026-03-01T15:59:59Z');
+  act({id:'s3',type:'points.add',name:'新的一天',categoryId:together,points:31});
+  act({id:'legacy',type:'points.add',name:'旧记录',points:7},'2026-03-01T15:59:57Z');
+  act({id:'clear',type:'points.add',name:'特意留空',categoryId:'',points:2},'2026-03-01T15:59:56Z');
+  assert.equal(Object.hasOwn(state.points.find(row=>row.name==='旧记录'),'categoryId'),false);
+  act({id:'gift',type:'reward.save',reward:{name:'亲子学习',points:2,category:'daily'}},'2026-03-01T15:59:57Z');
+  act({id:'spend',type:'reward.redeem',rewardId:state.rewards.at(-1).id},'2026-03-01T15:59:58Z');
+  act({id:'archive',type:'pointCategory.save',category:{id:together,archived:true}});
+  const before=JSON.stringify(state);
+  const yesterday=await local().chat('昨天亲子学习类的积分流水',state,sampled);
+  assert.equal(yesterday.query?.categoryId,together);
+  assert.deepEqual([yesterday.data.from,yesterday.data.to,yesterday.data.earned,yesterday.data.total],['2026-03-01','2026-03-01',19,1]);
+  assert.deepEqual(yesterday.data.rows.map(row=>[row.name,row.kind,row.points]),[['共读','award',19]]);
+  const uncategorized=await local().chat('昨天未分类有哪些加分记录？',state,sampled);
+  assert.deepEqual(uncategorized.data?.rows.map(row=>[row.name,row.points]),[['旧记录',7],['特意留空',2]]);
+  assert.ok(uncategorized.data.spent===0);
+  const latest=await local().chat('列出昨天未分类的最新一笔记录',state,sampled);
+  assert.deepEqual([latest.data.rows[0].name,latest.data.rows.length,latest.data.total,latest.data.earned],['旧记录',1,2,9]);
+  const history=await local().chat('最新五笔亲子学习类加分记录',state,sampled);
+  assert.deepEqual(history.data?.rows.map(row=>row.name),['新的一天','共读','寒假共读']);
+  const model=await tools([['read_ledger',{categoryId:together,period:'yesterday'}]]).chat('查一下明细',state,sampled);
+  assert.deepEqual(model.data.rows,yesterday.data.rows);
+  const missing=await tools([['read_ledger',{categoryId:'not-in-this-family'}]]).chat('查一下明细',state,sampled);
+  assert.equal(missing.kind,'clarify');
+  assert.equal(JSON.stringify(state),before);
 });
 
 test('local: a homophone in an award keeps the behavior and score without awarding ordinary portions',async()=>{
