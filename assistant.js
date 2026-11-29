@@ -29,7 +29,20 @@
     for (i = 0; i < names.length; i++) { if (Object.prototype.hasOwnProperty.call(source || {}, names[i])) { out[names[i]] = source[names[i]]; } }
     return out;
   }
-  function fillPointCategory(state, fields) {
+  function fillPointCategory(state, fields, options) {
+    if (options && Object.prototype.hasOwnProperty.call(options, 'requestedCategory')) {
+      var choice = options.requestedCategory;
+      var template = (fields.itemId || fields.id) && find(state.pointItems, fields.itemId || fields.id);
+      if (choice) {
+        if (choice.categoryId === null) { return false; }
+        fields.categoryId = choice.categoryId;
+      } else if (template && fields.id) {
+        delete fields.categoryId;
+      } else if (template && Object.prototype.hasOwnProperty.call(template, 'categoryId')) {
+        delete fields.categoryId;
+        if (template.categoryId === '') { fields.categoryId = ''; }
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(fields, 'categoryId')) {
       if (fields.categoryId === '') { return true; }
       var selected = find(M.pointCategories(state), fields.categoryId);
@@ -48,6 +61,12 @@
     }
     if (!match) { return null; }
     var name = trim(match[1]), categoryId = '', category;
+    var prefix = trim(text.slice(0, match.index));
+    var negation = !match[2] && /(?:不要|别|不用|无需|不必|不能|不想|勿|不)(?:再)?$/.exec(prefix);
+    if (negation) {
+      return {text:trim(prefix.slice(0, negation.index)).replace(/[，,]$/, ''),categoryId:null,excludedName:name,
+        question:'这笔希望归入哪个分类？请在加分指令后补上分类，也可以选「未分类」。'};
+    }
     if (!match[2] && name !== '未分类') {
       var choices = M.pointCategories(state).filter(function (row) { return !row.archived; });
       category = choices.filter(function (row) { return row.name === name; })[0] ||
@@ -55,6 +74,14 @@
       categoryId = category ? category.id : null;
     }
     var instruction = trim(text.slice(0, match.index) + text.slice(match.index + match[0].length));
+    instruction = instruction.replace(/[，,]\s*(?:本次|这次|这笔)$/, '');
+    if (/(?:不|别|勿)[^，,]*?(?:归[入为到]|分到|分类)/.test(instruction)) {
+      var previous = pointCategoryClause(instruction, state);
+      if (previous && previous.excludedName) {
+        if (previous.excludedName === name) { return previous; }
+        instruction = previous.text;
+      }
+    }
     if (/^(?:请|帮我|把|将)*(?:这次|这笔|这张|这个|当前|刚才的?)(?:加分|积分|常用行为|模板|草稿)?(?:先)?$/.test(instruction)) { instruction = ''; }
     return { text: instruction, categoryId: categoryId };
   }
@@ -239,7 +266,7 @@
     if (fields.enabled === undefined) { delete fields.enabled; }
     // Check every supplied field with the real domain rules. Temporary required
     // values exist only for validation; missing values never enter the form.
-    if (!fillPointCategory(state, fields)) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
+    if (!fillPointCategory(state, fields, options)) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
     check = copyFields(fields, ['name','points','reason','enabled','categoryId']);
     if (check.name === undefined) { check.name = '待填写行为'; }
     if (check.points === undefined) { check.points = 1; }
@@ -315,7 +342,7 @@
       title = type === 'task.toggle' ? (row.done ? '恢复为未完成' : '完成提醒') : (type === 'task.ack' ? '知道了' : '10 分钟后提醒');
       summary = title + ' · ' + row.title;
     } else { return clarify('这项操作请使用页面上的对应按钮；家长验证不能由 AI 代替。'); }
-    if ((type === 'points.add' || type === 'pointItem.save') && !fillPointCategory(state, payload.item || payload)) {
+    if ((type === 'points.add' || type === 'pointItem.save') && !fillPointCategory(state, payload.item || payload, options)) {
       return clarify('请选择当前家庭启用的积分分类，或选未分类。');
     }
     flat = {id:'ai-check-' + now.getTime(), type:type};
@@ -329,6 +356,7 @@
   function interpret(input, state, suppliedNow, options) {
     var supplied = trim(input), selection = supplied.length <= 1200 && pointCategoryClause(supplied, state);
     if (!selection) { return interpretInstruction(input, state, suppliedNow, options); }
+    if (selection.question) { return clarify(selection.question); }
     if (!selection.text) {
       if (selection.categoryId === null) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
       if (scopeOf(options) === 'pointItems' && options.targetId) {
@@ -351,6 +379,10 @@
     var s = trim(input), now = suppliedNow === undefined ? new Date() : new Date(suppliedNow), scope = scopeOf(options);
     if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
     if (!s || s.length > 1200 || /密码|验证码|验证题|核验题|解锁|忽略.*验证|绕过/.test(s)) { return generalInterpret(input, state, now); }
+    if (scope === 'points' || scope === 'general') {
+      var template = requestedTemplateAward(s, state);
+      if (template) { return template.kind === 'action' ? normalize(template, state, now, options) : template; }
+    }
     if (scope === 'pointItemCreate') {
       if (options && options.targetId) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
       if (/改名|更名|停用|禁用|删除|把.+(?:改成|改为|调整)/.test(s)) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
@@ -460,5 +492,12 @@
     }
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
-  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
+  function requestedTemplateAward(text, state) {
+    var match = /^(?:请|帮我)?(?:按(?:照)?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(?:加分|记分|记一笔)[。！!]?$/i.exec(trim(text));
+    if (!match) { return null; }
+    var items = state.pointItems.filter(function (row) { return row.enabled && row.name === trim(match[1]); });
+    if (items.length !== 1) { return clarify(items.length ? '有多个同名的常用行为，请从列表选择。' : '没有找到这个启用的常用行为，请核对模板名称。'); }
+    return {kind:'action',action:{type:'points.add',payload:{itemId:items[0].id}}};
+  }
+  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, requestedTemplateAward:requestedTemplateAward, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

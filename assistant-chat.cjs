@@ -180,6 +180,7 @@ function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
   const selection=A.pointCategoryClause(text,state);
   if (selection) {
+    if (selection.question) return T.clarify(selection.question);
     const original=selection.text?localSingle(selection.text,state,now,options):T.activeDraft(options);
     const result=withPointCategory(original,selection.categoryId,state,now);
     if (result) return result;
@@ -231,6 +232,8 @@ function localSingle(text,state,now,options={}) {
     const matches=T.namedMatches(state.pointItems,text,'name');
     return matches.length===1?T.executeTool('draft_rule_delete',{itemId:matches[0].id},state,now):T.clarify('要删除哪个常用行为？请说完整名称。');
   }
+  const templateAward=A.requestedTemplateAward(text,state);
+  if (templateAward) return templateAward.kind==='action'?T.normalizeAction(templateAward.action,state,now):templateAward;
   const recurring=/以后|每天|每日|每次|规则|常用行为|常用项|常用加分|模板/.test(text) && !/不是规则|不要规则|只(?:加|记)这次|只(?:加|记)一次/.test(text);
   if (recurring && !/今天.*(?:加|给)|这次.*(?:加|给)/.test(text)) {
     const selected=options.context && options.context.targetId;
@@ -293,9 +296,11 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const options={...inputOptions,context,text:text.trim()};
     const categoryQuery=T.categoryQueryFromText(text,state);
     if (categoryQuery) return T.fitResult(tagged(T.queryResult(categoryQuery,state,now),'local'),state,now);
-    const categoryEdit=A.pointCategoryClause(text,state);
-    const singleCategoryEdit=categoryEdit && instructionParts(text).length===1;
-    if (singleCategoryEdit) {
+    const parts=instructionParts(text), choices=parts.map(part=>A.pointCategoryClause(part,state));
+    const missingChoice=choices.find(choice=>choice?.question);
+    if (missingChoice) return tagged(T.clarify(missingChoice.question),'local');
+    const categoryEdit=parts.length===1?choices[0]:null;
+    if (categoryEdit) {
       const prior=draftState(options.draft,options.draftStatus);
       const localOptions={...options,draft:prior.draft,draftStatus:prior.status};
       if (!categoryEdit.text) return tagged(localSingle(text,state,now,localOptions),'local');
@@ -336,11 +341,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          const step=T.executeTool(call.function.name,args,state,now);
-          if (singleCategoryEdit && message.tool_calls.length===1) {
-            return withPointCategory(step,categoryEdit.categoryId,state,now) || step;
-          }
-          return step;
+          return T.executeTool(call.function.name,args,state,now,{requestedCategory:message.tool_calls.length===1?categoryEdit:null});
         });
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {

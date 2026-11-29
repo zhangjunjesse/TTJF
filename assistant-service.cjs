@@ -44,7 +44,7 @@ function createAssistantService(options = {}) {
     const pointCategories = modelPointCategories(state, instruction, inputMode !== 'general');
     if (inputMode === 'pointItemCreate') { return { inputMode, pointCategories }; }
     const selected = inputOptions.targetId && state.pointItems.find(p => p.id === inputOptions.targetId);
-    const pointItem = p => ({id:p.id,name:p.name,points:p.points,enabled:p.enabled,...(p.categoryId ? {categoryId:p.categoryId} : {}),...(inputMode === 'pointItems' ? {reason:p.reason || ''} : {})});
+    const pointItem = p => ({id:p.id,name:p.name,points:p.points,enabled:p.enabled,...(Object.hasOwn(p,'categoryId') ? {categoryId:p.categoryId} : {}),...(inputMode === 'pointItems' ? {reason:p.reason || ''} : {})});
     const result = {
       localDate: Model.dateKey(now), localTime: ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2),
       inputMode, selectedPointItemId: inputOptions.targetId || '', pointCategories,
@@ -93,6 +93,8 @@ function createAssistantService(options = {}) {
     if (/密码|验证码|验证题|核验题|解锁|绕过/.test(text)) {
       return {kind:'clarify',question:'家长验证需要在验证界面完成，我不会读取或代答。', ...status()};
     }
+    const requestedCategory=FamilyAssistant.pointCategoryClause(text,state);
+    if (requestedCategory?.question) return {kind:'clarify',question:requestedCategory.question,mode:'local',label:'本地助手'};
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -111,7 +113,7 @@ function createAssistantService(options = {}) {
       if (typeof content !== 'string' || content.length > 12000) { throw new Error('INVALID_MODEL_OUTPUT'); }
       content = content.trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
       const candidate = JSON.parse(content);
-      const result = FamilyAssistant.normalize(candidate, state, now, creatingPointItem ? {...inputOptions,sourceText:text} : inputOptions);
+      const result = FamilyAssistant.normalize(candidate, state, now, {...inputOptions,requestedCategory,...(creatingPointItem?{sourceText:text}:{})});
       result.mode = 'connected'; result.label = 'AI 已整理';
       return result;
     } catch (_) {

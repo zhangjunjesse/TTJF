@@ -488,7 +488,7 @@ function actionPayloadValid(type,payload) {
   if (['task.toggle','task.ack','task.snooze'].includes(type)) return valid({type:'object',properties:{taskId:idSchema,...(type==='task.snooze'?{minutes:{type:'integer',minimum:10,maximum:10}}:{})},required:['taskId',...(type==='task.snooze'?['minutes']:[])]},payload);
   return false;
 }
-function normalizeAction(action,state,now) {
+function normalizeAction(action,state,now,options) {
   if (!plain(action) || Object.keys(action).some(key => !['type','payload'].includes(key)) || !plain(action.payload) || !actionPayloadValid(action.type,action.payload)) return clarify('候选操作的字段不符合要求，请重新描述或使用对应表单。');
   const type = action.type, p = JSON.parse(JSON.stringify(action.payload));
   const references = [];
@@ -505,7 +505,7 @@ function normalizeAction(action,state,now) {
     if (!reward || p.expectedPoints !== reward.points) return clarify('礼品价格或申请已变化，请按最新记录重新确认。');
   }
   const pointFields=type==='points.add'?p:type==='pointItem.save'?p.item:null;
-  if (pointFields && !A.fillPointCategory(state,pointFields)) return clarify('请选择当前家庭启用的积分分类，或选未分类。');
+  if (pointFields && !A.fillPointCategory(state,pointFields,options)) return clarify('请选择当前家庭启用的积分分类，或选未分类。');
   const category=pointFields && entity(M.pointCategories(state),pointFields.categoryId ?? (p.item && entity(state.pointItems,p.item.id)?.categoryId));
   const categoryLabel=category?category.name:'未分类';
   if (type==='pointItem.save' && !p.item.id && (!p.item.name || !p.item.points)) {
@@ -530,7 +530,7 @@ function normalizeAction(action,state,now) {
   if (pointFields) summary+=' · '+categoryLabel;
   return {kind:'action',action:{type,payload:p},title:titles[type],summary};
 }
-function executeTool(name,args,state,now) {
+function executeTool(name,args,state,now,options) {
   if (!validateCall(name,args)) return clarify('工具名称或字段不符合要求，请重新描述。');
   if (name==='respond_conversation') return conversationReply(args.message);
   if (name==='cancel_draft') return {kind:'answer',title:'草稿已取消',answer:'当前待确认草稿已取消，历史记录保留，账本没有变化。',cancelDraft:true};
@@ -547,7 +547,7 @@ function executeTool(name,args,state,now) {
     return args.question.trim()?clarify(args.question):clarify('请补充要处理的事项或明确目标。');
   }
   const mappings={draft_award:['points.add',args],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_reminder:['task.save',{task:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
-  if (mappings[name]) { const [type,payload]=mappings[name]; return normalizeAction({type,payload},state,now); }
+  if (mappings[name]) { const [type,payload]=mappings[name]; return normalizeAction({type,payload},state,now,options); }
   if (name==='draft_redemption_approval' || name==='draft_direct_redemption') {
     const request = name==='draft_redemption_approval' && entity(state.requests || [],args.requestId), reward=entity(state.rewards,request ? request.rewardId : args.rewardId);
     if (!reward) return clarify('没有找到对应礼品或申请，请重新选择。');
