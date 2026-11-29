@@ -159,7 +159,7 @@ async function assistantReplacement() {
       assert.deepEqual({editor, review, name:row.name, points:row.points, category:row.categoryId, count:rows.length},
         {editor:manual ? '运动' : '未分类（暂无建议）', review:manual ? '运动' : '未分类（暂无建议）',
          name:'观星', points:2, category:manual ? 'exercise' : undefined, count:manual ? 2 : 1});
-      await click(page, '[data-assistant-action="close"]');
+      await click(page, 'button[data-assistant-action="close"]');
     });
   }
 }

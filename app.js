@@ -1058,19 +1058,28 @@
     var row = id && find(categories || M.pointCategories(state), id);
     return row ? row.name + (row.archived ? '（已归档）' : '') : '未分类';
   }
+  function templateCategoryName(item, categories) {
+    return item.categoryId === undefined ? '按行为自动匹配' : pointCategoryName(item.categoryId, categories);
+  }
   function formPointCategory(f, values) {
     var d = f.data || values, behavior = values || d;
-    var saved = f.kind === 'awardCategory' || (f.kind === 'pointItem' && !!d.id);
-    var preset = f.kind === 'points' && !d.categorySource && behavior.itemId && find(state.pointItems, behavior.itemId);
-    var source = d.categorySource || (saved ? 'saved' : preset && preset.categoryId !== undefined ? 'template' : 'auto');
-    var id = source === 'auto' || source === 'template' ? M.suggestPointCategory(state, behavior) || undefined : d.categoryId;
+    var savedTemplate = f.kind === 'pointItem' && d.id && find(state.pointItems, d.id);
+    var saved = f.kind === 'awardCategory' || (savedTemplate && savedTemplate.categoryId !== undefined);
+    var preset = f.kind === 'points' && behavior.itemId && find(state.pointItems, behavior.itemId);
+    var source = d.categorySource, id = d.categoryId;
+    if (!source) {
+      if (savedTemplate) { source = saved ? 'saved' : 'onUse'; id = savedTemplate.categoryId; }
+      else if (saved) source = 'saved';
+      else source = preset && preset.categoryId !== undefined ? 'template' : 'auto';
+    }
+    if (source === 'auto' || source === 'template') id = M.suggestPointCategory(state, behavior) || undefined;
     var note = { manual: '手动选择', assistant: '助手建议', template: '常用行为预设' }[source] || (source === 'auto' && id ? '自动建议' : '');
     if (source === 'template' && preset.categoryId && !id) note = '原分类已归档';
     if (source === 'manual' || source === 'assistant') {
       var row = id && find(M.pointCategories(state), id);
       if (row && row.archived) note = '已归档，请重新选择';
     }
-    return { id: id, note: note, automatic: source === 'auto', canSuggest: !saved };
+    return { id: id, note: note, source: source, canSuggest: !saved };
   }
   function setCategoryFromForm(target, f, values) {
     var id = formPointCategory(f, values).id;
@@ -1078,12 +1087,12 @@
     else target.categoryId = id;
   }
   function pointCategoryOptions(choice) {
-    var options = [['', '未分类']];
-    if (choice.canSuggest) options.unshift(['@auto', choice.automatic && !choice.id ? '未分类（暂无建议）' : '按行为自动匹配']);
+    var options = [['', '未分类']], noMatch = choice.source === 'auto' && !choice.id;
+    if (choice.canSuggest) options.unshift(['@auto', noMatch ? '未分类（暂无建议）' : '按行为自动匹配']);
     M.pointCategories(state).forEach(function (c) {
       if (!c.archived || c.id === choice.id) options.push([c.id, c.name + (c.archived ? '（已归档）' : '')]);
     });
-    return selectOptions(choice.automatic && !choice.id ? '@auto' : choice.id || '', options);
+    return selectOptions(choice.source === 'onUse' || noMatch ? '@auto' : choice.id || '', options);
   }
   function pointCategoryField(f) {
     var choice = formPointCategory(f);
@@ -1106,6 +1115,10 @@
     return Object.assign({}, patch, { categoryId: category && !category.archived ? category.id : '', categorySource: 'assistant' });
   }
   function applyAssistantFields(f, patch, keys) {
+    if (f.data.categorySource === 'assistant' && patch.categoryId === undefined &&
+        ['itemId', 'name', 'reason'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); })) {
+      choosePointCategory(f, '@auto');
+    }
     (keys || Object.keys(patch)).forEach(function (key) {
       if (f.data.categorySource === 'manual' && (key === 'categoryId' || key === 'categorySource')) return;
       if (patch[key] !== undefined) f.data[key] = patch[key];
@@ -1646,7 +1659,7 @@
     var isReward = kind === 'reward-list', rows = isReward ? state.rewards : state.pointItems;
     var categories = isReward ? [] : M.pointCategories(state);
     var manage = isReward ? '' : '<div class="point-categories-entry">' + menuRow('point-categories', '管理积分分类', '', 'list') + '</div>';
-    return manage + '<div class="manage-list">' + rows.map(function (r) { return button(isReward ? 'reward-edit' : 'point-item-edit', '<span><b>' + esc(r.name) + '</b><small>' + r.points + ' 分 · ' + esc(isReward ? category(r.category) : pointCategoryName(r.categoryId, categories)) + ' · ' + (r.enabled ? '启用中' : '已停用') + '</small></span>' + icon('chevron'), 'manage-row', r.id); }).join('') + '</div>';
+    return manage + '<div class="manage-list">' + rows.map(function (r) { return button(isReward ? 'reward-edit' : 'point-item-edit', '<span><b>' + esc(r.name) + '</b><small>' + r.points + ' 分 · ' + esc(isReward ? category(r.category) : templateCategoryName(r, categories)) + ' · ' + (r.enabled ? '启用中' : '已停用') + '</small></span>' + icon('chevron'), 'manage-row', r.id); }).join('') + '</div>';
   }
   function pointCategoriesBody() {
     var rows = M.pointCategories(state);
@@ -1750,8 +1763,8 @@
       var a = result.action, p = a.payload || {}, data, previous;
       if (context === 'pointItemCreate' && a.type === 'pointItem.save') { fillNewPointItem(f, p.item); return; }
       if (context === 'points' && a.type === 'points.add') {
-        if (p.itemId !== undefined) f.data.itemId = p.itemId || ''; if (f.data.itemId) f.data.saveAsTemplate = false;
         applyAssistantFields(f, assistantCategoryPatch(p), ['name', 'points', 'reason', 'categoryId', 'categorySource']);
+        if (p.itemId !== undefined) f.data.itemId = p.itemId || ''; if (f.data.itemId) f.data.saveAsTemplate = false;
         f.aiStatus = '草稿已填写'; render(false); return;
       }
       if (context === 'pointItems' && a.type === 'pointItem.save' && p.item) {
@@ -1983,7 +1996,7 @@
     else if (action.type === 'reward.redeem') { r = find(state.rewards, action.rewardId); var cost = action.expectedPoints == null && r ? r.points : action.expectedPoints; rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + cost], ['兑换后余额', t.available - cost]]; }
     else if (action.type === 'pet.buy') { var status = playStatus(); target = status && find(status.catalog, action.itemId); rows = [['道具', target ? target.name : action.itemId], ['单价', (target ? target.points : 3) + ' 分 / 件'], ['数量', action.quantity], ['本次扣分', '−' + action.expectedPoints], ['购买后余额', t.available - action.expectedPoints]]; }
     else if (action.type === 'reward.save') rows = [['礼品', action.reward.name], ['所需积分', action.reward.points], ['兑换日期', category(action.reward.category)], ['状态', action.reward.enabled ? '启用' : '停用']];
-    else if (action.type === 'pointItem.save') { rows = [['常用加分项', action.item.name], ['默认分值', action.item.points], ['积分分类', pointCategoryName(action.item.categoryId)], ['状态', action.item.enabled ? '启用' : '停用']]; if (action.item.reason) rows.push(['预设原因', action.item.reason]); }
+    else if (action.type === 'pointItem.save') { rows = [['常用加分项', action.item.name], ['默认分值', action.item.points], ['积分分类', templateCategoryName(action.item)], ['状态', action.item.enabled ? '启用' : '停用']]; if (action.item.reason) rows.push(['预设原因', action.item.reason]); }
     else if (action.type === 'pointCategory.save') {
       target = find(M.pointCategories(state), action.category.id);
       if (target && target.name !== action.category.name) rows.push(['原名称', target.name]);
