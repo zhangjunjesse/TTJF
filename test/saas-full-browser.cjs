@@ -171,7 +171,9 @@ async function run() {
       await form({ name: '合成整理书包', points: 7, reason: '主动整理好书包' }); await authorize('create point template');
       id = (await state()).pointItems.find(item => item.name === '合成整理书包').id;
       assert.equal((await totals(page)).earned, 0);
-      await Q.home(page); await click(page, a('choose-point', id));
+      await Q.pointsHome(page); await click(page, a('choose-point', id));
+      assert.equal((await ui(page)).authPhase, 'confirm');
+      await click(page, '.sheet-footer ' + a('parent-cancel'));
       assert.equal(await page.$eval('[name="reason"]', node => node.value), '主动整理好书包');
       await authorize('award from template'); assert.equal((await totals(page)).earned, 7);
       await templates(); await click(page, a('point-item-edit', id));
@@ -183,9 +185,9 @@ async function run() {
     });
     await Q.check('Custom award validation, save-as-template, record display and history use real persisted amounts', async () => {
       await Q.pointsHome(page); await click(page, a('add-points')); await click(page, a('points-new'));
-      const before = await sql(); await form({ name: '合成独立完成', points: 13, reason: '' }); await click(page, save);
+      const before = await sql(); await form({ name: '合成独立完成', points: 0, reason: '' }); await click(page, save);
       assert.equal((await ui(page)).auth, false); assert.deepEqual(await sql(), before);
-      await form({ reason: '独立完成今天的拼图' });
+      await form({ points: 13, reason: '独立完成今天的拼图' });
       await page.$eval('[name="saveAsTemplate"]', node => { node.checked = true; node.dispatchEvent(new Event('change', { bubbles: true })); });
       await authorize('custom award saves template'); assert.equal((await totals(page)).earned, 20);
       assert.ok((await state()).pointItems.some(item => item.name === '合成独立完成'));
@@ -281,7 +283,8 @@ async function run() {
       const image = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 48; c.height = 48; const g = c.getContext('2d'); g.fillStyle = '#356644'; g.fillRect(0, 0, 48, 48); return c.toDataURL('image/png').split(',')[1]; });
       const file = path.join(OUT, 'synthetic-avatar.png'); fs.writeFileSync(file, Buffer.from(image, 'base64'));
       async function choose(selected = file) { const pending = page.waitForFileChooser(); await click(page, a('avatar-choose')); await (await pending).accept([selected]); await page.waitForFunction(() => document.querySelector('#avatar-status') && document.querySelector('#avatar-status').textContent === '头像已选定'); }
-      assert.equal(await page.$eval('.home-behavior-heading h2', el => el.textContent), '棒棒哒');
+      await Q.pointsHome(page);
+      assert.equal(await page.$eval('#points-behaviors-heading', el => el.textContent), '快捷加分');
       assert.equal(await page.$eval('.profile-edit-hint', el => el.textContent), '上传头像');
       assert.match(await page.$eval(a('profile-edit'), el => el.getAttribute('aria-label')), /上传头像/);
       await click(page, a('profile-edit')); await choose(); await form({ childName: '合成新昵称' }); const before = await sql(); await Q.home(page); assert.deepEqual(await sql(), before);

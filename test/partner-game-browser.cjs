@@ -37,7 +37,10 @@ async function empty(page, env, familyId) {
     assert.match(await page.$eval('.sheet-header', node => node.textContent), /伙伴档案/);
     await click(page, '.legacy-farm-entry ' + action('farm-open'));
     await page.waitForFunction(() => FamilyDemo.getUI().form === 'farm' && FamilyDemo.getUI().farmStatus.initialized);
-    await Q.home(page); await openPartner(page); await Q.emptyPartnerHome(page);
+    await click(page, action('farm-home'));
+    await page.waitForFunction(() => !FamilyDemo.getUI().form && FamilyDemo.getUI().homeMode === 'points');
+    await B.reachable(page, action('add-points'));
+    await openPartner(page); await Q.emptyPartnerHome(page);
     const after = (await env.api(page, '/api/state')).body;
     assert.equal(after.revision, before.revision); assert.deepEqual(after.state, before.state);
     assert.deepEqual(env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method)), []);

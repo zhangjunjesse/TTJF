@@ -493,7 +493,7 @@
   function play(name) { if (!scopeReady() || !ui.sound) return; var a = document.getElementById('sound-' + name); if (a) { a.currentTime = 0; var p = a.play(); if (p && p.catch) p.catch(function () {}); } }
   function syncLabel() { return local ? '本机' : connected ? '共享 · 已连接' : serverReached ? '共享 · 连接中断' : '共享 · 连接中'; }
   function farmIsVisible() {
-    return ui.view === 'points' && !ui.auth && (ui.form ? ui.form.kind === 'farm' : !saas && ui.homeMode === 'companion');
+    return !ui.auth && (ui.form ? ui.form.kind === 'farm' : !saas && ui.view === 'points' && ui.homeMode === 'companion');
   }
   function partnerIsVisible() { return saas && ui.view === 'points' && ui.homeMode === 'companion' && !ui.form && !ui.auth; }
   function updateConnectionStatus() { var status = document.getElementById('sync-status'), badge = document.getElementById('connection-state'); if (status) status.textContent = syncLabel(); if (badge) badge.textContent = local || connected ? '' : serverReached ? '连接中断' : '连接中'; refreshPetControls(); refreshPetPurchase(); if (Farm && farmIsVisible()) Farm.tick(); }

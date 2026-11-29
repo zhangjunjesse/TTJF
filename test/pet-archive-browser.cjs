@@ -73,8 +73,10 @@ async function setup() {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (name, ...args) { return /webgl/i.test(name) ? null : getContext.call(this, name, ...args); };
   });
-  await Q.registerAndVerify(page, email); familyId = await Q.createFamily(page, '合成档案甲', '合成档案甲宝');
-  await Q.home(page); await B.homeView(page, 'points');
+  const headers = await Q.signInFixture(page, email);
+  familyId = await Q.fixtureFamily(headers, '合成档案甲', '合成档案甲宝');
+  await page.goto(env.origin, { waitUntil: 'domcontentloaded' });
+  await Q.ready(page, familyId); await Q.pointsHome(page);
 }
 async function portraits() {
   await check('The accessible SaaS archive shows all five growth portraits and both pet choices without WebGL or state writes', async () => {
@@ -84,8 +86,10 @@ async function portraits() {
     await click(page, care);
     const reaction = await ui(page);
     assert.equal(reaction.form, 'petHub'); assert.equal(reaction.petReaction, 'feed');
+    assert.match(await page.$eval('#toast', node => node.textContent), /真好吃/);
     assert.equal(await page.$('[data-partner-game]'), null);
     assert.deepEqual(await stored(), before); await noUnintendedWrites(marker);
+    await page.waitForFunction(() => FamilyDemo.getUI().petReaction === 'idle');
     await click(page, a('pet-growth'));
     const pictures = await page.$$eval('.journey-pet img', async images => {
       await Promise.all(images.map(image => image.decode()));

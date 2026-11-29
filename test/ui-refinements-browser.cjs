@@ -97,8 +97,9 @@ async function setup() {
   page.setDefaultTimeout(7000);
   await page.evaluateOnNewDocument(() => { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; });
   progress('Creating isolated SaaS fixture');
-  await Q.registerAndVerify(page, EMAIL);
-  familyId = await Q.createFamily(page, '合成界面核对-' + CASE, CHILD);
+  const headers = await Q.signInFixture(page, EMAIL);
+  familyId = await Q.fixtureFamily(headers, '合成界面核对-' + CASE, CHILD);
+  await page.goto(env.origin, { waitUntil: 'domcontentloaded' }); await Q.ready(page, familyId);
   await fixtureAction({ type: 'parent.setup', method: 'pin', pin: PIN, confirmPin: PIN }, false);
   await fixtureAction({ type: 'pointItem.save', item: { id: 'ui-common', name: '合成常用行为', points: 5, reason: '主动整理桌面', enabled: true } });
   if (CASE === 'picker') {
@@ -179,7 +180,8 @@ async function award() {
     await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'points-confirm');
     await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'parent-cancel');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'award-photo-album',
+      'Tab wraps from the confirmation to the first visible control of the award review');
     await click(page, '.sheet-footer ' + a('parent-cancel'));
     assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false);
     for (const [name, value] of Object.entries({ name: '合成核对行为', points: '5', recordTime: '11:45', reason: '主动收好书包' })) {
