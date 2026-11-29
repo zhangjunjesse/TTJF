@@ -471,6 +471,15 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .points-summary-stats span { margin-top: 4px; color: #52645a; font-size: 11px; }
 .points-summary-section { margin-top: 22px; }
 .points-summary-section h3 { margin: 0 0 10px; color: #20382c; font-size: 16px; font-weight: 700; }
+.points-categories .points-section-heading h3 { margin: 0; }
+.points-category-insight { margin: 8px 0; padding: 12px 14px; border-radius: 10px; background: #eef4eb; color: #284b36; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.points-category-insight strong { margin-right: .3em; }
+.points-category-table { width: 100%; table-layout: fixed; border-collapse: collapse; color: #294533; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.points-category-table th, .points-category-table td { text-align: right; vertical-align: middle; padding: 8px 3px; border-bottom: 1px solid #dee6dd; overflow-wrap: anywhere; }
+.points-category-table th:first-child { width: 30%; text-align: left; }
+.points-category-table thead th, .points-category-table small, .points-category-table caption { color: #52645a; font-weight: 500; font-size: 12px; }
+.points-category-table small { display: block; }
+.points-category-table caption { caption-side: bottom; padding-top: 8px; text-align: left; }
 .points-summary-days { border-top: 1px solid #dee6dd; }
 .points-summary-day { min-width: 0; border-bottom: 1px solid #dee6dd; }
 .points-day-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(70px, auto) 14px; align-items: center; gap: 11px; min-height: 52px; padding: 10px 4px; font-variant-numeric: tabular-nums; }
