@@ -164,13 +164,34 @@
       button(options, 'records', draw(options, 'chevron'), 'text-button points-section-link', '', '查看全部积分记录') + '</div>' +
       (days.length ? '<div class="points-record-days">' + groups.join('') + '</div>' : '<div class="points-records-empty"><p>暂无积分记录</p></div>') + '</section>';
   }
-  function behavior(options, item) {
-    return button(options, 'choose-point', '<span class="points-shortcut-symbol" aria-hidden="true">' + draw(options, 'star') + '</span><span class="behavior-copy"><b>' + esc(item.name) + '</b></span><strong>+' + item.points + '</strong>',
-      'behavior-card points-home-behavior', item.id, item.name + '，加' + item.points + '分');
+  function templateCategoryLabels(state) {
+    var labels = Object.create(null), groups = new Map(), categories;
+    (state ? state.pointItems : []).forEach(function (item) {
+      if (!item.enabled) return;
+      var key = JSON.stringify([item.name, item.points]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    });
+    groups.forEach(function (items) {
+      if (items.length < 2) return;
+      var ids = items.map(function (item) {
+        return item.categoryId === undefined ? M.suggestPointCategory(state, { itemId: item.id, name: item.name, reason: item.reason }) : item.categoryId;
+      });
+      if (ids.every(function (id) { return id === ids[0]; })) return;
+      if (!categories) categories = new Map(M.pointCategories(state).map(function (c) { return [c.id, c.name + (c.archived ? '（已归档）' : '')]; }));
+      items.forEach(function (item, index) { labels[item.id] = categories.get(ids[index]) || '未分类'; });
+    });
+    return labels;
+  }
+  function behavior(options, item, category) {
+    var hint = category ? '<span class="behavior-category">' + esc(category) + '</span>' : '';
+    return button(options, 'choose-point', '<span class="points-shortcut-symbol" aria-hidden="true">' + draw(options, 'star') + '</span><span class="behavior-copy"><b>' + esc(item.name) + '</b>' + hint + '</span><strong>+' + item.points + '</strong>',
+      'behavior-card points-home-behavior', item.id, item.name + (category ? '，' + category : '') + '，加' + item.points + '分');
   }
   function behaviors(options) {
     var items = options.items || [], allCount = options.allCount === undefined ? items.length : options.allCount;
-    return '<section class="points-behaviors points-paper" aria-labelledby="points-behaviors-heading"><div class="points-section-heading"><h2 id="points-behaviors-heading">快捷加分</h2>' + button(options, 'all-behaviors', (allCount > 1 ? allCount + ' 项 ' : '') + draw(options, 'chevron'), 'text-button points-section-link', '', '选择全部' + allCount + '个启用行为') + '</div><div class="points-behavior-grid">' + (items.length ? items.map(function (item) { return behavior(options, item); }).join('') : button(options, 'all-behaviors', '<span>' + draw(options, 'leaf') + '</span><b>添加一个值得鼓励的小习惯</b><small>保存常用行为，下次加分更方便</small>', 'points-behaviors-empty')) + '</div></section>';
+    var labels = templateCategoryLabels(options.state);
+    return '<section class="points-behaviors points-paper" aria-labelledby="points-behaviors-heading"><div class="points-section-heading"><h2 id="points-behaviors-heading">快捷加分</h2>' + button(options, 'all-behaviors', (allCount > 1 ? allCount + ' 项 ' : '') + draw(options, 'chevron'), 'text-button points-section-link', '', '选择全部' + allCount + '个启用行为') + '</div><div class="points-behavior-grid">' + (items.length ? items.map(function (item) { return behavior(options, item, labels[item.id]); }).join('') : button(options, 'all-behaviors', '<span>' + draw(options, 'leaf') + '</span><b>添加一个值得鼓励的小习惯</b><small>保存常用行为，下次加分更方便</small>', 'points-behaviors-empty')) + '</div></section>';
   }
   function render(options) {
     var summary = summaryFor(options);
@@ -224,5 +245,5 @@
       '<p class="points-summary-footnote">小结只统计加分，兑换礼品和购买道具请查看积分记录。</p>' + button(options, 'records', draw(options, 'list') + '<span>查看全部积分记录</span>', 'btn outline full points-summary-records') + '</div>';
   }
 
-  return { analyze: analyze, render: render, summaryBody: summaryBody };
+  return { analyze: analyze, render: render, summaryBody: summaryBody, templateCategoryLabels: templateCategoryLabels };
 }));

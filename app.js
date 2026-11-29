@@ -302,7 +302,7 @@
       if (f.data.recordDate && f.data.recordTime) action.at = M.calendarTimestamp(f.data.recordDate, f.data.recordTime, calendarZone());
       var submitted = submittedAwards[awardId], usesDefaultTime = f.data.recordTimeEdited === false && submitted && submitted.form === f;
       return action.name === record.name && action.points === record.points && action.reason === record.reason &&
-        action.categoryId === ((submitted ? submitted.action : record).categoryId || '') &&
+        action.categoryId === (submitted ? submitted.action : record).categoryId &&
         (!action.at || Date.parse(action.at) === Date.parse(record.at) || usesDefaultTime) &&
         (action.saveAsTemplate ? record.itemId === 'item-' + awardId : (action.itemId || '') === record.itemId) &&
         (ignorePhotos || JSON.stringify(action.photoIds || []) === JSON.stringify(record.photoIds || []));
@@ -315,7 +315,7 @@
       var award = submittedAwards[id], original = award.action;
       if (ui.form !== award.form && !((!ui.form.assistantDraft || ui.form.assistantDraft.actionId === id) &&
           (action.itemId || '') === (original.itemId || '') && action.name === original.name && action.points === original.points &&
-          (action.reason || '') === (original.reason || '') && (action.categoryId || '') === (original.categoryId || '') &&
+          (action.reason || '') === (original.reason || '') && action.categoryId === original.categoryId &&
           !!action.saveAsTemplate === !!original.saveAsTemplate && action.at === original.at)) return false;
       matched = award; return true;
     });
@@ -1063,7 +1063,7 @@
     var saved = f.kind === 'awardCategory' || (f.kind === 'pointItem' && !!d.id);
     var preset = f.kind === 'points' && !d.categorySource && behavior.itemId && find(state.pointItems, behavior.itemId);
     var source = d.categorySource || (saved ? 'saved' : preset && preset.categoryId !== undefined ? 'template' : 'auto');
-    var id = source === 'auto' || source === 'template' ? M.suggestPointCategory(state, behavior) : d.categoryId || '';
+    var id = source === 'auto' || source === 'template' ? M.suggestPointCategory(state, behavior) || undefined : d.categoryId;
     var note = { manual: '手动选择', assistant: '助手建议', template: '常用行为预设' }[source] || (source === 'auto' && id ? '自动建议' : '');
     if (source === 'template' && preset.categoryId && !id) note = '原分类已归档';
     if (source === 'manual' || source === 'assistant') {
@@ -1072,13 +1072,18 @@
     }
     return { id: id, note: note, automatic: source === 'auto', canSuggest: !saved };
   }
+  function setCategoryFromForm(target, f, values) {
+    var id = formPointCategory(f, values).id;
+    if (id === undefined) delete target.categoryId;
+    else target.categoryId = id;
+  }
   function pointCategoryOptions(choice) {
     var options = [['', '未分类']];
     if (choice.canSuggest) options.unshift(['@auto', choice.automatic && !choice.id ? '未分类（暂无建议）' : '按行为自动匹配']);
     M.pointCategories(state).forEach(function (c) {
       if (!c.archived || c.id === choice.id) options.push([c.id, c.name + (c.archived ? '（已归档）' : '')]);
     });
-    return selectOptions(choice.automatic && !choice.id ? '@auto' : choice.id, options);
+    return selectOptions(choice.automatic && !choice.id ? '@auto' : choice.id || '', options);
   }
   function pointCategoryField(f) {
     var choice = formPointCategory(f);
@@ -1356,9 +1361,11 @@
     return '<section class="companion-card" aria-label="成长伙伴"><div class="companion-heading">' + button('pet-growth', '<span id="home-feedback" class="pet-name" role="status" aria-live="polite" data-feedback="' + (ui.homeFeedback ? 'true' : 'false') + '" title="' + esc(ui.homeFeedback || pet.name) + '">' + esc(ui.homeFeedback || pet.name) + '</span><span class="pet-level">Lv.' + g.level + ' · ' + g.xp + ' 成长值' + (status ? ' · 探索' + status.exploration : '') + '</span>', 'pet-growth-entry', '', '查看' + pet.name + '的成长，' + g.stageName) + button('pet-hub', '<b>背包·探索</b><small>' + esc(goal) + '</small>', 'text-button pet-hub-entry', '', '背包和探索，' + goal) + '</div><div class="growth-track" role="progressbar" aria-label="本阶段成长进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(g.progress * 100) + '"><div style="width:' + Math.max(0, Math.min(100, g.progress * 100)) + '%"></div></div><button type="button" class="companion-scene" data-action="pet-touch" aria-label="免费摸摸' + esc(pet.name) + '"><div id="pet-art">' + petDrawing(pet.kind, g.stage, pet.name, ui.petReaction, false, 'hero') + '</div><span class="pet-touch-echo" aria-hidden="true">♥ 摸摸</span></button><p id="pet-dialogue" class="pet-announcement" aria-hidden="true">' + esc(ui.petMessage || '') + '</p><div class="companion-interactions" data-controls-key="' + esc(careControlsKey(status)) + '" aria-label="照料">' + careButtons(status) + '</div></section>';
   }
   function rankedItems() { return M.frequentPointItems(state, appClock()); }
-  function behaviorTile(p, i, extra) {
-    var symbol = extra === 'picker-behavior' ? '' : '<span class="behavior-symbol behavior-symbol-' + (i % 4) + '">' + icon(['leaf', 'pencil', 'sun', 'heart'][i % 4]) + '</span>';
-    return button('choose-point', symbol + '<span class="behavior-copy"><b>' + esc(p.name) + '</b>' + (p.reason && extra !== 'picker-behavior' ? '<small>' + esc(p.reason) + '</small>' : '') + '</span><strong>+' + p.points + '</strong>', 'behavior-card ' + (extra || ''), p.id, p.name + '，加' + p.points + '分');
+  function behaviorTile(p, i, extra, category) {
+    var picker = extra === 'picker-behavior', hint = category ? '<span class="behavior-category">' + esc(category) + '</span>' : '';
+    var symbol = picker ? '' : '<span class="behavior-symbol behavior-symbol-' + (i % 4) + '">' + icon(['leaf', 'pencil', 'sun', 'heart'][i % 4]) + '</span>';
+    var detail = picker ? '' : hint + (p.reason ? '<small>' + esc(p.reason) + '</small>' : '');
+    return button('choose-point', symbol + '<span class="behavior-copy"><b>' + esc(p.name) + '</b>' + detail + '</span><strong>+' + p.points + '</strong>' + (picker ? hint : ''), 'behavior-card ' + extra + (category ? ' has-category' : ''), p.id, p.name + (category ? '，' + category : '') + '，加' + p.points + '分');
   }
   function homeSummary() {
     var date = today();
@@ -1373,7 +1380,8 @@
     if (ui.homeMode === 'points') {
       return window.FamilyHomePoints.render({ state: state, summary: homeSummary(), items: items, allCount: all.length, icon: icon, button: button });
     }
-    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + '<section class="frequent-behaviors home-behaviors"><div class="home-behavior-heading"><h2>棒棒哒</h2>' + button('all-behaviors', '全部行为 <small>' + all.length + '</small>' + icon('chevron'), 'text-button', '', '选择全部' + all.length + '个启用行为') + '</div><div class="home-behavior-buttons count-' + items.length + '">' + (items.length ? items.map(function (p, i) { return behaviorTile(p, i, 'home-behavior'); }).join('') : button('all-behaviors', icon('edit') + '<span>设置常用行为</span>', 'empty-behaviors')) + '</div></section></section>';
+    var labels = window.FamilyHomePoints.templateCategoryLabels(state);
+    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + '<section class="frequent-behaviors home-behaviors"><div class="home-behavior-heading"><h2>棒棒哒</h2>' + button('all-behaviors', '全部行为 <small>' + all.length + '</small>' + icon('chevron'), 'text-button', '', '选择全部' + all.length + '个启用行为') + '</div><div class="home-behavior-buttons count-' + items.length + '">' + (items.length ? items.map(function (p, i) { return behaviorTile(p, i, 'home-behavior', labels[p.id]); }).join('') : button('all-behaviors', icon('edit') + '<span>设置常用行为</span>', 'empty-behaviors')) + '</div></section></section>';
   }
   function pickerData() {
     var f = ui.form, query = (f.data.query || '').trim().toLowerCase(), all = rankedItems(), items = all.filter(function (p) { return !query || (p.name + ' ' + (p.reason || '')).toLowerCase().indexOf(query) >= 0; });
@@ -1401,7 +1409,10 @@
     f.data.page = Math.max(0, Math.min(pages - 1, Math.floor(Number(f.data.page) || 0)));
     return { all: all.length, total: items.length, query: query, page: f.data.page, pages: pages, pageSize: pageSize, items: items.slice(f.data.page * pageSize, (f.data.page + 1) * pageSize) };
   }
-  function pickerResults(data) { return '<div class="picker-grid count-' + data.items.length + '">' + (data.items.length ? data.items.map(function (p, i) { return behaviorTile(p, i, 'picker-behavior'); }).join('') : '<div class="picker-empty"><p>' + (data.query ? '没有匹配项' : '暂无常用项') + '</p>' + button(data.query ? 'picker-clear' : 'points-new', data.query ? '清除' : icon('plus'), data.query ? 'btn outline' : 'icon-button nav-add', '', data.query ? '清除搜索' : '新增加分') + '</div>') + '</div>'; }
+  function pickerResults(data) {
+    var labels = window.FamilyHomePoints.templateCategoryLabels(state);
+    return '<div class="picker-grid count-' + data.items.length + '">' + (data.items.length ? data.items.map(function (p, i) { return behaviorTile(p, i, 'picker-behavior', labels[p.id]); }).join('') : '<div class="picker-empty"><p>' + (data.query ? '没有匹配项' : '暂无常用项') + '</p>' + button(data.query ? 'picker-clear' : 'points-new', data.query ? '清除' : icon('plus'), data.query ? 'btn outline' : 'icon-button nav-add', '', data.query ? '清除搜索' : '新增加分') + '</div>') + '</div>';
+  }
   function pickerFooter(data) {
     return '<button type="button" data-action="picker-prev" class="icon-button" aria-label="上一页"' + (data.page === 0 ? ' disabled' : '') + '>' + icon('back') + '</button><label class="picker-page-label">第 <input id="behavior-page" type="number" min="1" max="' + data.pages + '" inputmode="numeric" value="' + (data.page + 1) + '" aria-label="跳转到指定页"><span id="behavior-page-total"> / ' + data.pages + ' 页</span></label><button type="button" data-action="picker-next" class="icon-button" aria-label="下一页"' + (data.page + 1 >= data.pages ? ' disabled' : '') + '>' + icon('arrow') + '</button>';
   }
@@ -2161,7 +2172,13 @@
   }
   function makeAction(f, v) {
     if (f.kind === 'assistantReview') return clone(f.data.command);
-    if (f.kind === 'points') { var action = { type: 'points.add', itemId: v.itemId || undefined, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim(), categoryId: formPointCategory(f, v).id }; if (v.saveAsTemplate === true && !v.itemId) action.saveAsTemplate = true; if (v.recordTime) action.at = M.calendarTimestamp(today(), v.recordTime, calendarZone()); return addAwardPhotoIds(action, f); }
+    if (f.kind === 'points') {
+      var action = { type: 'points.add', itemId: v.itemId || undefined, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim() };
+      setCategoryFromForm(action, f, v);
+      if (v.saveAsTemplate === true && !v.itemId) action.saveAsTemplate = true;
+      if (v.recordTime) action.at = M.calendarTimestamp(today(), v.recordTime, calendarZone());
+      return addAwardPhotoIds(action, f);
+    }
     if (f.kind === 'petBuy') { var status = playStatus(), supply = status && find(status.catalog, f.data.itemId), quantity = Number(v.quantity); if (!supply || !isFinite(quantity) || quantity < 1 || quantity > 10 || quantity !== Math.floor(quantity)) throw new Error('数量无效'); return { type: 'pet.buy', itemId: supply.id, quantity: quantity, expectedPoints: quantity * supply.points }; }
     if (f.kind === 'request') return { type: 'redemption.request', rewardId: f.data.rewardId };
     if (f.kind === 'approve') { var req = find(state.requests, f.data.requestId), reward = req && find(state.rewards, req.rewardId); if (!reward || req.status !== 'pending') throw new Error('申请已更新'); return { type: 'redemption.approve', requestId: req.id, expectedPoints: reward.points, note: (v.note || '').trim() }; }
@@ -2171,7 +2188,7 @@
     if (f.kind === 'pointItem') {
       if (f.data.id && !find(state.pointItems, f.data.id)) throw new Error('常用项不存在');
       var item = { id: f.data.id, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim(), enabled: v.enabled === 'true' };
-      if (!f.data.id || f.data.categorySource || f.data.categoryId !== undefined) item.categoryId = formPointCategory(f, v).id;
+      setCategoryFromForm(item, f, v);
       return { type: 'pointItem.save', item: item };
     }
     if (f.kind === 'pointCategory') return { type: 'pointCategory.save', category: { id: f.data.id, name: v.name.trim(), archived: v.archived === 'true' } };
@@ -2381,7 +2398,7 @@
       if (form.id === 'editor-form' || review) {
         choosePointCategory(ui.form, input.value);
         if (review) {
-          ui.auth.tx.action.categoryId = formPointCategory(ui.form).id;
+          setCategoryFromForm(ui.auth.tx.action, ui.form);
           ui.auth.tx.signature = awardSignature(ui.auth.tx.action);
           ui.auth.tx.grant = null;
           saveFormDraft(ui.form); refreshPointCategory(ui.form);

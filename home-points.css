@@ -112,6 +112,7 @@ body:has(.points-home) #toast.points-receipt {
 }
 .points-home .points-home-behavior:not(:only-child) { padding-inline: 10px; border-radius: 12px; background: #f0f4ed; }
 .points-home-behavior .behavior-copy { display: block; min-width: 0; }
+.behavior-card .behavior-category { display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal; color: #48634f; font-size: 12px; font-weight: 500; line-height: 18px; }
 .points-shortcut-symbol { display: none; }
 .points-home .points-home-behavior:only-child { grid-column: 1 / -1; display: grid; grid-template-columns: var(--home-leading) minmax(0,1fr) fit-content(38%); gap: var(--home-column-gap); }
 .points-home-behavior:only-child .points-shortcut-symbol { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #42644b; background: #eef3e9; }
@@ -394,9 +395,12 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-search input { padding-left: 14px; border: 1px solid #c9d5c6; border-radius: 12px; color: #20382c; background: #fff; box-shadow: none; font-size: 16px; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-search input::placeholder { color: #66766a; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-search .icon-button { color: #5b705f; border: 0; background: transparent; box-shadow: none; }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 88px; gap: 12px; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(88px, auto); gap: 12px; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 22px; gap: 3px; padding: 10px 12px; border: 0; border-radius: 12px; color: #20382c; background: #f0f4ed; box-shadow: none; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-copy { grid-column: 1; grid-row: 1; align-self: start; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .picker-behavior.has-category { grid-template-columns: fit-content(42%) minmax(0, 1fr); grid-template-rows: minmax(21px, 1fr) minmax(22px, auto); column-gap: 6px; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .picker-behavior.has-category .behavior-copy { grid-column: 1 / -1; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-category { grid-column: 2; grid-row: 2; align-self: center; justify-self: end; max-width: 100%; text-align: right; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-copy b { color: #273f2e; font-size: 16px; line-height: 21px; font-weight: 550; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card > strong { grid-column: 1; grid-row: 2; max-width: 100%; color: #365e42; font-size: 18px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-empty { gap: 14px; }
@@ -463,7 +467,7 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 @media (max-height: 440px) {
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .behavior-picker-body { padding-block: 4px 8px; }
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-section-heading { margin-bottom: 6px; }
-  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid { grid-auto-rows: 64px; gap: 8px; }
+  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid { grid-auto-rows: minmax(64px, auto); gap: 8px; }
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card { padding-block: 6px; }
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-copy b { display: block; white-space: nowrap; text-overflow: ellipsis; }
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-footer { padding-block: 4px; }
