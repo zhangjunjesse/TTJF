@@ -22,6 +22,8 @@
 
 ## 验证入口
 
+- 积分分类通过既有家庭账本保存。更改分类只影响记录归类。用 `npm run test:point-categories:browser` 验证真实界面和 SQLite，`POINT_CATEGORY_CASE=history|assistant|template|matching` 分别覆盖补选与七日对比、助手建议与纠正、模板保留家长选择、新建分类后的自动建议及同名模板选择。
+
 - `npm test`：领域、旧服务、客户端、家庭日期回归，包含真实 Edge/Chrome 的客户端用例。
 - `npm run test:saas`：真实临时 SQLite 文件、账号/家庭/业务/生命周期/清理及备份恢复。
 - `test/saas-package.test.cjs` 已纳入 `test:saas`：验证 Docker 显式 COPY 和默认拒绝清单包含 HTML 资源，并通过真实 SaaS HTTP 检查临时打包静态根；不等于实际镜像构建。

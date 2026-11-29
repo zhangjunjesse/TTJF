@@ -1,0 +1,41 @@
+name: Point categories
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  categories:
+    name: Category ledger, assistant and mobile flows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Check classification, calendar comparisons and assistant intent
+        run: node --test test/point-categories.test.cjs test/home-points.test.cjs test/assistant-chat.test.cjs
+      - name: Check real family authorization, receipts and retries
+        run: node --test test/saas-action-audit.test.cjs test/saas-parent-device.test.cjs test/saas-assistant-chat.test.cjs
+      - name: Classify a past award and maintain its category
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: history
+      - name: Confirm an edited assistant suggestion
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: assistant
+      - name: Reuse a template with an explicit category choice
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: template
+      - name: Recognize a new category and distinguish similar templates
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: matching
