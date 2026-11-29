@@ -149,8 +149,10 @@ test('operators can preview, publish and switch registered test entries while fa
 test('concurrent first selections and updates to a retired selection preserve optimistic concurrency', async t => {
   const f = await H.fixture(t, { partnerGameOperatorEmails: OPS, partnerGameCatalog: catalog, partnerGameId: '' });
   const operator = await H.register(f, OPS);
-  const second = await f.start();
-  const results = await Promise.all([save(f.server, operator, 1, catalog[0].id), save(second, operator, 1, catalog[1].id)]);
+  const rootDir = installTestFiles(f);
+  const first = await f.start({ rootDir });
+  const second = await f.start({ rootDir });
+  const results = await Promise.all([save(first, operator, 1, catalog[0].id), save(second, operator, 1, catalog[1].id)]);
   assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
   const winner = results.find(result => result.status === 200).body;
   for (const result of results) {
@@ -158,14 +160,29 @@ test('concurrent first selections and updates to a retired selection preserve op
     assert.equal(result.body.revision, 2);
   }
   await f.database.query("UPDATE saas_partner_game_settings SET game_id='creek',revision=7 WHERE singleton=1");
-  const retired = (await read(f.server, operator)).body;
+  const retired = (await read(first, operator)).body;
   assert.equal(retired.game, null);
   assert.equal(retired.revision, 7);
-  assert.equal((await save(f.server, operator, 2, catalog[0].id)).status, 409);
-  const replaced = await save(f.server, operator, 7, catalog[0].id);
+  assert.equal((await save(first, operator, 2, catalog[0].id)).status, 409);
+  const replaced = await save(first, operator, 7, catalog[0].id);
   assert.equal(replaced.status, 200);
   assert.equal(replaced.body.revision, 8);
   assert.deepEqual(replaced.body.game, catalog[0]);
+});
+
+test('a missing game document cannot replace the published selection', async t => {
+  const f = await H.fixture(t, { partnerGameOperatorEmails: OPS, partnerGameCatalog: catalog, partnerGameId: '' });
+  const rootDir = installTestFiles(f);
+  const server = await f.start({ rootDir });
+  const operator = await H.register(f, OPS);
+  const [current, missing] = catalog;
+  const published = await save(server, operator, 1, current.id);
+  assert.equal(published.status, 200);
+  fs.unlinkSync(path.join(rootDir, missing.entry.slice(1)));
+  assert.equal((await H.request(server, 'GET', PAGE + '/preview?gameId=' + missing.id, undefined, operator)).status, 404);
+  assert.equal((await save(server, operator, published.body.revision, missing.id)).status, 404);
+  assert.deepEqual((await read(server, operator)).body, published.body);
+  assert.equal((await H.request(server, 'GET', current.entry)).status, 200);
 });
 
 test('active and preview game files never follow junctions outside the static tree', async t => {

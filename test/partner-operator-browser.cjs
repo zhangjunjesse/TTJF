@@ -62,12 +62,17 @@ async function empty(env) {
 }
 
 function writeSampleRoot(directory) {
-  for (const file of ['operator-partner-games.html', 'operator-partner-games.js', 'operator-partner-games.css']) {
-    fs.copyFileSync(path.join(Q.ROOT, file), path.join(directory, file));
+  for (const file of fs.readdirSync(Q.ROOT)) {
+    if (/\.(?:html|css|js|webmanifest)$/.test(file)) fs.copyFileSync(path.join(Q.ROOT, file), path.join(directory, file));
   }
+  fs.cpSync(path.join(Q.ROOT, 'assets'), path.join(directory, 'assets'), { recursive: true });
   const target = path.join(directory, sample.entry.slice(1));
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>目录测试页</title><p>测试预览内容</p></html>');
+  fs.writeFileSync(target, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>目录测试页</title>
+    <button id="play">接一颗星星</button><output id="score">0</output>
+    <script>let score = 0; document.getElementById('play').onclick = () => {
+      document.getElementById('score').textContent = ++score;
+    };</script></html>`);
 }
 
 async function catalog(env) {
@@ -79,8 +84,9 @@ async function catalog(env) {
     await Q.click(page, '#preview-game');
     const iframe = await page.waitForSelector('#preview-frame iframe');
     const preview = await iframe.contentFrame();
-    await preview.waitForSelector('p', { visible: true });
-    assert.equal(await preview.$eval('p', node => node.textContent), '测试预览内容');
+    await preview.waitForSelector('#play', { visible: true });
+    await preview.click('#play');
+    assert.equal(await preview.$eval('#score', node => node.textContent), '1');
     assert.equal(await iframe.evaluate(node => node.getAttribute('sandbox')), 'allow-scripts');
     assert.equal(await preview.evaluate(() => window.origin), 'null');
     assert.equal(await page.$eval('#current-game', node => node.textContent), '暂无');
@@ -96,10 +102,31 @@ async function catalog(env) {
     await page.waitForFunction(title => document.getElementById('current-game').textContent === title, {}, sample.title);
     assert.equal(await page.$('#preview-frame iframe'), null);
     const published = await fetch(env.origin + sample.entry);
-    assert.equal(published.status, 200); assert.match(await published.text(), /测试预览内容/);
+    assert.equal(published.status, 200); assert.match(await published.text(), /接一颗星星/);
     const persisted = await openOperator(page, env);
     assert.deepEqual(persisted.game, sample); assert.equal(persisted.revision, initial.revision + 1);
     await Q.shot(page, 'operator-sample-published');
+  });
+  await Q.check('A separate family can play the published HTML game across a catalog refresh', async () => {
+    const family = await accountPage(env, 'game-family@example.test', true);
+    await family.goto(env.origin);
+    await Q.ready(family);
+    await Q.pointsHome(family);
+    const [document] = await Promise.all([
+      family.waitForResponse(response => new URL(response.url()).pathname === sample.entry),
+      Q.B.homeView(family, 'companion')
+    ]);
+    assert.equal(document.status(), 200);
+    const iframe = await family.waitForSelector('[data-game-state="ready"] iframe');
+    const game = await iframe.contentFrame();
+    await game.click('#play');
+    assert.equal(await game.$eval('#score', node => node.textContent), '1');
+    const refreshed = await family.waitForResponse(response => new URL(response.url()).pathname === '/api/partner-game', { timeout: 22000 });
+    assert.deepEqual((await refreshed.json()).game, sample);
+    await game.click('#play');
+    assert.equal(await game.$eval('#score', node => node.textContent), '2');
+    assert.equal(await Q.visible(family, '[data-partner-game] .partner-game-status'), false);
+    await Q.shot(family, 'family-playing-published-game');
   });
 }
 

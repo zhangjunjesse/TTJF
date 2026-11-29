@@ -103,8 +103,32 @@ async function retry(page) {
   });
 }
 
+async function firstYard(page, env) {
+  await Q.check('A new family can find, open and start its yard from the partner archive', async () => {
+    const before = (await env.api(page, '/api/state')).body;
+    assert.equal(Boolean(before.state.farm?.initialized), false);
+    await click(page, action('preferences'));
+    await click(page, action('pet-hub'));
+    const yard = '.sheet ' + action('farm-open');
+    for (const tab of ['bag', 'supply', 'explore']) {
+      await click(page, '.sheet ' + action('pet-tab', tab));
+      assert.equal(await Q.visible(page, yard), true, tab + ' must offer the yard');
+    }
+    await click(page, yard);
+    await page.waitForSelector('.sheet ' + action('farm-start'), { visible: true });
+    assert.equal((await env.api(page, '/api/state')).body.revision, before.revision);
+    await click(page, '.sheet ' + action('farm-start'));
+    await page.waitForFunction(() => FamilyDemo.getUI().farmStatus?.initialized);
+    const after = (await env.api(page, '/api/state')).body;
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.state.farm.initialized, true);
+    await click(page, action('farm-home'));
+    await B.reachable(page, action('add-points'));
+  });
+}
+
 async function run() {
-  const cases = { empty, scope, retry };
+  const cases = { empty, scope, retry, 'first-yard': firstYard };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_GAME_CASE');
   Q.phase('partner-' + CASE);
   const env = await Q.initialize();

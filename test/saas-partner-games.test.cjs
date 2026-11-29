@@ -84,3 +84,12 @@ test('retired game endpoints cannot read or change the family ledger', async t =
 test('invalid initial game paths fail before opening a database or mail transport', async () => {
   await assert.rejects(createSaasServer({ publicOrigin: H.ORIGIN, partnerGameId: 'https://example.test/game.html' }), /PARTNER_GAME_ID/);
 });
+
+test('a catalog containing an entry the family cannot open is rejected before startup', async () => {
+  for (const id of ['two--dashes', 'bad-', 'x'.repeat(81)]) {
+    const game = { id, title: '目录测试', entry: '/games/' + id + '/index.html' };
+    await assert.rejects(createSaasServer({ publicOrigin: H.ORIGIN, partnerGameCatalog: [game] }), /partnerGameCatalog/, id);
+  }
+  const game = { id: 'sample', title: '目录测试', entry: '/games/other/index.html' };
+  await assert.rejects(createSaasServer({ publicOrigin: H.ORIGIN, partnerGameCatalog: [game] }), /partnerGameCatalog/);
+});
