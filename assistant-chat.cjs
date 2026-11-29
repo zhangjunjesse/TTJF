@@ -37,7 +37,8 @@ function modelContext(state,now,context,text) {
     return chosen.slice(0,limit).map(row=>T.copy(row,keys));
   }
   return {familyDay:parts.date,localTime:parts.time,view:context.view || '',form:context.form || '',targetId:context.targetId || '',
-    pointItems:project(state.pointItems,['id','name','points','enabled'],'name','pointItems'),rewards:project(state.rewards,['id','name','points','category','enabled'],'name','rewards'),
+    pointCategories:T.modelPointCategories(state,text,context.form==='points' || context.form==='pointItem'),
+    pointItems:project(state.pointItems,['id','name','points','enabled','categoryId'],'name','pointItems'),rewards:project(state.rewards,['id','name','points','category','enabled'],'name','rewards'),
     tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done'],'title','tasks'),
     requests:project((state.requests || []).filter(row=>row.status==='pending'),['id','rewardId','name','points','status'],'name','requests'),
     disclosure:{candidateLimit:limit,truncated,ambiguous,note:'仅列本轮明确匹配或选定的对象；其余内容由本地 read 工具查询。'}};
@@ -169,6 +170,18 @@ function localAwardNotation(text,state,now) {
 }
 function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
+  const selection=A.pointCategoryClause(text,state);
+  if (selection) {
+    const original=selection.text?localSingle(selection.text,state,now,options):T.activeDraft(options);
+    const type=original && (original.kind==='form'?'pointItem.save':original.action?.type);
+    if (type==='points.add' || type==='pointItem.save') {
+      if (selection.categoryId===null) return T.clarify('请选择当前家庭启用的积分分类，或选未分类。');
+      const fields=original.fields || original.action.payload.item || original.action.payload;
+      const edited={...fields,categoryId:selection.categoryId};
+      return T.normalizeAction({type,payload:type==='pointItem.save'?{item:edited}:edited},state,now);
+    }
+    if (!selection.text) return T.clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
+  }
   const period=T.periodFromText(text);
   const reminderCommand=/提醒(?:我|我们|孩子|他|她)/.test(text) ||
     /提醒/.test(text) && A.interpret(text,state,legacyNow(now)).action?.type==='task.save';
@@ -236,8 +249,9 @@ function localSingle(text,state,now,options={}) {
     if (result.action.type==='points.add') {
       const payload=result.action.payload;
       if (!/(?:原因|理由)(?:是|为|[:：])|因为/.test(text)) delete payload.reason;
-      const described=text.replace(/(?:[，,]\s*)?(?:原因|理由)(?:是|为|[:：]).*$/,'').replace(/(?:加|给|奖励|记)(?:上|积分)?(?:孩子|他|她)?\s*[零〇一二两三四五六七八九十百\d]+\s*(?:积分|分(?!钟))/g,'').replace(/[零〇一二两三四五六七八九十百\d]+\s*(?:积分|分(?!钟))/g,'').replace(/^(?:请)?(?:帮我)?(?:给)?(?:孩子|他|她)?\s*(?:今天|这次|刚才|行为[:：]|名称[:：])*/,'').replace(/^[，,。:：\s]+|[，,。:：\s]+$/g,'');
+      const described=text.replace(/(?:[，,]\s*)?(?:原因|理由)(?:是|为|[:：]).*$/,'').replace(/(?:加(?:分|上|积分)?|给|奖励|记)(?:孩子|他|她)?[，,：:\s]*[零〇一二两三四五六七八九十百\d]+\s*(?:个)?(?:积分|分(?!钟))/g,'').replace(/[零〇一二两三四五六七八九十百\d]+\s*(?:个)?(?:积分|分(?!钟))/g,'').replace(/^(?:请)?(?:帮我)?(?:给)?(?:孩子|他|她)?\s*(?:记一(?:次|笔)|今天|这次|刚才|行为[:：]|名称[:：])*/,'').replace(/^[，,。:：\s]+|[，,。:：\s]+$/g,'');
       if (described && described.length<=120) payload.name=described;
+      delete payload.categoryId;
     }
     return T.normalizeAction(result.action,state,now);
   }
@@ -271,6 +285,13 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const now=suppliedNow===undefined?new Date():new Date(suppliedNow), context=T.plain(inputOptions)?contextOf(inputOptions):null;
     if (!context || !Number.isFinite(+now)) return tagged(T.clarify('请从当前家庭重新打开助手后再试。'),'local');
     const options={...inputOptions,context,text:text.trim()};
+    const categoryQuery=T.categoryQueryFromText(text,state);
+    if (categoryQuery) return T.fitResult(tagged(T.queryResult(categoryQuery,state,now),'local'),state,now);
+    const categoryEdit=A.pointCategoryClause(text,state);
+    if (categoryEdit && !categoryEdit.text) {
+      const prior=draftState(options.draft,options.draftStatus);
+      return tagged(localSingle(text,state,now,{...options,draft:prior.draft}),'local');
+    }
     if (enabled && !apiKey) throw new Error('ASSISTANT_UNAVAILABLE');
     if (!enabled) {
       const prior=draftState(options.draft,options.draftStatus), localOptions={...options,draft:prior.draft,draftStatus:prior.status}, fixed=preflight(text);

@@ -674,7 +674,7 @@ async function run() {
   });
   if (setup) assert.equal(setup.status, 200);
   if (device === 'template') {
-    const rule = {id:'assistant-test-template',type:'pointItem.save',item:{id:'reading-rule',name:'独立阅读',points:8,reason:'上次的情况',enabled:true}};
+    const rule = {id:'assistant-test-template',type:'pointItem.save',item:{id:'reading-rule',name:'独立阅读',points:8,reason:'上次的情况',enabled:true,categoryId:'exercise'}};
     const revision = setup.body.revision;
     const challenge = await env.api(page, '/api/parent/challenge', 'POST', {revision, action:rule});
     assert.equal(challenge.status, 200);
@@ -739,7 +739,7 @@ async function run() {
       await page.waitForSelector(selector('apply'), {visible:true}); await click(page, selector('apply'));
       const values = await page.$eval('#editor-form', form => Object.fromEntries(new FormData(form)));
       assert.equal(values.itemId, 'reading-rule'); assert.equal(values.name, '独立阅读');
-      assert.equal(values.points, '8'); assert.equal(values.reason, '');
+      assert.equal(values.points, '8'); assert.equal(values.reason, ''); assert.equal(values.categoryId, 'exercise');
       assert.deepEqual(await ledger(), []); assert.deepEqual(Q.report.pageErrors, []);
     });
     return;
@@ -789,12 +789,15 @@ async function run() {
     await click(page, '#assistant-chat-send');
     await page.waitForSelector(selector('apply'), {visible:true});
     assert.equal((await ledger()).length, 0);
+    assert.match(await page.$eval('.assistant-draft-card', node => node.textContent), /学习/);
     await Q.shot(page, 'phone-award-draft');
     await click(page, selector('apply'));
     const read = name => page.$eval('#editor-form [name="' + name + '"]', node => node.value);
     assert.equal(await read('points'), '5');
     assert.match(await read('name'), /阅读/);
     assert.equal(await read('reason'), '自己选了一本书');
+    assert.equal(await read('categoryId'), 'study');
+    await page.select('#editor-form [name="categoryId"]', 'habits');
     await B.fillForm(page, {points:'7'});
     await click(page, Q.save); await click(page, action('points-confirm'));
     await page.waitForSelector('#parent-form [name="answer"]', {visible:true});
@@ -803,13 +806,14 @@ async function run() {
     await page.waitForSelector('#assistant-chat-input', {visible:true});
     await page.waitForFunction(() => !document.querySelector('[data-assistant-action="apply"]'));
     const rows = await ledger();
-    assert.equal(rows.length, 1); assert.equal(rows[0].points, 7);
+    assert.equal(rows.length, 1); assert.equal(rows[0].points, 7); assert.equal(rows[0].categoryId, 'habits');
   });
   await Q.check('conversation survives refresh, then clears without removing the award', async () => {
     await page.reload({waitUntil:'load'}); await Q.ready(page, family); await open();
     await page.waitForFunction(() => document.querySelector('#family-assistant-panel').textContent.includes('今天独立阅读加5分'));
     const card = await page.$eval('.assistant-draft-card', node => node.textContent);
     assert.match(card, /已办理/); assert.match(card, /\+7\s*分/); assert.doesNotMatch(card, /\+5\s*分/);
+    assert.match(card, /生活习惯/); assert.doesNotMatch(card, /学习/);
     await Q.shot(page, 'phone-edited-award-receipt');
     await click(page, selector('clear')); await click(page, selector('confirm-clear'));
     await page.waitForFunction(() => !document.querySelector('#family-assistant-panel').textContent.includes('今天独立阅读加5分'));

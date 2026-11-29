@@ -92,7 +92,7 @@ test('assistant edited award receipt reflects the actual ledger, rolls back with
   await H.setup(f, owner, 'math');
   const initial = (await read(f, owner)).body, proposed = await turn(f, owner, initial.generation, '阅读加5分');
   const original = command(proposed.body.draft), edited = { ...original,
-    action: { ...original.action, name: '实际整理书包', points: 7, reason: '家长补充', saveAsTemplate: true,
+    action: { ...original.action, name: '实际整理书包', points: 7, reason: '家长补充', categoryId: 'habits', saveAsTemplate: true,
       at: new Date(f.clock.value - 60000).toISOString() } };
   const authorized = { ...edited, grant: await grant(f, owner, edited) };
   await f.database.exec("CREATE TRIGGER reject_edited_chat BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'injected chat failure'); END");
@@ -107,6 +107,10 @@ test('assistant edited award receipt reflects the actual ledger, rolls back with
   assert.equal(message.committed, true); assert.equal(committed.draft, undefined);
   assert.equal(message.result.action.payload.name, actual.name); assert.equal(message.result.action.payload.points, actual.points);
   assert.equal(message.result.action.payload.reason, actual.reason); assert.equal(message.result.action.payload.at, actual.at);
+  assert.equal(original.action.categoryId, 'study'); assert.equal(actual.categoryId, 'habits');
+  assert.equal(message.result.action.payload.categoryId, actual.categoryId); assert.equal(message.result.receipt.record.categoryName, '生活习惯');
+  assert.equal(applied.body.state.pointItems[0].categoryId, actual.categoryId);
+  assert.match(message.text, /生活习惯/); assert.doesNotMatch(message.text, /学习/);
   assert.match(message.text, /实际整理书包.*\+7 分.*家长补充/); assert.doesNotMatch(message.text, /提案阅读|\+5 分/);
   assert.equal(message.result.action.payload.saveAsTemplate, true); assert.match(message.result.summary, /常用行为/);
   assert.equal(message.result.receipt.revision, applied.body.revision); assert.equal(message.result.receipt.actionId, edited.action.id);
@@ -173,8 +177,9 @@ test('assistant committed receipt snapshots every supported action from the subm
     });
   }
   await commit('编辑另一条常用行为', { type: 'pointItem.save', payload: { item: { id: first.id, points: 4 } } },
-    { item: { id: second.id, name: '实际新规则', points: 9, enabled: false } }, true, receipt => {
+    { item: { id: second.id, name: '实际新规则', points: 9, enabled: false, categoryId:'exercise' } }, true, receipt => {
       assert.deepEqual(receipt.action.payload.item, state.pointItems.find(row => row.id === second.id));
+      assert.equal(receipt.receipt.record.categoryName, '运动'); assert.match(receipt.summary,/运动/);
       assert.match(receipt.summary, /实际新规则.*9 分.*停用/);
     });
   await commit('补全不完整的常用行为表单', { kind: 'form', form: 'pointItem', title: '新建常用行为', fields: { points: 5 }, missing: ['name'], question: '叫什么？' },
@@ -243,9 +248,10 @@ test('assistant committed receipt snapshots every supported action from the subm
     assert.equal(receipt.receipt.record.name, '实际新规则'); assert.match(receipt.summary, /实际新规则.*历史积分保留/);
   });
   await commit('实际加分内容', { type: 'points.add', payload: { name: '最初加分', points: 3 } },
-    { name: '实际加分', points: 6, reason: '家长理由' }, true, (receipt, action) => {
+    { name: '实际加分', points: 6, reason: '家长理由', categoryId:'exercise' }, true, (receipt, action) => {
       const actual = state.points.find(row => row.id === 'points-' + action.id);
-      assert.deepEqual(receipt.action.payload, pick(actual, ['itemId', 'name', 'points', 'reason', 'at']));
+      assert.deepEqual(receipt.action.payload, pick(actual, ['itemId', 'name', 'points', 'reason', 'at','categoryId']));
+      assert.equal(receipt.receipt.record.categoryName,'运动');
       assert.match(receipt.summary, /实际加分.*\+6 分.*家长理由/);
     });
   assert.deepEqual([...seen].sort(), ['pointItem.delete', 'pointItem.save', 'points.add', 'redemption.approve', 'redemption.cancel',
@@ -253,7 +259,9 @@ test('assistant committed receipt snapshots every supported action from the subm
   const snapshots = (await read(f, owner)).body.messages;
   await direct({ type: 'pointItem.save', item: { id: first.id, name: '后来修改的名称', points: 50 } });
   await direct({ type: 'reward.save', reward: { id: rewardB.id, name: '后来修改的礼品', points: 30 } });
-  assert.deepEqual((await read(f, owner)).body.messages, snapshots, 'later rule and reward edits never rewrite committed snapshots');
+  await direct({ type: 'pointCategory.save', category: { id:'exercise', name:'体能' } });
+  await direct({ type: 'points.categorize', pointId:state.points.at(-1).id, categoryId:'' });
+  assert.deepEqual((await read(f, owner)).body.messages, snapshots, 'later rule, reward and category edits never rewrite committed snapshots');
 });
 
 test('assistant long edited multi-step receipts preserve complete notes without rejecting a valid ledger commit', async t => {
@@ -266,11 +274,12 @@ test('assistant long edited multi-step receipts preserve complete notes without 
   let draft = proposed.body.draft;
   const reason = '\u0000'.repeat(1999) + '尾';
   for (let index = 0; index < 5; index++) {
-    const body = command(draft, index); body.action = { ...body.action, name: '实际第' + index + '笔', points: index + 2, reason };
+    const body = command(draft, index); body.action = { ...body.action, name: '实际第' + index + '笔', points: index + 2, categoryId:'study', reason };
     const applied = await H.request(f.server, 'POST', '/api/action', { ...body, grant: await grant(f, owner, body) }, owner);
     assert.equal(applied.status, 200, JSON.stringify(applied.body));
     const current = (await read(f, owner)).body, row = current.messages.at(-1).result.steps[index];
     assert.equal(row.action.payload.reason, reason); assert.equal(row.action.payload.points, index + 2);
+    assert.equal(row.action.payload.categoryId, 'study'); assert.match(row.summary, /学习/);
     assert.equal(applied.body.state.points.at(-1).reason, reason);
     assert.ok(row.summary.length < reason.length); assert.match(row.summary, /完整内容已保存在记录中/);
     draft = current.draft;

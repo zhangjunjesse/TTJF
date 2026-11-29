@@ -3,10 +3,11 @@
 // This module only reads state and validates proposals. M.apply returns a copy;
 // no database, grant, receipt, or persistence API is available to the tools.
 const M = require('./model.js');
+const A = require('./assistant.js');
 const configured = require('./config/assistant/tools.json');
 const ZONE = 'Asia/Shanghai';
 const ROUTES = Object.freeze({points:'积分',pointItems:'常用行为',rewards:'礼品',redemptions:'兑换记录',reminders:'提醒',family:'家庭管理',parent:'家长验证',partner:'伙伴',farm:'农场',profile:'孩子资料',settings:'设置'});
-const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_rules','read_rewards','read_requests','read_tasks','read_family_settings','read_guidance',
+const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_category_trends','read_rules','read_rewards','read_requests','read_tasks','read_family_settings','read_guidance',
   'draft_award','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
   'draft_direct_redemption','draft_rule_delete','draft_reminder','draft_reminder_status','draft_settings','open_view','ask_clarification','respond_conversation','cancel_draft'];
 const contracts = new Map(configured.tools.map(tool => [tool.function.name, tool.function.parameters]));
@@ -63,9 +64,36 @@ function behaviorFromText(text,state) {
   if (state && value===state.childName || /^(?:我|他|她|孩子|宝宝|全部|总共|所有行为|积分|一共|总积分)?$/.test(value)) return '';
   return value.length<=120?value:'';
 }
+function categoryQueryFromText(text,state) {
+  if (!state || /提醒|礼品|兑换|能换|够换|模板|规则|常用行为|设置|新建|新增|归入|归到|归为|分到|改为|改成|然后|另外|顺便|同时|并且|[；;]|[，,]\s*再|举例|假如|假设|什么是|如何使用|怎么用/.test(text)) return null;
+  const giving=/(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子)?[\s，,:：]*[零〇一二两三四五六七八九十百\d０-９]+\s*(?:个)?(?:积分|分(?!钟)|份)|[+＋]\s*[零〇一二两三四五六七八九十百\d０-９]+\s*分/.test(text);
+  if (giving) return null;
+  const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
+  const matches=catalog.filter(row=>text.includes(row.name));
+  const categoryQuery=/按分类|各(?:个|项)?分类|哪个分类|哪些分类|哪一?类.*(?:积分|加分|涨分|增长)|(?:分类|类别)(?:的)?(?:积分|统计|小结|趋势|对比|分析)|按(?:积分)?类别/.test(text);
+  const trend=/进步|退步|增长|涨|变化|增加|减少|对比|表现|趋势|比(?:上周|前|过去|以前)|上升|下降/.test(text);
+  const read=/积分|加分|多少分|几分|几笔|多少笔|统计|小结|得分/.test(text);
+  const named=/([^，,。？?\s]+?)类(?:别)?(?:的)?(?:积分|加分|统计|趋势)/.exec(text);
+  const asksForRecords=/最近|近期|近[零〇一二两三四五六七八九十百\d]+[日天]|过去|以前|这周|本周|上周|星期|今天|今日|记录|我们家|我家|多少|几分|几笔|哪个|哪一?类|了吗|了没|统计|趋势|怎么样/.test(text);
+  if (!categoryQuery && !(matches.length && asksForRecords && (trend || read)) && !named) return null;
+  const query={type:'category_trends'};
+  const recent=/(?:最近|过去|近)\s*([零〇一二两三四五六七八九十百\d]+)\s*(?:天|日)/.exec(text);
+  if (/(?:本|这)周|(?:本|这个)星期|比上周/.test(text)) query.period='week';
+  else if (recent) query.days=numericValues(recent[1]+'分')[0];
+  else if (/上周|上(?:个)?星期|上一周/.test(text)) query.period='lastWeek';
+  else if (/今天|今日/.test(text)) query.days=1;
+  else query.period='last7';
+  if (/(?:最多|最快|最大|最明显|哪个.*(?:涨|增|多|快)|哪类.*(?:涨|增|多|快))/.test(text)) query.rankGrowth=true;
+  if (matches.length===1) query.categoryId=matches[0].id;
+  else if (matches.length>1) query.categoryIds=matches.map(row=>row.id).slice(0,12);
+  else if (!matches.length && named && !categoryQuery) query.categoryName=named[1].replace(/^(?:(?:查看|查询|看看|最近|本周|这周|的|近七天|近7天))+/, '');
+  return query;
+}
 function readQueryFromText(text,state) {
   if (/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/.test(text)) return null;
   if (/(?:加|给|奖励|记)\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分(?!钟)|积分)/.test(text)) return null;
+  const categoryQuery=categoryQueryFromText(text,state);
+  if (categoryQuery) return categoryQuery;
   const period=periodFromText(text), behavior=period?behaviorFromText(text,state):'';
   if (/流水|积分记录|加分记录|消费记录|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return {type:'ledger',...(period?{period}:{}),...(behavior?{behavior}:{})};
   if (period && /小结|总结|汇总|统计|几分|多少(?:个)?积分|多少分|得分/.test(text) && !/规则|每次|提醒|该给/.test(text)) return {type:'week',period,...(behavior?{behavior}:{})};
@@ -95,6 +123,44 @@ function pageRows(rows,limit=12) {
   return {rows:rows.slice(0,limit),total:rows.length,hasMore:rows.length>limit,limit};
 }
 function moreText(page) { return page.hasMore?'\n仅显示前 '+page.rows.length+' 条，共 '+page.total+' 条；更多内容请到对应记录页面查看。':''; }
+function categoryTrends(args,state,now) {
+  if (args.days && args.period) return clarify('请选择本周、最近七天或一个具体天数。');
+  const parts=M.calendarParts(now,ZONE), weekDays=(parts.weekday+6)%7+1;
+  const week=args.period==='week', lastWeek=args.period==='lastWeek', days=week?weekDays:args.days || 7;
+  const end=lastWeek?M.addDays(parts.date,-weekDays,ZONE):now;
+  const report=M.categoryAnalysis(state,end,days,ZONE,week?7:days);
+  const {from,to,previousFrom,previousTo}=report;
+  const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
+  const nameMatch=own(args,'categoryName') && catalog.find(row=>row.name===args.categoryName);
+  const selectors=['categoryId','categoryIds','categoryName'].filter(key=>own(args,key));
+  if (selectors.length>1) return clarify('请按分类名称或选定的分类查询。');
+  const ids=args.categoryIds || (own(args,'categoryId')?[args.categoryId]:nameMatch?[nameMatch.id]:[]);
+  const targets=ids.map(id=>catalog.find(row=>row.id===id));
+  if ((selectors.length && !targets.length) || targets.some(row=>!row)) return clarify('当前家庭没有这个积分分类。请说出分类名称，或查看全部分类统计。');
+  let rows=report.rows;
+  if (targets.length) rows=targets.map(target=>report.rows.find(row=>row.categoryId===target.id) ||
+    {categoryId:target.id,name:target.name,points:0,count:0,previousPoints:0,previousCount:0});
+  const change=row=>row.points-row.previousPoints;
+  if (args.rankGrowth) rows.sort((left,right)=>change(right)-change(left));
+  const data={from,to,previousFrom,previousTo,...pageRows(rows,args.limit)};
+  const selected=ids.length===1?{categoryId:ids[0]}:ids.length?{categoryIds:ids}:{};
+  const query={type:'category_trends',...(args.days?{days}:{period:args.period || 'last7'}),...selected,...(args.rankGrowth?{rankGrowth:true}:{}),limit:data.limit};
+  const period=week?'本周':lastWeek?'上周':'近'+days+'天', previous=week?'上周同期':lastWeek?'前一周':'前'+days+'天';
+  const heading=period+' '+from+' 至 '+to+'\n'+previous+' '+previousFrom+' 至 '+previousTo;
+  const lines=data.rows.map(row=>{
+    const change=row.points-row.previousPoints;
+    return row.name+' · '+row.points+' 分（'+row.count+' 笔），上期 '+row.previousPoints+' 分（'+row.previousCount+' 笔），'+
+      (change===0?'分数持平':(change>0?'多 ':'少 ')+Math.abs(change)+' 分')+'。';
+  });
+  if (args.rankGrowth && rows.length) {
+    const most=change(rows[0]), leaders=rows.filter(row=>change(row)===most);
+    const names=leaders.slice(0,4).map(row=>row.name).join('、')+(leaders.length>4?'等 '+leaders.length+' 个分类':'');
+    lines.unshift(most>0?(leaders.length>1?'并列':'')+'增分最多的是'+names+'，比上期多 '+most+' 分。':
+      most===0?'没有分类比上期增分，'+names+'的分数持平。':'这些分类都比上期少，'+names+'的降幅最小（'+Math.abs(most)+' 分）。');
+  }
+  if (!lines.length) lines.push('这两段时间里，账本都没有加分记录。');
+  return answer('分类加分对比',heading+'\n'+lines.join('\n')+moreText(data),query,data);
+}
 function fitResult(result,state,now,preserved=[]) {
   let output=result;
   for (let attempt=0;attempt<6 && Buffer.byteLength(JSON.stringify(output))>18000;attempt++) {
@@ -138,6 +204,12 @@ function validateCall(name, args) {
   return IMPLEMENTED.includes(name) && valid(contracts.get(name),args);
 }
 function toolDefinitions() { return JSON.parse(JSON.stringify(configured.tools)); }
+function modelPointCategories(state,text,pointForm) {
+  const active=M.pointCategories(state).filter(row=>!row.archived), mentioned=active.filter(row=>text.includes(row.name));
+  const needsChoices=pointForm || /[零〇一二两三四五六七八九十百\d０-９]\s*(?:个?积分|分(?!钟)|份)|常用行为|加分|\b(?:award|earn|points? for)\b/i.test(text);
+  const choices=needsChoices?[...mentioned,...active.filter(row=>!text.includes(row.name))]:mentioned;
+  return choices.slice(0,12).map(row=>copy(row,['id','name']));
+}
 function joinSteps(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length>6) return clarify('一次最多整理六项，请把复杂任务分开说。');
   const cancelling=steps.some(row=>row.cancelDraft===true);
@@ -193,6 +265,7 @@ function ledgerRows(state, since, today) {
   return rows.sort((a,b)=>b.timestamp-a.timestamp || b.actionIndex-a.actionIndex || a.sourceOrder-b.sourceOrder || b.index-a.index).map(row=>row.value);
 }
 function read(name, args, state, now) {
+  if (name === 'read_category_trends') return categoryTrends(args,state,now);
   const today = M.dateKey(now,ZONE), totals = M.totals(state);
   if (name === 'read_balance') return answer('积分余额','现在可用 ' + totals.available + ' 分，累计获得 ' + totals.earned + ' 分，已消费 ' + totals.spent + ' 分。',{type:'balance'},totals);
   if (name === 'read_ledger' || name === 'read_week_summary') {
@@ -253,7 +326,7 @@ function read(name, args, state, now) {
 }
 function queryResult(query,state,now) {
   if (!plain(query) || typeof query.type !== 'string') return clarify('请选择要查询的积分、流水、规则、礼品或提醒。');
-  const mapping = {balance:'read_balance',ledger:'read_ledger',week:'read_week_summary',seven_days:'read_week_summary',rules:'read_rules',point_items:'read_rules',rewards:'read_rewards',requests:'read_requests',tasks:'read_tasks',settings:'read_family_settings',guidance:'read_guidance'};
+  const mapping = {balance:'read_balance',ledger:'read_ledger',week:'read_week_summary',seven_days:'read_week_summary',category_trends:'read_category_trends',rules:'read_rules',point_items:'read_rules',rewards:'read_rewards',requests:'read_requests',tasks:'read_tasks',settings:'read_family_settings',guidance:'read_guidance'};
   const args = {...query}; delete args.type;
   if (query.type === 'redeemable') return executeTool('read_rewards',{...args,onlyEligible:true},state,now);
   if (query.type === 'reward_gap') return executeTool('read_rewards',args,state,now);
@@ -322,10 +395,14 @@ function normalizeAction(action,state,now) {
     const request = type==='redemption.approve' && entity(state.requests || [],p.requestId), reward = entity(state.rewards,request ? request.rewardId : p.rewardId);
     if (!reward || p.expectedPoints !== reward.points) return clarify('礼品价格或申请已变化，请按最新记录重新确认。');
   }
+  const pointFields=type==='points.add'?p:type==='pointItem.save'?p.item:null;
+  if (pointFields && !A.fillPointCategory(state,pointFields)) return clarify('请选择当前家庭启用的积分分类，或选未分类。');
+  const category=pointFields && entity(M.pointCategories(state),pointFields.categoryId ?? (p.item && entity(state.pointItems,p.item.id)?.categoryId));
+  const categoryLabel=category?category.name:'未分类';
   if (type==='pointItem.save' && !p.item.id && (!p.item.name || !p.item.points)) {
-    const fields = copy(p.item,['name','points','reason','enabled']);
+    const fields = copy(p.item,['name','points','reason','enabled','categoryId']);
     const missing = ['name','points'].filter(key => !fields[key]);
-    return {kind:'form',form:'pointItem',title:'新建常用行为',fields,missing,question:missing.includes('name')?'这个常用行为叫什么？':'这个常用行为以后每次加多少分？'};
+    return {kind:'form',form:'pointItem',title:'新建常用行为',fields,missing,categoryName:categoryLabel,question:missing.includes('name')?'这个常用行为叫什么？':'这个常用行为以后每次加多少分？'};
   }
   const flat = {id:'assistant-check-'+now.getTime(),type,...p};
   while ((state.appliedActions || []).includes(flat.id)) flat.id+='-next';
@@ -341,6 +418,7 @@ function normalizeAction(action,state,now) {
   else if (p.requestId) summary=entity(state.requests,p.requestId).name+' · 需在确认界面办理';
   else if (p.taskId) summary=entity(state.tasks,p.taskId).title;
   else if (p.itemId) summary=entity(state.pointItems,p.itemId).name+' · 历史积分保留';
+  if (pointFields) summary+=' · '+categoryLabel;
   return {kind:'action',action:{type,payload:p},title:titles[type],summary};
 }
 function executeTool(name,args,state,now) {
@@ -372,4 +450,4 @@ function executeTool(name,args,state,now) {
   const type={done:'task.toggle',undo:'task.toggle',ack:'task.ack',snooze:'task.snooze'}[args.operation];
   return normalizeAction({type,payload:{taskId:args.taskId,...(type==='task.snooze'?{minutes:10}:{})}},state,now);
 }
-module.exports={ZONE,ROUTES,plain,copy,clarify,route,read,toolDefinitions,validateCall,executeTool,normalizeAction,queryResult,joinSteps,deferFollowups,resolveFollowup,fitResult,isDraftCancellation,conversationTopic,conversationReply,periodFromText,readQueryFromText,sameDraftCorrection,activeDraft,namedMatches,numericValues,noRedemption};
+module.exports={ZONE,ROUTES,plain,copy,clarify,route,read,toolDefinitions,modelPointCategories,validateCall,executeTool,normalizeAction,queryResult,joinSteps,deferFollowups,resolveFollowup,fitResult,isDraftCancellation,conversationTopic,conversationReply,periodFromText,categoryQueryFromText,readQueryFromText,sameDraftCorrection,activeDraft,namedMatches,numericValues,noRedemption};

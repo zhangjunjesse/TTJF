@@ -27,9 +27,9 @@ function tools(calls,inspect) {
 }
 function types(result) { return (result.kind==='steps'?result.steps:[result]).filter(row=>row.kind==='action').map(row=>row.action.type); }
 
-test('config: system prompts and 24 public tool contracts are readable and server-bounded',()=>{
+test('config: system prompts and 25 public tool contracts are readable and server-bounded',()=>{
   for (const name of ['system.md','legacy-system.md','point-item-create-system.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
-  const definitions=T.toolDefinitions(); assert.equal(definitions.length,24);
+  const definitions=T.toolDefinitions(); assert.equal(definitions.length,25);
   for (const tool of definitions) { assert.equal(tool.type,'function'); assert.ok(tool.function.description); assert.equal(tool.function.parameters.additionalProperties,false); }
   assert.equal(T.validateCall('__proto__',{}),false);
   assert.equal(T.validateCall('read_balance',{grant:'fake'}),false);
@@ -44,25 +44,154 @@ test('local: recurring rule and a single actual award stay distinct without writ
   const rule=await service.chat('以后自己读书满二十分钟，奖励五分',state,now);
   const award=await service.chat('今天独立阅读加5分',state,now);
   assert.equal(rule.action.type,'pointItem.save'); assert.equal(rule.action.payload.item.points,5);
-  assert.deepEqual(award.action,{type:'points.add',payload:{name:'独立阅读',points:5}});
+  assert.deepEqual(award.action,{type:'points.add',payload:{name:'独立阅读',points:5,categoryId:'study'}});
   assert.equal(award.source,'local'); assert.equal(award.mode,'local');
   assert.equal(JSON.stringify(state),before);
+});
+
+test('award and template drafts accept active household categories, a deliberate clear and local suggestions',async()=>{
+  const state=seed();
+  state.pointCategories=[...M.pointCategories(state),{id:'stage',name:'舞台表达',archived:false},{id:'old',name:'旧活动',archived:true}];
+  state.pointItems.push({id:'story',name:'讲故事',points:4,enabled:true,categoryId:'stage'});
+  const before=JSON.stringify(state);
+  const award=await local().chat('今天读书加3分',state,now);
+  assert.equal(award.action.payload.categoryId,'study'); assert.match(award.summary,/学习/);
+  const named=await local().chat('讲故事加3分',state,now);
+  assert.equal(named.action.payload.categoryId,'stage');
+  const rule=await local().chat('以后读书每次加4分，归入舞台表达',state,now);
+  assert.equal(rule.action.type,'pointItem.save'); assert.equal(rule.action.payload.item.categoryId,'stage');
+  assert.doesNotMatch(rule.action.payload.item.name,/舞台表达/);
+  for (const instruction of ['分类改成未分类','这次不分类']) {
+    const updated=await local().chat(instruction,state,now,{draft:award});
+    assert.equal(updated.action?.payload.categoryId,'',instruction); assert.match(updated.summary,/未分类/);
+  }
+  const changed=await local().chat('今天读书加3分，归入运动',state,now);
+  assert.deepEqual(changed.action.payload,{name:'读书',points:3,categoryId:'exercise'});
+  const action=await tools([['draft_award',{name:'朗诵',points:4,categoryId:'stage'}]]).chat('朗诵加4分',state,now);
+  assert.equal(action.action.payload.categoryId,'stage'); assert.match(action.summary,/舞台表达/);
+  const unclassified=await tools([['draft_award',{itemId:'story',categoryId:''}]]).chat('按讲故事加分，归为未分类',state,now);
+  assert.equal(unclassified.action.payload.categoryId,''); assert.match(unclassified.summary,/未分类/);
+  const form=await tools([['draft_rule',{name:'朗诵',categoryId:'stage'}]]).chat('建个朗诵常用行为',state,now);
+  assert.equal(form.kind,'form'); assert.equal(form.fields.categoryId,'stage'); assert.equal(form.categoryName,'舞台表达');
+  const edit=await tools([['draft_rule',{id:'story',points:8}]]).chat('把讲故事的规则改成8分',state,now);
+  assert.equal(Object.hasOwn(edit.action.payload.item,'categoryId'),false); assert.match(edit.summary,/舞台表达/);
+  for (const categoryId of ['old','other-family']) {
+    for (const [tool,args] of [['draft_award',{name:'阅读',points:3,categoryId}],['draft_rule',{name:'阅读',categoryId}]]) {
+      const rejected=await tools([[tool,args]]).chat('请整理这个候选',state,now);
+      assert.equal(rejected.kind,'clarify'); assert.match(rejected.question,/当前家庭启用/);
+    }
+  }
+  assert.equal(JSON.stringify(state),before);
+});
+
+test('the model sees bounded active category choices and a mentioned custom category beyond the limit',async()=>{
+  const state=seed();
+  state.pointCategories=Array.from({length:20},(_,i)=>({id:'category-'+i,name:'活动第'+i+'项',archived:i===0}));
+  await tools([['draft_award',{name:'合作',points:3,categoryId:'category-19'}]],(_url,_options,request)=>{
+    const categories=JSON.parse(request.messages[1].content).context.pointCategories;
+    assert.ok(categories.length<=12); assert.ok(categories.some(row=>row.id==='category-19'));
+    assert.ok(categories.every(row=>row.id!=='category-0' && Object.keys(row).sort().join(',')==='id,name'));
+  }).chat('合作加3分，归入活动第19项',state,now);
+  await tools([['read_balance',{}]],(_url,_options,request)=>{
+    assert.deepEqual(JSON.parse(request.messages[1].content).context.pointCategories,[]);
+  }).chat('余额还有多少',state,now);
+});
+
+test('category comparisons show actual Shanghai periods, award totals and counts, including old and empty categories',async()=>{
+  const state=seed(), sampled=new Date('2026-11-25T15:59:59Z');
+  state.pointCategories=[...M.pointCategories(state),{id:'stage',name:'舞台表达',archived:true}];
+  state.points=[
+    {name:'读书',categoryId:'study',points:2,at:'2026-11-16T08:00:00Z'},
+    {name:'边界前一天',categoryId:'study',points:31,at:'2026-11-22T15:59:59Z'},
+    {name:'写作',categoryId:'study',points:6,at:'2026-11-22T16:00:00Z'},
+    {name:'朗读',categoryId:'study',points:3,at:'2026-11-25T15:59:59Z'},
+    {name:'明天',categoryId:'study',points:70,at:'2026-11-25T16:00:00Z'},
+    {name:'上台',categoryId:'stage',points:5,at:'2026-11-17T08:00:00Z'},
+    {name:'旧阅读记录',points:11,at:'2026-11-24T08:00:00Z'}
+  ].map((row,index)=>({id:'score-'+index,...row}));
+  state.redemptions=[{id:'gift',rewardId:'reward',name:'学习用具',points:21,category:'daily',at:'2026-11-24T08:00:00Z'}];
+  const before=JSON.stringify(state);
+  for (const service of [local(),tools([['read_category_trends',{categoryName:'学习',period:'week'}]])]) {
+    const result=await service.chat('学习这周比上周进步了吗',state,sampled);
+    assert.deepEqual(result.data.rows,[{categoryId:'study',name:'学习',points:9,count:2,previousPoints:2,previousCount:1}]);
+    for (const part of ['2026-11-23','2026-11-25','2026-11-16','2026-11-18','9 分（2 笔）','2 分（1 笔）','多 7 分']) assert.ok(result.answer.includes(part),part);
+  }
+  const rolling=await local().chat('最近学习类积分',state,sampled);
+  assert.equal(rolling.data.from,'2026-11-19'); assert.equal(rolling.data.rows[0].points,40);
+  const all=await local().chat('分类统计',state,sampled);
+  assert.deepEqual(all.data.rows.map(row=>[row.categoryId,row.points,row.previousPoints]),[['study',40,2],['stage',0,5],['',11,0]]);
+  const archived=await local().chat('舞台表达这周比上周进步了吗',state,sampled);
+  assert.equal(archived.data.rows.length,1); assert.match(archived.answer,/舞台表达 · 0 分（0 笔）.*5 分（1 笔）/);
+  const none=await local().chat('最近运动类积分',state,sampled);
+  assert.match(none.answer,/运动 · 0 分（0 笔）.*0 分（0 笔）/);
+  assert.equal((await local().chat('最近别家的类积分',state,sampled)).kind,'clarify');
+  assert.equal(JSON.stringify(state),before);
+});
+
+test('explicit family category questions remain read-only even when a provider would propose an award',async()=>{
+  let calls=0;
+  const hostile=tools([['draft_award',{name:'误记',points:40}]],()=>{calls++;});
+  const sampled=new Date('2026-11-25T13:00:00Z'), state=seed();
+  state.points=[
+    {id:'last',name:'练习题',categoryId:'study',points:3,at:'2026-11-16T06:00:00Z'},
+    {id:'sunday',name:'晚读',categoryId:'study',points:5,at:'2026-11-22T15:59:59Z'},
+    {id:'study',name:'阅读',categoryId:'study',points:14,at:'2026-11-23T08:00:00Z'},
+    {id:'exercise',name:'骑车',categoryId:'exercise',points:19,at:'2026-11-24T08:00:00Z'}
+  ];
+  const before=JSON.stringify(state);
+  for (const text of ['近7天学习积分增长了吗','学习最近有进步吗','最近学习类积分','分类统计','生活习惯类积分比前7天怎么样']) {
+    const result=await hostile.chat(text,state,sampled);
+    assert.equal(result.query.type,'category_trends',text); assert.deepEqual(types(result),[]); assert.equal(result.source,'local');
+    assert.doesNotMatch(result.answer,/判断学习|具体表现|成绩提高/);
+  }
+  const last=await hostile.chat('上周学习得了多少分',state,sampled);
+  assert.equal(last.data.from,'2026-11-16'); assert.equal(last.data.to,'2026-11-22');
+  assert.equal(last.data.rows[0].points,8); assert.equal(last.data.rows[0].count,2);
+  for (const text of ['学习和运动哪个涨得快','最近哪个分类的积分增长最多']) {
+    const ranked=await hostile.chat(text,state,sampled);
+    assert.deepEqual(ranked.data.rows.map(row=>row.categoryId),['exercise','study']);
+    assert.match(ranked.answer,/增分最多的是运动，比上期多 19 分/);
+    assert.match(ranked.answer,/学习 · 19 分（2 笔），上期 3 分（1 笔），多 16 分/);
+  }
+  assert.equal(calls,0); assert.equal(JSON.stringify(state),before);
+  state.points.at(-1).points=16;
+  const tied=await hostile.chat('学习和运动哪个涨得快',state,sampled);
+  assert.match(tied.answer,/并列增分最多的是学习、运动，比上期多 16 分/);
+  const rank=await tools([['read_category_trends',{categoryIds:['exercise','study'],rankGrowth:true}]]).chat('帮我核对这两项',state,sampled);
+  assert.equal(rank.source,'model'); assert.match(rank.answer,/并列/);
+});
+
+test('explicit scores, draft category changes and template labels retain their original intent',async()=>{
+  const service=local(), state=seed();
+  for (const input of ['学习加分3分','给孩子记一次学习加分，3分','今天学习加3积分']) {
+    const result=await service.chat(input,state,now);
+    assert.deepEqual(result.action,{type:'points.add',payload:{name:'学习',points:3,categoryId:'study'}},input);
+  }
+  const rule=await service.chat('新建常用行为，游泳，运动类，每次5分',state,now);
+  assert.deepEqual(rule.action,{type:'pointItem.save',payload:{item:{name:'游泳',points:5,categoryId:'exercise'}}});
+  const award=await service.chat('读书加3分',state,now);
+  for (const api of [service,tools([['draft_award',{name:'误记',points:40}]])]) {
+    const clear=await api.chat('把这笔加分归到未分类',state,now,{draft:award});
+    assert.deepEqual(clear.action.payload,{name:'读书',points:3,categoryId:''});
+    const missing=await api.chat('把这笔加分归到未分类',state,now);
+    assert.equal(missing.kind,'clarify'); assert.match(missing.question,/哪笔加分/);
+  }
 });
 test('local: a homophone in an award keeps the behavior and score without awarding ordinary portions',async()=>{
   const service=local(), state=seed();
   state.pointItems.push({id:'water-plants',name:'照看薄荷',points:5,enabled:true});
   state.pointItems.push({id:'disabled-plants',name:'照看罗勒',points:5,enabled:false});
   const before=JSON.stringify(state);
-  for (const [input,name,points] of [
-    ['自己刷牙加一份','自己刷牙',1],
-    ['自己刷牙加一分','自己刷牙',1],
+  for (const [input,name,points,categoryId] of [
+    ['自己刷牙加一份','自己刷牙',1,'habits'],
+    ['自己刷牙加一分','自己刷牙',1,'habits'],
     ['自己睡觉加一份','自己睡觉',1],
     ['自己睡觉，加 １ 份！','自己睡觉',1],
     ['照看薄荷，加 2 份。','照看薄荷',2],
     ['照看薄荷，加２份！','照看薄荷',2]
   ]) {
     const result=await service.chat(input,state,now);
-    assert.deepEqual(result.action,{type:'points.add',payload:{name,points}},input);
+    assert.deepEqual(result.action,{type:'points.add',payload:{name,points,...(categoryId?{categoryId}:{})}},input);
   }
   for (const input of ['早餐再加一份','给我一份早餐','刷牙杯加一份','不要给自己刷牙加一份',
     '照看罗勒加一份','自己睡觉加一份早餐','自己睡觉加一份吗？','自己睡觉不加一份',
@@ -74,23 +203,23 @@ test('local: a homophone in an award keeps the behavior and score without awardi
 
 test('local: a single positive award sign preserves the behavior as an uncommitted draft',async()=>{
   const service=local(),state=seed(),before=JSON.stringify(state);
-  for (const [input,name,points] of [
+  for (const [input,name,points,categoryId] of [
     ['自己睡觉+1分','自己睡觉',1],
     ['自己睡觉 ＋ １ 分。','自己睡觉',1],
     ['自己睡觉，+ 1 分！','自己睡觉',1],
     ['行为：自己睡觉，＋１分。','自己睡觉',1],
-    ['自己刷牙+一分','自己刷牙',1],
-    ['整理书包 + ２ 分!','整理书包',2],
+    ['自己刷牙+一分','自己刷牙',1,'habits'],
+    ['整理书包 + ２ 分!','整理书包',2,'habits'],
     ['自己睡觉加１分。','自己睡觉',1],
     ['主动帮助别人+1分','主动帮助别人',1],
     ['主动请教问题+1分','主动请教问题',1],
     ['没有挑食+1分','没有挑食',1],
-    ['不用提醒就自己刷牙+1分','不用提醒就自己刷牙',1],
-    ['独立阅读20分钟+1分','独立阅读20分钟',1]
+    ['不用提醒就自己刷牙+1分','不用提醒就自己刷牙',1,'habits'],
+    ['独立阅读20分钟+1分','独立阅读20分钟',1,'study']
   ]) {
     const result=await service.chat(input,state,now);
     assert.equal(result.kind,'action',input+': '+JSON.stringify(result));
-    assert.deepEqual(result.action,{type:'points.add',payload:{name,points}},input);
+    assert.deepEqual(result.action,{type:'points.add',payload:{name,points,...(categoryId?{categoryId}:{})}},input);
     assert.equal(result.source,'local');
     assert.equal(result.mode,'local');
   }
@@ -178,7 +307,7 @@ test('local: unspecified reasons never overwrite a manually completed award form
 });
 test('local: incomplete rules retain known fields and accept a later score',async()=>{
   const service=local(),state=seed(),draft=await service.chat('每天阅读20分钟',state,now);
-  assert.equal(draft.kind,'form'); assert.deepEqual(draft.fields,{name:'每天阅读20分钟'});
+  assert.equal(draft.kind,'form'); assert.deepEqual(draft.fields,{name:'每天阅读20分钟',categoryId:'study'});
   const next=await service.chat('5分',state,now,{draft,messages:[{role:'user',text:'每天阅读20分钟'}]});
   assert.equal(next.action.type,'pointItem.save'); assert.equal(next.action.payload.item.points,5);
   assert.equal(next.action.payload.item.name,'每天阅读20分钟');
@@ -250,7 +379,7 @@ test('local: form-only AI keeps its isolated new-rule flow and never sends histo
   let calls=0;
   const service=createAssistantService({apiKey:'test-key',formOnly:true,chatEnabled:false,fetch:provider({content:JSON.stringify({kind:'form',form:'pointItem',fields:{name:'每天阅读20分钟',points:5}})},(_url,_options,body)=>{
     calls++; const input=JSON.parse(body.messages[1].content);
-    assert.deepEqual(input.context,{inputMode:'pointItemCreate'}); assert.equal(input.messages,undefined); assert.equal(input.draft,undefined);
+    assert.deepEqual(input.context,{inputMode:'pointItemCreate',pointCategories:M.pointCategories(state).map(({id,name})=>({id,name}))}); assert.equal(input.messages,undefined); assert.equal(input.draft,undefined);
     assert.doesNotMatch(JSON.stringify(body),/HISTORY_PRIVATE|PRIVATE_PARENT|PRIVATE_AVATAR|seed-p1/);
   })});
   const state=seed(); state.parent={hash:'PRIVATE_PARENT'}; state.childAvatar=validAvatar;
@@ -273,7 +402,7 @@ test('model: trusted tool calls read minimized state and keep bounded history as
     calls++; const input=JSON.parse(body.messages[1].content);
     assert.equal(input.context.familyDay,'2026-11-22'); assert.equal(input.messages.length,3); assert.equal(input.messages[0].text,'我想查看积分');
     assert.match(input.messages[1].text,/密码.*解释密码管理/); assert.equal(input.messages[2].role,'assistant'); assert.equal(input.messages[2].text,'FABRICATED_ANSWER');
-    assert.equal(body.tools.length,24); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
+    assert.equal(body.tools.length,25); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
     assert.doesNotMatch(options.body,/data:image/);
   });
   const result=await service.chat('积分余额',state,now,{messages:[{role:'user',text:'我想查看积分'},{role:'user',text:'密码 CREDENTIAL_SENTINEL，解释密码管理'},{role:'assistant',text:'FABRICATED_ANSWER',result:{answer:'999999分'}}]});
@@ -845,7 +974,7 @@ test('conversation regression: a greeting mixed with an explicit business reques
   const text='hi，今天独立阅读加5分',state=seed(),before=JSON.stringify(state);
   for (const service of [local(),tools([['draft_award',{name:'独立阅读',points:5}]])]) {
     const result=await service.chat(text,state,now);
-    assert.equal(result.kind,'action'); assert.deepEqual(result.action,{type:'points.add',payload:{name:'独立阅读',points:5}});
+    assert.equal(result.kind,'action'); assert.deepEqual(result.action,{type:'points.add',payload:{name:'独立阅读',points:5,categoryId:'study'}});
   }
   assert.equal(JSON.stringify(state),before);
 });

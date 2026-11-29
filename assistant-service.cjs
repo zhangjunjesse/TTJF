@@ -5,6 +5,7 @@ const Model = require('./model.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createChat } = require('./assistant-chat.cjs');
+const { modelPointCategories } = require('./assistant-tools.cjs');
 function readAssistantConfig(name) { return fs.readFileSync(path.join(__dirname, 'config', 'assistant', name), 'utf8').trim(); }
 
 const SYSTEM = readAssistantConfig('legacy-system.md');
@@ -38,14 +39,15 @@ function createAssistantService(options = {}) {
   function status() {
     return { mode: apiKey ? 'connected' : 'local', label: apiKey ? 'AI 已配置' : '指令演示', ...(apiKey && formOnly ? {formOnly:true} : {}) };
   }
-  function context(state, now, inputOptions) {
+  function context(state, now, inputOptions, instruction) {
     const inputMode = inputOptions.context || 'general';
-    if (inputMode === 'pointItemCreate') { return { inputMode }; }
+    const pointCategories = modelPointCategories(state, instruction, inputMode !== 'general');
+    if (inputMode === 'pointItemCreate') { return { inputMode, pointCategories }; }
     const selected = inputOptions.targetId && state.pointItems.find(p => p.id === inputOptions.targetId);
-    const pointItem = p => ({id:p.id,name:p.name,points:p.points,enabled:p.enabled,...(inputMode === 'pointItems' ? {reason:p.reason || ''} : {})});
+    const pointItem = p => ({id:p.id,name:p.name,points:p.points,enabled:p.enabled,...(p.categoryId ? {categoryId:p.categoryId} : {}),...(inputMode === 'pointItems' ? {reason:p.reason || ''} : {})});
     const result = {
       localDate: Model.dateKey(now), localTime: ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2),
-      inputMode, selectedPointItemId: inputOptions.targetId || '',
+      inputMode, selectedPointItemId: inputOptions.targetId || '', pointCategories,
       pointItems: state.pointItems.filter(p => inputMode !== 'points' || p.enabled).slice(0,80).map(pointItem)
     };
     if (selected) { result.selectedPointItem = pointItem(selected); }
@@ -100,7 +102,7 @@ function createAssistantService(options = {}) {
         body:JSON.stringify({model,temperature:0,max_tokens:650,response_format:{type:'json_object'},
           ...(creatingPointItem && deepSeek ? {thinking:{type:'disabled'}} : {}),messages:[
           {role:'system',content:creatingPointItem ? POINT_ITEM_CREATE_SYSTEM : SYSTEM},
-          {role:'user',content:JSON.stringify({context:context(state, now, inputOptions),instruction:text})}
+          {role:'user',content:JSON.stringify({context:context(state, now, inputOptions, text),instruction:text})}
         ]})
       });
       if (!response.ok) { throw new Error('PROVIDER_FAILED'); }
