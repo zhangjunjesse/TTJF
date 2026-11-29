@@ -7,7 +7,6 @@ const { createAwardPhotos } = require('./award-photos.cjs');
 // Private, immutable by callers: these are the existing daily business actions.
 const PUBLIC = new Set(['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel',
   'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare']);
-const DEVICE_ACTIONS = new Set(['points.add', 'points.categorize', 'pointCategory.save', 'redemption.approve', 'reward.redeem']);
 
 function createBusiness({ store, auth, now, assistant }) {
   const at = () => new Date(now());
@@ -217,7 +216,7 @@ function createBusiness({ store, auth, now, assistant }) {
       let grantHash;
       if (!settingUp && !PUBLIC.has(body.action.type)) {
         if (!family.parent.configured) { return setupRequired(family); }
-        if (!body.grant && !(DEVICE_ACTIONS.has(body.action.type) && await deviceEnabled(client, who, family))) {
+        if (!body.grant && !(M.allowsParentDevice(body.action.type) && await deviceEnabled(client, who, family))) {
           return error(403, 'PARENT_REQUIRED', '此操作需要家长验证');
         }
         if (body.grant) {

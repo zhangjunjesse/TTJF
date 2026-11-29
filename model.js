@@ -17,6 +17,8 @@
     { id: 'chores', name: '家务', archived: false, words: /家务|扫地|拖地|打扫卫生|打扫房间|洗碗|刷碗|洗衣|晾衣|叠衣|叠被|倒垃圾|擦桌|收拾房间|整理房间|浇花/ },
     { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
   ];
+  var PARENT_DEVICE_ACTIONS = ['points.add', 'points.categorize', 'pointCategory.save', 'redemption.approve', 'reward.redeem'];
+  function allowsParentDevice(type) { return PARENT_DEVICE_ACTIONS.indexOf(type) >= 0; }
   var GROWTH_THRESHOLDS = [0, 30, 100, 250, 500];
   var STAGE_NAMES = {
     plant: ['晶卵初醒', '晶叶幼龙', '踏星小龙', '星翼飞龙', '星辉守护龙'],
@@ -1269,7 +1271,7 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
-    availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
+    availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
     pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, categoryAnalysis: categoryAnalysis,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

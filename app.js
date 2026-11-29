@@ -585,7 +585,7 @@
   }
   function isCategoryAction(type) { return type === 'pointCategory.save' || type === 'points.categorize'; }
   function canSkipParent(action) {
-    return saas && meta.parent.configured === true && parentDevice.enabled === true && (isCategoryAction(action.type) || ['points.add', 'redemption.approve', 'reward.redeem'].indexOf(action.type) >= 0);
+    return saas && meta.parent.configured === true && parentDevice.enabled === true && M.allowsParentDevice(action.type);
   }
   function errorText(result) {
     var codes = { RATE_LIMITED: '操作频繁', CHALLENGE_EXPIRED: '验证已过期', VERIFICATION_FAILED: '验证未通过', PASSWORD_INVALID: '账号密码不正确', INVALID_CREDENTIALS: '验证未通过', PARENT_REQUIRED: '待家长验证', PARENT_SETUP_REQUIRED: '家长验证未设置', PARENT_ALREADY_CONFIGURED: '家长验证已设置', GRANT_EXPIRED: '验证已过期', GRANT_INVALID: '验证已失效', ACTION_ID_REUSED: '操作已提交', BODY_TOO_LARGE: '内容超出限制', SAVE_FAILED: '保存失败', INTERNAL_ERROR: '服务暂不可用', ASSISTANT_UNAVAILABLE: '指令服务不可用' };
