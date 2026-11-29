@@ -113,6 +113,50 @@ test('the model sees bounded active category choices and a mentioned custom cate
   }).chat('余额还有多少',state,now);
 });
 
+test('excluding a category asks for a choice before preparing any award',async()=>{
+  const state=seed(), text='读书加3分，不要归入学习';
+  const award={kind:'action',action:{type:'points.add',payload:{name:'读书',points:3,categoryId:'study'}}};
+  for (const reply of [
+    await local().chat(text,state,now),
+    await tools([['draft_award',award.action.payload]]).chat(text,state,now),
+    await local().interpret(text,state,now,{context:'points'}),
+    await jsonText(award).interpret(text,state,now,{context:'points'})
+  ]) {
+    assert.equal(reply.kind,'clarify');
+    assert.match(reply.question,/分类/);
+    assert.equal(reply.action,undefined);
+  }
+  const intentional=await local().chat('读书加3分，这次不分类',state,now);
+  assert.equal(intentional.action.payload.categoryId,'');
+});
+
+test('a provider cannot replace a saved template category or an explicit selection on the form',async()=>{
+  const state=seed(), reading={id:'read-template',name:'阅读',points:3,enabled:true,categoryId:''};
+  state.pointItems.push(reading);
+  for (const preset of ['', 'chores']) {
+    reading.categoryId=preset;
+    const suggestion={itemId:reading.id,categoryId:'study'};
+    const award={kind:'action',action:{type:'points.add',payload:suggestion}};
+    for (const result of [
+      await tools([['draft_award',suggestion]]).chat('按阅读模板加分',state,now),
+      await jsonText(award).interpret('按阅读模板加分',state,now,{context:'points'})
+    ]) {
+      assert.equal(result.action.type,'points.add');
+      const booked=M.apply(state,{id:'confirm',type:'points.add',...result.action.payload},now);
+      assert.equal(booked.points.at(-1).categoryId,preset);
+    }
+  }
+  const candidate={kind:'form',form:'pointItem',fields:{name:'阅读',points:3,categoryId:'study'}};
+  for (const [label,id] of [['未分类',''],['运动','exercise']]) {
+    const reply=await jsonText(candidate).interpret('以后阅读每次3分，归为'+label,state,now,{context:'pointItemCreate'});
+    assert.equal(reply.action.payload.item.categoryId,id);
+  }
+  const changed=await tools([['draft_award',{itemId:reading.id,categoryId:'study'}]])
+    .chat('按阅读模板加分，这次归为运动',state,now);
+  assert.equal(changed.action.payload.categoryId,'exercise');
+  assert.equal(reading.categoryId,'chores');
+});
+
 test('category comparisons show actual Shanghai periods, award totals and counts, including old and empty categories',async()=>{
   const state=seed(), sampled=new Date('2026-11-25T15:59:59Z');
   state.pointCategories=[...M.pointCategories(state),{id:'stage',name:'舞台表达',archived:true}];
