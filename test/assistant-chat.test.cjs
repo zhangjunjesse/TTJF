@@ -415,6 +415,69 @@ for (const [mode, serviceFor] of [['local', local], ['connected', tools]]) {
   });
 }
 
+test('applying after an incorrect old card checks the actual quantity before directing the family to it',async()=>{
+  const state=M.apply(seed(),{id:'book',type:'reward.save',reward:{name:'书',points:1}},now);
+  const service=local(), ask='兑换书两本，减2分。';
+  const wrong=await service.chat('兑换书扣1分',state,now);
+  const expected={type:'reward.redeem',payload:{rewardId:'reward-book',quantity:2,expectedPoints:2}};
+  const messages=recordedGiftTurn(ask,wrong);
+  for (const draft of [wrong,null]) {
+    const result=await service.chat('申请',state,now,{messages,draft});
+    assert.deepEqual(result.action,expected);
+  }
+  const committed=await service.chat('申请',state,now,{messages:recordedGiftTurn(ask,wrong,true),draft:null});
+  assert.deepEqual(types(committed),[]);
+  assert.match(committed.answer,/1/);
+});
+
+test('gift follow-ups recognize a price question or an eligibility tool result saved by older versions',async()=>{
+  const service=tools([['read_rewards',{}]]),state=seed();
+  const ask={kind:'clarify',question:'这个礼品多少积分？'};
+  const listing=await service.chat('1积分一本',state,now,{messages:recordedGiftTurn('增加兑换礼品拼图',ask)});
+  assertGiftSetting(listing,'拼图',1);
+  const book=await service.chat('1积分一本',state,now,{messages:recordedGiftTurn('兑换礼品书',ask)});
+  assert.deepEqual(book.action,{type:'reward.redeem',payload:{rewardName:'书',quantity:1,expectedPoints:1}});
+  const read=T.executeTool('read_rewards',{rewardId:'reward-burger'},state,now);
+  const oldReply=T.joinSteps([read,{kind:'answer',answer:'可以核对这项礼品。'}]);
+  const request=await service.chat('申请兑换',state,now,{messages:recordedGiftTurn('能兑换汉堡吗？',oldReply)});
+  assert.deepEqual(request.action,{type:'redemption.request',payload:{rewardId:'reward-burger'}});
+});
+
+test('gift price replies stay with the open question, and listing a price preserves an existing gift',async()=>{
+  const state=seed(), service=tools([['draft_reward',{name:'错误的礼品',points:2}]]);
+  const unknown=await service.chat('兑换水彩笔两盒',state,now);
+  const history=recordedGiftTurn('兑换水彩笔两盒',unknown);
+  const priced=await service.chat('3分一盒',state,now,{messages:history});
+  assert.deepEqual(priced.action,{type:'reward.redeem',payload:{rewardName:'水彩笔',quantity:2,expectedPoints:6}});
+  for (const [text,result] of [['取消草稿',{kind:'answer',cancelDraft:true}],['查余额',T.executeTool('read_balance',{},state,now)]]) {
+    const detached=await service.chat('3分一盒',state,now,{messages:[...history,...recordedGiftTurn(text,result)]});
+    assert.deepEqual(types(detached),[],text);
+  }
+  for (const query of ['1分可以换什么','1分可以换一个橡皮擦吗？','不要用5分兑换尺子套装。','不要上架礼品书。','先别上架礼品书。','不要添加礼品书。']) {
+    assert.deepEqual(types(await service.chat(query,state,now)),[],query);
+  }
+  const withGift=M.apply(state,{id:'listed',type:'reward.save',reward:{name:'礼品书',points:2}},now);
+  const order=await service.chat('兑换礼品书两本扣4分',withGift,now);
+  assert.deepEqual(order.action,{type:'reward.redeem',payload:{rewardId:'reward-listed',quantity:2,expectedPoints:4}});
+  const listed=await service.chat('添加礼品，礼品书，3分',withGift,now);
+  assertGiftSetting(listed,'礼品书',3);
+  assert.equal(listed.action.payload.reward.id,'reward-listed');
+  for (const text of ['兑换礼品书要多少分','兑换礼品书多少钱？']) {
+    const price=await service.chat(text,withGift,now);
+    assert.deepEqual(types(price),[]);
+    assert.deepEqual(price.data.rows.map(row=>[row.id,row.points]),[['reward-listed',2]]);
+  }
+  const unknownPrice=await service.chat('兑换故事书要多少分',withGift,now);
+  assert.equal(unknownPrice.kind,'answer');
+  assert.match(unknownPrice.answer,/没有.*故事书/);
+  const quote='兑换礼品书两本一共要多少分';
+  const price=await service.chat(quote,withGift,now);
+  assert.deepEqual(types(price),[]);
+  assert.match(price.answer,/2 件合计 4 分/);
+  const apply=await service.chat('申请',withGift,now,{messages:recordedGiftTurn(quote,price)});
+  assert.deepEqual(apply.action,order.action);
+});
+
 test('model redemption tools resolve a complete reward name, quantity and quoted total against the catalog',async()=>{
   const state=M.apply(seed(),{id:'paper-book',type:'reward.save',reward:{name:'书',points:1}},now);
   const run=args=>tools([['draft_direct_redemption',args]]).chat('按刚刚说的办法办理',state,now);

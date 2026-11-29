@@ -39,6 +39,8 @@
 - `npm run test:ui:keyboard` 在真实 SaaS 表单上模拟手机键盘压缩、移动可见区域。用 `MOBILE_KEYBOARD_CASE=award|template|reminder|pin|pin-landscape` 分别检查立即加分（默认）、常用行为、提醒和竖屏/横屏家长 PIN。系统输入法和 Safari 真机需单独验收。
 - `npm run test:assistant:flow` 使用真实 SaaS 和临时 SQLite，按 `ASSISTANT_FLOW_CASE=phone|template|tablet|landscape|greeting` 验证助手交接、记账、清空、布局和问候回复来源。`launcher-phone` 和 `launcher-tablet` 检查底栏居中、导航触控、减少动态效果和焦点恢复。`voice-award` 使用模拟识别结果验证长按发消息、核对分数、家长授权到最终入账。
 - `ASSISTANT_FLOW_CASE=redeem-books` 用手机尺寸浏览器验证「兑换书扣1分」、复用礼品兑换两本、追问「申请」和本机免 PIN 确认，并核对 SQLite 余额和兑换记录。
+- 同一入口设 `ASSISTANT_FLOW_CASE=redeem-price`，验证礼品缺价时追问、补价后确认，以及实际账本只扣一笔。
+- `npm run test:assistant:redemption` 使用合成家庭检查兑换意图、多轮追问和 SQLite 回执。在修改模型、提示词、工具和账本时使用相同的测试。发现新的误识别时，把原句和必要的前一轮改写成去标识的测试数据，并断言礼品、数量、扣分或需要追问的字段。
 - `npm run test:assistant:panel` 按 `ASSISTANT_PANEL_CASE=layout|lifecycle|drafts|voice|hold|hold-touch|history` 独立验证面板交互。`hold` 测松手发送和听不清时留稿，`hold-touch` 测触屏滑动取消与转文字。面板和集成测试均支持 `TEST_ARTIFACT_DIR`。嘈杂环境的转写准确率需用真机录音另测。
 - 助手草稿进入首次家长验证时，用 `ASSISTANT_FLOW_CASE=first-pin|first-pin-retry|first-pin-conflict|first-pin-concurrent` 分别验证正常续办、响应丢失后重试、并发设置 PIN 和独立记账导致草稿过期。
 - `ASSISTANT_PANEL_CASE=receipts|mixed-notes` 分别验证历史卡片的逐项办理状态，以及含办理步骤的历史消息能显示当时的查询答复和追问。
@@ -46,7 +48,7 @@
 - `TEST_ARTIFACT_DIR` 可把本轮证据写到独立目录；避免覆盖历史验收。详细范围和本次已知失败基线见 `docs/sqlite-verification.md`。
 - `npm run test:pet-home:browser` 通过隔离的 SaaS/SQLite 测试伙伴首页。`PET_HOME_CASE=home|preview|rotation|scope|touch|portraits` 选择场景，`PET_HOME_WIDTH`、`PET_HOME_HEIGHT` 选择手机或平板视口。`portraits` 检查 WebGL 不可用时的十套形态、成长足迹和伙伴设置。实体 iPad/Safari 需单独验收。
 - `farm/forest-bud/` 提供晶叶龙的模型、动作和成长装扮。改动形象后运行 `npm run build:farm` 和 `node tools/render-dragon-portraits.cjs`，同步实时模型与 `assets/farm/portraits/` 的静态图。
-- 截至接手检查，远端未配置 GitHub Actions。具体 PR 的检查状态需另外核实，不能把本地通过称作 CI 通过。
+- `.github/workflows/assistant-redemption.yml` 在 PR 和推送到 main 时运行兑换对话、SQLite 和 Edge 场景。远端执行结果及是否被设为合并必需检查，以对应 PR 和分支规则为准。
 
 ## 边界与遗留热点
 

@@ -104,7 +104,14 @@ const afterReward=new RegExp('('+redemptionNumber+')\\s*'+redemptionUnit+'$');
 const redemptionCost=new RegExp('[，,\\s]*(?:(?:一共|总共|合计|总计|共)?(?:扣除?|扣掉|减去?|减掉|消耗|花费?)|合计|总计|共)\\s*('+redemptionNumber+')\\s*(?:个)?(?:积分|分)$');
 const unitCost=new RegExp('[，,\\s]*(?:每'+redemptionUnit+'|单价)\\s*(?:扣除?|减去?|为|是)?\\s*('+redemptionNumber+')\\s*(?:积分|分)$');
 const quantityRange=new RegExp(redemptionNumber+'\\s*(?:至|到|~|～|/|－|–|—|-)\\s*'+redemptionNumber+'\\s*'+redemptionUnit);
-const applyForReward=/^(?:(?:那就|那|请|帮我)\s*)*申请(?:吧)?[。！!\s]*$/;
+const applyForReward=/^(?:(?:那就|那|请|帮我)\s*)*申请(?:兑换)?(?:吧)?[。！!\s]*$/;
+const leadingPrice=new RegExp('^(?:用|花)?\\s*('+redemptionNumber+')\\s*(?:积分|分)\\s*(?=兑换|换)');
+const priceRule=new RegExp('^('+redemptionNumber+')\\s*(?:积分|分)\\s*(?:可以|可|能)\\s*(?:兑换|换)\\s*(.+)$');
+const priceReply=new RegExp('^(?:每'+redemptionUnit+'\\s*)?('+redemptionNumber+')\\s*(?:积分|分)(?:\\s*(?:一|1|１)'+redemptionUnit+')?$');
+const endsWithUnit=new RegExp(redemptionUnit+'$');
+const listedPrice=new RegExp('[，,\\s]*(?:每'+redemptionUnit+'|单价|价格)?\\s*('+redemptionNumber+')\\s*(?:积分|分)$');
+const listReward=/^(?:(?:请|帮我)\s*)*(?:增加|添加|新增|新建|上架)\s*(?:可?兑换)?礼品\s*[，,:：]?\s*(.+)$/;
+const endPunctuation=/[。！!\s]+$/;
 function redemptionInteger(token) {
   const number=token.normalize('NFKC');
   if (!/^\d+$|^(?:[一二两三四五六七八九]百(?:零[一二三四五六七八九]|[一二三四五六七八九]十[一二三四五六七八九]?)?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])$/.test(number)) return 0;
@@ -112,7 +119,8 @@ function redemptionInteger(token) {
 }
 function redemptionInquiry(text) {
   if (!/兑|换|礼品|还差|差多少/.test(text)) return false;
-  const declined=/(?:不要|不用|不必|不想|不需要|不是|别|先不|没(?:有)?|未)(?:再|直接|帮我|替我|给我|现在)*\s*(?:换|兑|扣|减)/.test(text);
+  if (/(?:多少(?:个)?(?:积分|分|钱)|几分)[呢啊吗？?。！!\s]*$/.test(text)) return true;
+  const declined=/(?:不要|不用|不必|不想|不需要|不是|别|先不|没(?:有)?|未)(?:再|直接|帮我|替我|给我|现在)*(?:\s*用?\s*[0-9０-９一二两三四五六七八九十百]+\s*(?:积分|分))?\s*(?:换|兑|扣|减)/.test(text);
   return T.noRedemption(text) || declined || /还差|差多少|够不够|够.*换|(?:能不能|能否|是否可以|可以|能)(?:申请)?(?:换|兑)|可兑换|换什么|礼品.*(?:条件|资格|价格|多少)|(?:查看|看看).*礼品|^(?:如果|假如|假设|要是|例如|比如)|[？?]|(?:吗|么|呢)[。！!\s]*$/.test(text);
 }
 function rewardInquiryResult(text,state,now,context) {
@@ -121,11 +129,14 @@ function rewardInquiryResult(text,state,now,context) {
   const reward=matches[0] || state.rewards.find(row=>row.id===context?.targetId);
   return T.executeTool('read_rewards',reward?{rewardId:reward.id}:{onlyEligible:/能换什么|可以换什么/.test(text)},state,now);
 }
-function rewardInstruction(text,state,now) {
-  const command=/^(?:(?:你好[，,]?|您好[，,]?|请你?|帮我|麻烦你?|给我|我要|我想要?|现在|直接)\s*)*(兑换|换)(.+)$/.exec(text.trim().replace(/[。！!\s]+$/,''));
+function parseRewardInstruction(text,state) {
+  const body=text.trim().replace(endPunctuation,'').replace(/^(?:(?:你好[，,]?|您好[，,]?|请你?|帮我|麻烦你?|给我|我要|我想要?|现在)\s*)*/,'');
+  const front=leadingPrice.exec(body);
+  const command=/^(直接)?(兑换|换)(.+)$/.exec(front?body.slice(front[0].length):body);
   if (!command || redemptionInquiry(text)) return null;
-  let name=command[2].trim(), quantity=1;
-  let unitPoints, quotedTotal;
+  let name=command[3].trim(), quantity=1;
+  let unitPoints, quotedTotal=front?redemptionInteger(front[1]):undefined;
+  if (front && !quotedTotal) return T.clarify('兑换积分需要是正整数，请核对价格。');
   for (;;) {
     const unit=unitCost.exec(name), price=unit || redemptionCost.exec(name);
     if (!price) break;
@@ -142,11 +153,11 @@ function rewardInstruction(text,state,now) {
     quantity=redemptionInteger(count[1]);
     name=(name.slice(0,count.index)+name.slice(count.index+count[0].length)).trim().replace(/^[，,]\s*|[，,]$/g,'').trim();
   }
-  if (!hasPrice && !count && !/(?:扣|减).*(?:积分|分)/.test(name)) return null;
+  if (!state.rewards.some(row=>row.name.trim()===name)) name=name.replace(/^礼品\s*(?=.)/,'');
   const quoted=/^(?:礼品\s*)?[“「《"](.+)[”」》"]$/.exec(name);
   if (quoted) name=quoted[1].trim();
   const known=state.rewards.some(row=>row.name.trim()===name);
-  if (command[1]==='换' && !known && !hasPrice) return null;
+  if (!quoted && !known && !hasPrice && (!count && command[2]==='换' || /记录|申请|审批|历史|明细|清单|列表|设置|规则|有什么|有哪些|条件|资格|^礼品$|^积分$/.test(name))) return null;
   const unclear=!quoted && !known && /[，,、。！？?!；;和或与]|(?:扣|减).*(?:积分|分)|还是|以及|分别|(?:各|是|要|需要|应当|应该)$|^(?:这个|那个|它)$/.test(name);
   if (!name || name.length>120 || unclear) {
     return T.clarify('请说一个礼品的完整名称、数量和合计扣分。');
@@ -154,7 +165,100 @@ function rewardInstruction(text,state,now) {
   const total=unitPoints===undefined ? quotedTotal : unitPoints*quantity;
   if (!Number.isSafeInteger(quantity) || quantity<1 || hasPrice && !Number.isSafeInteger(total)) return T.clarify('兑换数量和合计扣分各是多少？请使用正整数。');
   if (quotedTotal!==undefined && quotedTotal!==total) return T.clarify('单价乘以数量与合计扣分不同，请核对后再兑换。');
-  return T.executeTool('draft_direct_redemption',{rewardName:name,quantity,...(hasPrice?{totalPoints:total}:{})},state,now);
+  return {name,quantity,total,direct:hasPrice || !!count || !!command[1]};
+}
+function giftPriceQuestion(intent,name,quantity) {
+  const question='「'+name+'」每件需要多少积分？';
+  return {...T.clarify(question),giftPrice:{intent,name,quantity}};
+}
+function prepareReward(spec,state,now) {
+  if (!spec || spec.kind) return spec;
+  const {name,quantity,total,direct}=spec;
+  const matches=state.rewards.filter(row=>row.name.trim()===name);
+  if (matches.length>1) return T.clarify('有多个名为「'+name+'」的礼品，请从礼品页选择一项。');
+  if (total===undefined && !matches.length) return giftPriceQuestion('redeem',name,quantity);
+  if (!direct) return T.executeTool('draft_redemption_request',{rewardId:matches[0].id},state,now);
+  return T.executeTool('draft_direct_redemption',{rewardName:name,quantity,...(total===undefined?{}:{totalPoints:total})},state,now);
+}
+function rewardInstruction(text,state,now) {
+  return prepareReward(parseRewardInstruction(text,state),state,now);
+}
+function prepareListing(name,points,state,now) {
+  if (!name || name.length>120 || /[，,、。！？?!；;]/.test(name)) return T.clarify('要设置哪一项礼品？请说完整名称。');
+  const matches=state.rewards.filter(row=>row.name.trim()===name);
+  if (matches.length>1) return T.clarify('有多个名为「'+name+'」的礼品，请从礼品页选择一项。');
+  if (points===undefined) return giftPriceQuestion('list',name,1);
+  if (!Number.isSafeInteger(points) || points<1) return T.clarify('「'+name+'」每件的价格需要是正整数，请核对后重新设置。');
+  return T.executeTool('draft_reward',{name,points,...(matches.length?{id:matches[0].id}:{})},state,now);
+}
+function pendingGiftPrice(previous,options,state) {
+  if (previous?.role!=='assistant' || previous.result?.kind!=='clarify') return null;
+  if (previous.result.giftPrice) return previous.result.giftPrice;
+  const question=clean(previous.result.question);
+  if (!/单价|定价|每.*(?:几分|多少分|多少积分)|多少(?:积)?分|几分/.test(question)) return null;
+  const prior=recentText(options).replace(endPunctuation,'');
+  const listing=listReward.exec(prior);
+  if (listing) return {intent:'list',name:listing[1].trim(),quantity:1};
+  const exchange=parseRewardInstruction(prior,state);
+  if (exchange?.name && exchange.total===undefined && (exchange.quantity===1 || /单价|每/.test(question))) {
+    return {intent:'redeem',name:exchange.name,quantity:exchange.quantity};
+  }
+  return null;
+}
+function giftDialogue(text,state,now,options) {
+  const body=text.trim().replace(endPunctuation,'');
+  const inquire=/^(?:请问\s*)?(?:兑换|换)(.+?)(?:一共|合计|总共)?(?:需?要|得)?(?:花|扣|用|消耗)?(?:多少(?:个)?(?:积分|分|钱)|几(?:积分|分))\s*[呢啊吗？?]*$/.exec(body);
+  if (inquire) {
+    const spec=parseRewardInstruction('兑换'+inquire[1].trim(),state);
+    if (!spec) return rewardInquiryResult(text,state,now,options.context);
+    if (spec.kind) return spec;
+    const {name,quantity}=spec;
+    const matches=state.rewards.filter(row=>row.name.trim()===name);
+    if (matches.length===1) {
+      const reward=matches[0], lookup=T.executeTool('read_rewards',{rewardId:reward.id},state,now);
+      if (quantity===1) return lookup;
+      const total=reward.points*quantity;
+      if (!Number.isSafeInteger(total)) return T.clarify('兑换数量过大，请核对。');
+      return {...lookup,answer:name+'每件 '+reward.points+' 分，'+quantity+' 件合计 '+total+' 分。',
+        giftQuote:{rewardId:reward.id,quantity,totalPoints:total}};
+    }
+    return matches.length?T.clarify('有多个名为「'+name+'」的礼品，请从礼品页选择一项。'):
+      {kind:'answer',answer:'礼品清单里没有「'+name+'」的价格。'};
+  }
+  const decline=/^(?:(?:请|先|暂时)\s*)*(?:不要|不用|不想|不必|别|不再)(?:再|帮我)?\s*(.+)$/.exec(body);
+  const declinedListing=decline && listReward.exec(decline[1]);
+  if (declinedListing) {
+    const current=options.draft?.action;
+    const sameListing=current?.type==='reward.save' && current.payload.reward.name===declinedListing[1].trim();
+    return {kind:'answer',answer:'好的，这次不办理礼品上架。',...(sameListing?{cancelDraft:true}:{})};
+  }
+  const previous=Array.isArray(options.messages)?options.messages.at(-1):null;
+  const reply=priceReply.exec(body);
+  if (reply) {
+    const pending=pendingGiftPrice(previous,options,state);
+    if (!pending) return endsWithUnit.test(body)?T.clarify('这是哪个礼品的单价？请说明要上架礼品还是兑换。'):null;
+    const points=redemptionInteger(reply[1]);
+    if (!points) return giftPriceQuestion(pending.intent,pending.name,pending.quantity);
+    return pending.intent==='list'?prepareListing(pending.name,points,state,now):
+      prepareReward({name:pending.name,quantity:pending.quantity,total:points*pending.quantity,direct:true},state,now);
+  }
+  const listing=listReward.exec(body);
+  const asking=/[?？]|什么|哪些|多少|几分|几件|(?:吗|呢|么)$/.test(body);
+  if (listing && !asking) {
+    const name=listing[1].trim(), price=listedPrice.exec(name);
+    if (price) return prepareListing(name.slice(0,price.index).trim(),redemptionInteger(price[1]),state,now);
+    const quoted=previous?.role==='assistant' && !previous.result?.cancelDraft && parseRewardInstruction(recentText(options),state);
+    return prepareListing(name,quoted?.name===name && Number.isInteger(quoted.total/quoted.quantity)?quoted.total/quoted.quantity:undefined,state,now);
+  }
+  const rule=priceRule.exec(body);
+  if (rule && !asking) {
+    const item=rule[2].trim(), count=beforeReward.exec(item);
+    const name=count?item.slice(count[0].length).trim():item;
+    const quantity=count?redemptionInteger(count[1]):1;
+    return prepareListing(name,redemptionInteger(rule[1])/quantity,state,now);
+  }
+  if (rule || listing && asking) return rewardInquiryResult(text,state,now,options.context);
+  return rewardInstruction(text,state,now);
 }
 function rewardContinuation(state,now,options) {
   const messages=(Array.isArray(options.messages)?options.messages:[]).filter(T.plain);
@@ -169,23 +273,36 @@ function rewardContinuation(state,now,options) {
   if (cards.length===1) {
     const card=cards[0], position=rows.indexOf(card), committed=card.receipt || (reply?reply.committed || reply.committedIndexes?.includes(position):
       options.draftStatus?.actions?.some(row=>row.index===position && row.status==='committed'));
-    if (!committed && options.draftStatus?.stale) return command || T.clarify('家庭记录已更新，请重新说一次要兑换的礼品和数量。');
-    if (!committed && card.action.type==='redemption.request' && command?.action?.type==='reward.redeem') return command;
-    const answer=committed?(card.action.type==='reward.redeem'?'这笔礼品已经兑换，可以在兑换记录里查看。':'这笔兑换申请已提交，可以在申请记录里查看。'):
-      '这笔兑换已有待核对的卡片，请打开上一张卡片继续确认。';
-    return {kind:'answer',answer};
+    const sameAction=(left,right)=>left && right && left.type===right.type &&
+      ['rewardId','rewardName','expectedPoints'].every(key=>left.payload[key]===right.payload[key]) &&
+      (left.payload.quantity ?? 1)===(right.payload.quantity ?? 1);
+    if (committed) {
+      const notice=card.action.type==='reward.redeem'?'这笔礼品已兑换':'这笔兑换申请已提交';
+      return {kind:'answer',answer:notice+'。'+(card.receipt?.summary || card.summary || '可以在兑换记录里查看。')};
+    }
+    const matchesCommand=!command?.action || sameAction(card.action,command.action);
+    const active=options.draft?.kind==='steps'?options.draft.steps:[options.draft];
+    const hasCard=active.some(step=>sameAction(step?.action,card.action)) &&
+      (!reply?.turnId || !options.draftStatus?.turnId || reply.turnId===options.draftStatus.turnId);
+    if (!matchesCommand || options.draftStatus?.stale || !hasCard) {
+      return command || T.clarify('请重新说一次要兑换的礼品和数量，以便按当前记录核对。');
+    }
+    return {kind:'answer',answer:'这笔兑换已有待核对的卡片，请打开上一张卡片继续确认。'};
   }
   if (cards.length>1) return T.clarify('有多笔兑换，请打开要办理的那张卡片。');
   if (command) return command;
-  const lastQuery=replies.findLast(row=>row.result?.query)?.result.query;
-  const rewardId=lastQuery?.type==='rewards'?lastQuery.rewardId:!previous && options.context?.targetId;
+  const lastResult=replies.at(-1)?.result;
+  if (lastResult?.giftQuote) return T.executeTool('draft_direct_redemption',lastResult.giftQuote,state,now);
+  const steps=lastResult?.kind==='steps'?lastResult.steps:[lastResult];
+  const queries=steps.filter(step=>step?.query?.type==='rewards');
+  const rewardId=queries.length===1?queries[0].query.rewardId:!previous && options.context?.targetId;
   if (rewardId && state.rewards.some(row=>row.id===rewardId)) return T.executeTool('draft_redemption_request',{rewardId},state,now);
   return T.clarify('想申请哪个礼品？请说完整名称。');
 }
 function explicitRedemption(text,state,now,options) {
   if (options.context?.scope && options.context.scope!=='general' || /(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/.test(text)) return null;
   if (applyForReward.test(text.trim())) return rewardContinuation(state,now,options);
-  return rewardInstruction(text,state,now);
+  return giftDialogue(text,state,now,options);
 }
 function legacyNow(now) { const parts=M.calendarParts(now,T.ZONE); return new Date(parts.date+'T'+parts.time+':00'); }
 function applyCorrection(text,state,now,options) {
@@ -394,7 +511,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          if (['draft_direct_redemption','draft_redemption_request'].includes(call.function.name) && redemptionInquiry(text)) return rewardInquiryResult(text,state,now,context);
+          if (['draft_direct_redemption','draft_redemption_request','draft_reward'].includes(call.function.name) && redemptionInquiry(text)) return rewardInquiryResult(text,state,now,context);
           return T.executeTool(call.function.name,args,state,now);
         });
         result=T.joinSteps(steps);

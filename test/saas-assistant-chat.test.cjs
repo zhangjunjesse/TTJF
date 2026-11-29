@@ -234,6 +234,52 @@ test('a gift price reply completes the original redemption and confirmation can 
   assert.deepEqual(await ledger(), applied.body);
 });
 
+test('seven consecutive gift instructions keep the same family, active cards and final ledger', async t => {
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:''})});
+  const owner=await H.family(f,await H.register(f,'gift-conversation@example.test'));
+  const setup=await H.setup(f,owner);
+  const device=await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner);
+  assert.equal(device.status,200);
+  const credit=await H.request(f.server,'POST','/api/action',{revision:setup.body.revision,action:H.credit('initial-gift-credit',30)},owner);
+  assert.equal(credit.status,200);
+  const {generation}=(await read(f,owner)).body;
+  async function say(text) {
+    const chat=await turn(f,owner,generation,text);
+    assert.equal(chat.status,200,text);
+    return chat.body;
+  }
+  async function confirm(draft) {
+    const applied=await H.request(f.server,'POST','/api/action',command(draft),owner);
+    assert.equal(applied.status,200,JSON.stringify(applied.body));
+    return applied.body.state;
+  }
+  const ruler=(await say('兑换尺子套装扣5分。')).draft;
+  const quote=(await say('5分兑换尺子套装。')).draft;
+  const order={type:'reward.redeem',payload:{rewardName:'尺子套装',quantity:1,expectedPoints:5}};
+  assert.deepEqual(ruler.result.action,order);
+  assert.deepEqual(quote.result.action,order);
+  const purchased=await confirm(quote);
+  const request=(await say('兑换尺子套装。')).draft;
+  assert.deepEqual(request.result.action,{type:'redemption.request',payload:{rewardId:purchased.rewards[0].id}});
+  assert.equal((await say('申请兑换')).draft.turnId,request.turnId);
+  assert.equal(M.totals(await confirm(request)).available,25);
+  const price=(await say('兑换礼品书。')).messages.at(-1).result;
+  assert.equal(price.kind,'clarify');
+  assert.match(price.question,/书.*多少/);
+  const books=(await say('兑换书两本，减2分。')).draft;
+  assert.deepEqual(books.result.action,{type:'reward.redeem',payload:{rewardName:'书',quantity:2,expectedPoints:2}});
+  assert.equal((await say('申请')).draft.turnId,books.turnId);
+  const paid=await confirm(books);
+  assert.equal(paid.requests.length,1);
+  assert.deepEqual(paid.redemptions.map(row=>[row.name,row.quantity ?? 1,row.points]),[['尺子套装',1,5],['书',2,2]]);
+  assert.equal(M.totals(paid).available,23);
+  const receipt=await say('申请');
+  assert.equal(receipt.draft,undefined);
+  assert.match(receipt.messages.at(-1).text,/已.*兑换/);
+  assert.deepEqual((await H.request(f.server,'GET','/api/state',undefined,owner)).body.state,paid);
+});
+
 test('assistant committed receipt snapshots every supported action from the submitted target and persisted values', async t => {
   let proposal;
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });

@@ -343,7 +343,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
     return { leaseId, sequence, generation: chat.generation, revision: family.revision, day: familyDay(sampled), state,
       options: { messages: contextMessages(turns.map(turn => ({ ...turn, result: recover(turn.result, turn.actions) }))),
         draft: chat.context_result && recover(chat.context_result.result, chat.context_result.actions), draftStatus: chat.context_result && {
-          actions: chat.context_result.actions, sourceRevision: chat.context_result.sourceRevision, familyDay: chat.context_result.familyDay,
+          actions: chat.context_result.actions, turnId: chat.context_result.turnId, sourceRevision: chat.context_result.sourceRevision, familyDay: chat.context_result.familyDay,
           ...(staleDraft(chat.context_result, family.revision, sampled) ? { stale: true } : {}) }, context: input.context } };
   }
   async function generate(input, started) {

@@ -24,6 +24,7 @@
     "test:farm-context:browser": "node test/farm-context-browser.cjs",
     "eval:assistant": "node --env-file-if-exists=.env.saas.local tools/eval-assistant-intent.cjs",
     "test:assistant:flow": "node test/assistant-flow-browser.cjs",
+    "test:assistant:redemption": "node --test test/assistant-chat.test.cjs test/saas-assistant-chat.test.cjs",
     "test:assistant:panel": "node test/assistant-panel-browser.cjs",
     "test:home:views": "node test/device-home-browser.cjs",
     "test:home:visual": "node test/points-home-visual.cjs",
