@@ -227,6 +227,7 @@ test('behavior summaries use the latest equal-time saved name and reason after a
     assert.equal(summary.behaviors[0].name, '最近名称');
     assert.equal(summary.behaviors[0].description, '最近原因');
     assert.deepEqual([summary.behaviors[0].count, summary.behaviors[0].points], [2, 10]);
+    assert.match(Home.categoryTrend({summary}), /多次使用的常用项 · 最近一笔/);
     assert.equal(JSON.stringify(candidate), before);
   }
 });
@@ -383,4 +384,94 @@ test('only previous-week awards give an honest comparison on an empty home chart
   const chart = Home.categoryTrend({ state, now, zone });
   assert.match(chart, /前 7 天共记了 8 分/);
   assert.doesNotMatch(chart, /<polyline|data-action="home-category"/);
+});
+
+test('both weeks count their own Shanghai calendar days, awards and points across New Year', () => {
+  const state = empty(), today = '2027-01-03';
+  state.points = [
+    point('too-early', '2026-12-20T15:59:59.999Z', 100),
+    point('first-previous', '2026-12-20T16:00:00.000Z', 3),
+    point('same-previous-day', '2026-12-20T20:00:00.000Z', 4),
+    point('last-previous', '2026-12-27T15:59:59.999Z', 2),
+    point('first-current', '2026-12-27T16:00:00.000Z', 7),
+    point('today', '2027-01-02T16:00:00.000Z', 1),
+    point('too-late', '2027-01-03T16:00:00.000Z', 100)
+  ];
+  state.redemptions = [redemption('prior-gift', '2026-12-25T12:00:00.000Z'), redemption('current-gift', '2027-01-01T12:00:00.000Z')];
+  const summary = Home.analyze({state, today, zone}), prior = summary.previous;
+  assert.deepEqual([summary.from, summary.to, summary.earned, summary.count, summary.activeDays], ['2026-12-28', '2027-01-03', 8, 2, 2]);
+  assert.deepEqual([prior.earned, prior.count, prior.activeDays], [9, 3, 2]);
+  assert.deepEqual(prior.records.map(row => row.id), ['last-previous', 'same-previous-day', 'first-previous']);
+  const chart = Home.categoryTrend({summary});
+  assert.match(chart, /前 7 天 9 分/);
+  assert.match(chart, /前 7 天 3 次/);
+  assert.match(chart, /前 7 天 2 天/);
+  assert.match(chart, /data-action="home-behavior" data-id="custom:自主阅读"/);
+  assert.match(chart, /2 天里记了 2 次/);
+  assert.doesNotMatch(chart, /% 增长|能力/);
+});
+
+test('repeated behavior highlights distinct days and opens only awards for that saved identity', () => {
+  const state = empty(), name = '阅读 & 复述';
+  state.pointItems = [item('reading-a', name, 3), item('reading-b', name, 3)];
+  const record = (id, day, itemId, categoryId) => ({...point(id, M.calendarTimestamp(day, '15:10', zone), 3, name, itemId), categoryId});
+  state.points = [
+    record('a-prior', '2026-11-14', 'reading-a', 'study'),
+    record('b-prior', '2026-11-09', 'reading-b', 'habits'),
+    record('a-sunday', '2026-11-15', 'reading-a', 'study'),
+    record('a-tuesday', '2026-11-17', 'reading-a', 'study'),
+    ...[1, 2, 3].map(n => record('b-' + n, '2026-11-21', 'reading-b', 'habits')),
+    record('custom', '2026-11-21', '', '')
+  ];
+  const summary = Home.analyze({state, now, zone});
+  assert.equal(summary.behaviors[0].key, 'item:reading-b', 'the weekly ranking still ranks by total awards');
+  const chart = Home.categoryTrend({summary});
+  assert.match(chart, /data-action="home-behavior" data-id="item:reading-a"/);
+  assert.match(chart, /学习 · 默认 \+3 分/);
+  assert.match(chart, /2 天里记了 2 次/);
+  const selected = Home.summaryBody({state, summary, behaviorKey:'item:reading-a'});
+  assert.match(selected, /data-week-filter="behavior:item:reading-a"/);
+  assert.match(selected, /近 7 天记了 2 次，共 2 天/);
+  assert.match(selected, /前 7 天（11.8 — 11.14）记录了 3 分，1 次/);
+  assert.deepEqual([...selected.matchAll(/data-action="record-detail" data-id="points:([^"]+)"/g)].map(match => match[1]), ['a-tuesday','a-sunday','a-prior']);
+  const custom = Home.summaryBody({state, summary, behaviorKey:'custom:' + name});
+  assert.match(custom, /data-week-filter="behavior:custom:阅读 &amp; 复述"/);
+  assert.deepEqual([...custom.matchAll(/data-action="record-detail" data-id="points:([^"]+)"/g)].map(match => match[1]), ['custom']);
+  assert.match(custom, /未分类/);
+});
+
+test('indistinguishably named templates still have distinct labels, links and saved receipts', () => {
+  const state = empty(), identity = '同一名字';
+  state.pointItems = [item('second', identity, 5), item('first', identity, 5)];
+  state.points = state.pointItems.map(entry => point('row-' + entry.id, now, entry.points, entry.name, entry.id));
+  const summary = Home.analyze({state, now, zone});
+  assert.equal(new Set(summary.behaviors.map(group => group.description)).size, 2);
+  for (const id of ['first', 'second']) {
+    const detail = Home.summaryBody({state, summary, behaviorKey:'item:' + id});
+    assert.deepEqual([...detail.matchAll(/data-action="record-detail" data-id="points:([^"]+)"/g)].map(match=>match[1]), ['row-' + id]);
+  }
+  assert.doesNotMatch(Home.categoryTrend({summary}), /data-action="home-behavior"/, 'two namesakes with one award each are never presented as repeated');
+});
+
+test('a category with fewer recorded awards remains inspectable even when its current count is zero', () => {
+  const state = empty();
+  state.points = [
+    {...point('prior-a','2026-11-09T04:00:00Z',3,'归还图书'), categoryId:'study'},
+    {...point('prior-b','2026-11-12T04:00:00Z',4,'读绘本'), categoryId:'study'},
+    {...point('current','2026-11-20T04:00:00Z',2,'公园散步'), categoryId:'exercise'}
+  ];
+  const summary = Home.analyze({state, now, zone});
+  const all = Home.summaryBody({state, summary});
+  assert.match(all, /data-action="home-category" data-id="study"[^>]*aria-label="学习，前 7 天记了 2 次，近 7 天记了 0 次/);
+  const selected = Home.summaryBody({state, summary, categoryId:'study'});
+  assert.match(selected, /查看前 7 天的 2 笔加分/);
+  assert.match(selected, /11月12日 12:00/);
+  assert.doesNotMatch(selected, /公园散步/);
+  const behavior = Home.summaryBody({state, summary, behaviorKey:'custom:读绘本'});
+  assert.match(behavior, /data-week-filter="behavior:custom:读绘本"/);
+  assert.match(behavior, /近 7 天记了 0 次，共 0 天/);
+  assert.deepEqual([...behavior.matchAll(/data-action="record-detail" data-id="points:([^"]+)"/g)].map(match=>match[1]), ['prior-b']);
+  const expired = Home.summaryBody({state, today:'2026-12-20', zone, behaviorKey:'custom:读绘本'});
+  assert.match(expired, /<option value="behavior:custom:读绘本" selected/);
+  assert.doesNotMatch(expired, /data-action="record-detail"/);
 });

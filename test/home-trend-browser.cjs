@@ -38,15 +38,41 @@ Q.execute(async function () {
     await shot('empty-390');
   });
   let serial = 0;
-  function award(dayKey, clock, name, points, categoryId) {
+  function award(dayKey, clock, name, points, categoryId, itemId = '') {
     const at = M.calendarTimestamp(dayKey, clock, zone);
-    apply({ id:'a-' + (++serial), type:'points.add', name, points, categoryId, at }, at);
+    apply({ id:'a-' + (++serial), type:'points.add', name, points, categoryId, itemId, at }, at);
   }
-  for (const [id, points] of [['study',6], ['exercise',14], ['chores',20]]) award('2026-11-18', '17:40', '前期记录', points, id);
+  for (const [id, categoryId] of [['reading-main','study'], ['reading-other','habits']]) {
+    apply({id:'save-' + id, type:'pointItem.save', item:{id, name:'阅读绘本', categoryId, points:3}});
+  }
+  award('2026-11-18', '17:40', '阅读绘本', 6, 'study', 'reading-main');
+  award('2026-11-18', '17:40', '前期运动', 14, 'exercise');
+  for (let i = 0; i < 5; i++) award(i ? '2026-11-22' : '2026-11-18', '17:40', '前期家务', 4, 'chores');
+  await Q.check('Only prior awards show their exact points, count and distinct days without inventing a current trend', async () => {
+    await seed();
+    assert.match(await page.$eval('.trend-empty', n => n.textContent), /前 7 天共记了 40 分，分布在 2 天，共 7 次/);
+    assert.equal(await page.$('.trend-highlight, .trend-plot'), null);
+    await shot('previous-only');
+  });
+  await Q.check('A solitary uncategorized award is traceable without being presented as a recurring behavior', async () => {
+    const previousState = state;
+    award(date, '09:15', '独立完成一次', 2, '');
+    await seed();
+    assert.equal(await page.$('.trend-highlight'), null);
+    assert.deepEqual(await page.$$eval('.trend-week-stats strong', ns=>ns.map(n=>n.textContent)), ['2 分', '1 次', '1 天']);
+    await click(page,action('home-category','')); await page.waitForSelector('.sheet [data-week-filter="category:"]');
+    assert.deepEqual(await page.$$eval('.points-week-record-copy strong', ns=>ns.map(n=>n.textContent)), ['独立完成一次']);
+    await click(page,Q.action('form-close'));
+    state = previousState;
+  });
   for (const [categoryId, name, values] of [['study','阅读',study],['exercise','跳绳',exercise],['chores','洗碗',chores]]) {
-    for (let i = 0; i < values.length; i++) if (values[i]) award(M.addDays(date, i - 6, zone), '14:20', name + '第' + (i + 1) + '日', values[i], categoryId);
+    for (let i = 0; i < values.length; i++) if (values[i]) {
+      const reading = categoryId === 'study';
+      award(M.addDays(date, i - 6, zone), '14:20', reading ? '阅读绘本' : name + '第' + (i + 1) + '日',
+        values[i], categoryId, reading ? 'reading-main' : '');
+    }
   }
-  award(date, '15:20', '自己整理书包', 2, 'habits');
+  award(date, '15:20', '阅读绘本', 2, 'habits', 'reading-other');
   award(date, '15:25', '自发帮助同学', 1, '');
   apply({ id:'music', type:'pointCategory.save', category:{name:'音乐练习',archived:false} });
   award(date, '16:00', '练习钢琴', 1, 'category-music');
@@ -63,6 +89,11 @@ Q.execute(async function () {
       const card=document.querySelector('.points-trend'), plot=card.querySelector('.trend-plot');
       const entry=[...card.querySelectorAll('.trend-entry')].map(n => ({bounds:bounds(n),children:[...n.children].map(bounds)}));
       return { width:innerWidth,height:innerHeight,card:bounds(card),plot:bounds(plot),entry,
+        actions:[...document.querySelectorAll('.points-main-actions button')].map(n => ({action:n.dataset.action, bounds:bounds(n)})),
+        stats:[...card.querySelectorAll('.trend-week-stats > div')].map(n => ({
+          text:n.innerText, bounds:bounds(n), overflow:n.scrollWidth > n.clientWidth + 1
+        })),
+        highlight:bounds(card.querySelector('.trend-highlight')),
         dates:[...card.querySelectorAll('.trend-x time')].map(n=>n.dateTime),
         swatches:[...card.querySelectorAll('.trend-key line')].map(n=>getComputedStyle(n).strokeDasharray),
         curves:[...card.querySelectorAll('polyline')].map(n=>n.getAttribute('points')),
@@ -72,6 +103,11 @@ Q.execute(async function () {
     layouts.push(result);
     assert.equal(result.overflow,false); assert.equal(result.rootOverflow,false);
     assert.ok(result.card.x >= 0 && result.card.right <= width);
+    for (const {bounds} of result.actions) assert.ok(bounds.height >= 44 && bounds.y >= 0 && bounds.bottom <= height);
+    assert.deepEqual(result.actions.map(a=>a.action), ['add-points','jump-rewards']);
+    assert.ok(result.highlight.height >= 44 && result.highlight.x >= result.card.x && result.highlight.right <= result.card.right);
+    assert.equal(result.stats.length,3);
+    assert.ok(result.stats.every(stat => !stat.overflow && stat.bounds.x >= result.card.x && stat.bounds.right <= result.card.right));
     assert.equal(result.dates.length,7); assert.equal(result.dates[6],date);
     assert.equal(new Set(result.swatches).size,3);
     for (const entry of result.entry) {
@@ -90,25 +126,66 @@ Q.execute(async function () {
     for (const [i,values] of [study,exercise,chores].entries()) {
       assert.deepEqual(result.curves[i].split(' ').map(pair => Math.round((100 - Number(pair.split(',')[1])) * 6 / 100)), values);
     }
-    assert.equal(await page.$eval('.trend-observation', n => n.textContent), '近 7 天记录了 5 次「学习」，前 7 天记录了 1 次。');
+    const sqlStats = (from, to) => env.database.query(`
+      SELECT COALESCE(SUM(json_extract(award.value, '$.points')), 0) AS earned, COUNT(*) AS count,
+             COUNT(DISTINCT date(json_extract(award.value, '$.at'), '+8 hours')) AS days
+      FROM saas_families AS family, json_each(family.state, '$.points') AS award
+      WHERE family.id = $1 AND date(json_extract(award.value, '$.at'), '+8 hours') BETWEEN $2 AND $3`, [family, from, to]);
+    const current=(await sqlStats('2026-11-24','2026-11-30')).rows[0], previous=(await sqlStats('2026-11-17','2026-11-23')).rows[0];
+    const currentUi = await page.$$eval('.trend-week-stats strong', ns => ns.map(n => Number(n.textContent.match(/\d+/)[0])));
+    const previousUi = await page.$$eval('.trend-week-stats > div > small', ns => ns.map(n => Number(n.textContent.match(/前 7 天 (\d+)/)[1])));
+    assert.deepEqual(currentUi, [current.earned, current.count, current.days]);
+    assert.deepEqual(previousUi, [previous.earned, previous.count, previous.days]);
+    assert.deepEqual(current, {earned:45, count:15, days:7});
+    assert.deepEqual(previous, {earned:40, count:7, days:2});
+    assert.match(await page.$eval('.trend-highlight', n => n.textContent), /阅读绘本.*学习.*5 天里记了 5 次/);
     assert.match(result.description,/11月30日 6 分/);
     assert.match(await page.$eval('.trend-limit',n=>n.textContent), /查看全部 6 类/);
     await shot('family-390'); await (await page.$('.points-trend')).screenshot({path:path.join(Q.OUT,'trend-390.png')});
-    evidence.fixtures.push({study,exercise,chores,prior:[6,14,20],totalRows:6,visible:await visible()});
+    evidence.fixtures.push({study,exercise,chores,prior:[6,14,20],current,previous,currentUi,previousUi,totalRows:6,visible:await visible()});
   });
   await Q.check('The same chart and touch targets fit 320px and the explicit ledger view on a tablet', async () => {
     await layout(320,568); await shot('family-320'); await layout(980,760); await shot('tablet-ledger-980'); await layout(390,844);
+  });
+  await Q.check('A recurring behavior opens its own current and previous receipts, including the original record and focus on return', async () => {
+    const currentRecordIds = '.sheet .points-summary-days .points-week-record-open';
+    const key = 'behavior:item:reading-main';
+    await click(page,'.trend-highlight');
+    await page.waitForSelector('.sheet [data-week-filter="' + key + '"]');
+    assert.equal(await page.$eval('#home-week-filter', n=>n.value), key);
+    assert.match(await page.$eval('.trend-focus', n=>n.textContent), /20 分.*5 次，共 5 天.*6 分，1 次/);
+    const saved=(await stored()).state;
+    const matching=saved.points.filter(row=>row.itemId==='reading-main').sort((a,b)=>b.at.localeCompare(a.at));
+    const ids=await page.$$eval(currentRecordIds, ns=>ns.map(n=>n.dataset.id));
+    assert.deepEqual(ids, matching.slice(0,5).map(row=>'points:'+row.id));
+    const previousLink='.points-prior-records .points-week-record-open';
+    assert.equal(await page.$eval('.points-prior-records', n=>n.open),false);
+    await click(page,'.points-prior-records summary');
+    assert.match(await page.$eval(previousLink, n=>n.innerText), /11月18日 17:40/);
+    await click(page,previousLink); await page.waitForSelector('.sheet[data-form-kind="recordDetail"]');
+    assert.match(await page.$eval('.sheet-body', n=>n.textContent), /阅读绘本/);
+    await click(page,Q.action('form-close')); await page.waitForSelector('.sheet [data-week-filter="' + key + '"]');
+    assert.equal(await page.$eval('.points-prior-records',n=>n.open),true);
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.id),'points:'+matching[5].id);
+    await shot('behavior-prior-receipt');
+    await page.select('#home-week-filter','category:habits');
+    await page.waitForSelector('.sheet [data-week-filter="category:habits"]');
+    const other=saved.points.find(row=>row.itemId==='reading-other');
+    assert.deepEqual(await page.$$eval(currentRecordIds,ns=>ns.map(n=>n.dataset.id)), ['points:'+other.id]);
+    await click(page,Q.action('form-close')); await page.waitForSelector('.sheet',{hidden:true});
+    assert.equal(await page.evaluate(()=>document.activeElement.matches('.trend-highlight')),true);
+    evidence.behavior = {currentIds:ids, priorId:matching[5].id, excludedNamesake:other.id};
   });
   await Q.check('The legend opens only that category, preserves focus on return and exposes the real saved record', async () => {
     await click(page, action('home-category','study'));
     await page.waitForSelector('.sheet [data-week-filter="category:study"]');
     assert.equal(await page.$eval('#home-week-filter', n=>n.value),'category:study');
-    const items=await page.$$eval('.sheet .points-week-record-open strong', ns=>ns.map(n=>n.textContent));
+    const items=await page.$$eval('.sheet .points-summary-days .points-week-record-open strong', ns=>ns.map(n=>n.textContent));
     assert.equal(items.length,5); assert.ok(items.every(s=>s.startsWith('阅读')));
     await shot('study-detail');
     const entry='.sheet details[open] button[data-action="record-detail"]';
     const entryId=await page.$eval(entry,n=>n.dataset.id); await click(page,entry); await page.waitForSelector('.sheet[data-form-kind="recordDetail"]');
-    assert.match(await page.$eval('.sheet-body',n=>n.textContent), /阅读第7日/);
+    assert.match(await page.$eval('.sheet-body',n=>n.textContent), /阅读绘本/);
     await click(page,Q.action('form-close')); await page.waitForSelector('.sheet [data-week-filter="category:study"]');
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.id),entryId);
     await page.select('#home-week-filter','category:category-music');
@@ -124,16 +201,46 @@ Q.execute(async function () {
     await click(page,action('home-all-categories')); await page.waitForSelector('.points-category-table');
     await click(page,Q.action('form-close'));
   });
+  await Q.check('The weekly summary opens a behavior or a category with fewer recorded awards and returns to the selected row', async () => {
+    await click(page, action('home-week')); await page.waitForSelector('.points-category-table');
+    const saved=(await stored()).state;
+    const ranked = '.points-summary-behaviors ' + action('home-behavior','item:reading-main');
+    await page.$eval(ranked,n=>n.scrollIntoView({block:'center',behavior:'instant'}));
+    const originScroll=await page.$eval('.sheet-body',n=>n.scrollTop);
+    assert.ok(originScroll > 0, 'exercise a row beyond the top of the weekly sheet');
+    await click(page,ranked); await page.waitForSelector('[data-week-filter="behavior:item:reading-main"]');
+    assert.equal(await page.$eval('.sheet-body',n=>n.scrollTop),0,'a detail opened from a scrolled sheet starts at its heading');
+    await click(page,Q.action('form-close')); await page.waitForSelector('.points-category-table');
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.id),'item:reading-main');
+    assert.ok(Math.abs(await page.$eval('.sheet-body',n=>n.scrollTop)-originScroll) < 2);
+    await click(page,'.points-category-change'); await page.waitForSelector('[data-week-filter="category:chores"]');
+    assert.match(await page.$eval('.trend-focus',n=>n.innerText),/前 7 天.*20 分，5 次/);
+    await click(page,'.points-prior-records summary');
+    const priorIds=await page.$$eval('.points-prior-records .points-week-record-open',ns=>ns.map(n=>n.dataset.id));
+    assert.deepEqual(new Set(priorIds), new Set(saved.points.filter(row=>row.name==='前期家务').map(row=>'points:'+row.id)));
+    await click(page,Q.action('form-close')); await page.waitForSelector('.points-category-table');
+    assert.equal(await page.evaluate(()=>document.activeElement.matches('.points-category-change')),true);
+    await click(page,Q.action('form-close')); await page.waitForSelector('.sheet',{hidden:true});
+  });
   await Q.check('Large point values, long and many category names stay readable on a 320px viewport', async () => {
+    const longBehavior = '读完 "小河" & 复述 ' + '一起读完一本书再给家人讲一遍'.repeat(6);
     for (let i=0;i<25;i++){
       const id='extra-' + i;
       apply({id,type:'pointCategory.save',category:{name:'分类'+i+'长名称音体美合作与表达练习',archived:false}});
       award(date,'18:00','练习'+i,i===0 ? 9999999999999 : 1,'category-'+id);
     }
+    for (let i=0;i<6;i++) award(M.addDays(date,-i,zone), '18:20', longBehavior, 1, 'study');
     await seed();
     const result=await layout(320,568); assert.equal(result.entry.length,3);
     assert.match((await visible())[0].text,/9999999999999/);
     await shot('many-320');
+    await click(page,'.trend-highlight');
+    await page.waitForFunction(key=>document.querySelector('.points-week-detail')?.dataset.weekFilter===key,{},'behavior:custom:'+longBehavior);
+    assert.equal(await page.$eval('.trend-focus h3',n=>n.textContent),longBehavior);
+    assert.deepEqual(await page.$$eval('.points-week-record-copy strong',ns=>ns.map(n=>n.textContent)), Array(6).fill(longBehavior));
+    assert.equal(await page.$eval('.sheet-body',n=>n.scrollWidth > n.clientWidth+1), false);
+    await shot('long-behavior-320');
+    await click(page,Q.action('form-close')); await page.waitForSelector('.sheet',{hidden:true});
     await click(page,action('home-all-categories')); await page.waitForSelector('#home-week-filter');
     assert.equal(await page.$$eval('#home-week-filter option',ns=>ns.length),32);
     await page.select('#home-week-filter','category:category-extra-24');
