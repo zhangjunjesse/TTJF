@@ -118,12 +118,6 @@ async function assertUnsubmitted(before, marker) {
     assert.deepEqual(recent(marker, route), [], route + ' is never called before submission');
   }
 }
-async function assertGiftReview(before, marker) {
-  assert.equal((await Q.ui(page)).authPhase, 'confirm');
-  assert.equal(await page.$('#parent-form [name="answer"]'), null, 'The trusted gift review asks for no PIN');
-  assert.match(await page.$eval('#parent-form', node => node.textContent), /确认兑换/);
-  await assertUnsubmitted(before, marker);
-}
 async function pin() {
   await Q.check('Local daily bypass starts off; cancelling or entering a wrong PIN cannot enable it; one correct PIN enables it', async () => {
     const before = await stored();
@@ -178,15 +172,15 @@ async function award() {
 }
 async function redeem() {
   await setDevice(true); await reload();
-  await Q.check('A trusted session keeps a final gift confirmation; cancelling costs nothing and confirming debits once without PIN', async () => {
+  await Q.check('A trusted parent can dismiss the pending gift detail or redeem it with its single confirmation', async () => {
     const before = await stored(), marker = env.calls.length;
     const pending = before.state.requests.find(row => row.status === 'pending'); assert.ok(pending);
-    await click(page, a('jump-rewards')); await click(page, a('redemption-approve', pending.id)); await click(page, save);
-    await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
-    await assertGiftReview(before, marker); await Q.shot(page, 'gift-final-confirmation');
-    await click(page, '.sheet-footer ' + a('parent-cancel')); assert.deepEqual(await stored(), before);
-    await click(page, save); await assertGiftReview(before, marker);
-    await B.click(page, parentSubmit, { clickCount: 2 }); await waitNoAuth();
+    await click(page, a('jump-rewards')); await click(page, a('redemption-approve', pending.id));
+    assert.match(await page.$eval(save, node => node.innerText), /确认兑换/);
+    assert.deepEqual(await stored(), before); await Q.shot(page, 'gift-final-confirmation');
+    await click(page, '.sheet-header ' + a('form-close')); assert.deepEqual(await stored(), before);
+    assert.deepEqual(recent(marker, '/api/action'), []);
+    await click(page, a('redemption-approve', pending.id)); await click(page, save); await waitNoAuth();
     const after = await stored();
     assert.equal(after.revision, before.revision + 1);
     assert.deepEqual(M.totals(after.state), { earned: 20, spent: 8, available: 12 });

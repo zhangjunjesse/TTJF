@@ -1,7 +1,7 @@
 'use strict';
 
 // Short, isolated gift checks. Uses no real family or production service.
-// GIFT_ROUND_CASE selects catalog, cancel, flow, celebration, direct, direct-trusted, direct-pending or direct-race.
+// Each GIFT_ROUND_CASE runs one isolated gift scenario.
 // GIFT_ROUND_SNAPSHOT=1 explicitly reuses a frozen frontend during parallel UI work.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,7 +13,7 @@ const selected = process.env.GIFT_ROUND_CASE || 'catalog';
 const useSnapshot = process.env.GIFT_ROUND_SNAPSHOT === '1';
 const reducedMotion = process.env.GIFT_ROUND_REDUCED_MOTION === '1';
 assert.ok(['baseline', 'final'].includes(stage));
-assert.ok(['catalog', 'cancel', 'flow', 'celebration', 'direct', 'direct-trusted', 'direct-pending', 'direct-race'].includes(selected));
+assert.ok(['catalog', 'cancel', 'flow', 'celebration', 'direct', 'direct-trusted', 'direct-pending', 'direct-race', 'direct-price', 'direct-double', 'direct-detail'].includes(selected));
 const STATIC_ROOT = path.join(ROOT, 'data', 'ui-home-visual', 'gift-round', 'final', 'static-root');
 const staticManifest = path.join(STATIC_ROOT, 'snapshot.json');
 if (useSnapshot && !fs.existsSync(staticManifest)) {
@@ -123,20 +123,25 @@ async function setup() {
     await Q.home(page);
   });
   const habits = [['阅读十分钟', '安静读完了一本故事书'], ['整理书包', '主动把学习用品放整齐'], ['按时起床', '闹钟响后自己起床'], ['主动分享', '把喜欢的玩具分享给朋友']];
-  for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'pointItem.save', item: { id: 'visual-habit-' + i, name: habits[i][0], reason: habits[i][1], points: 2, enabled: true } });
-  for (let days = 5; days >= 1; days--) {
-    env.clock(NOW - days * 86400000);
-    await fixtureAction({ type: 'points.add', name: habits[days % habits.length][0], points: 1, reason: '完成一个小进步' });
+  const visualHistory = !selected.startsWith('direct');
+  if (visualHistory) {
+    for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'pointItem.save', item: { id: 'visual-habit-' + i, name: habits[i][0], reason: habits[i][1], points: 2, enabled: true } });
+    for (let days = 5; days >= 1; days--) {
+      env.clock(NOW - days * 86400000);
+      await fixtureAction({ type: 'points.add', name: habits[days % habits.length][0], points: 1, reason: '完成一个小进步' });
+    }
+    env.clock(NOW);
+    for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'points.add', itemId: 'visual-habit-' + i, reason: habits[i][1], at: new Date(NOW - (3 - i) * 3600000).toISOString() });
+  } else {
+    await fixtureAction({ type: 'points.add', name: '阅读十分钟', points: 13 });
   }
-  env.clock(NOW);
-  for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'points.add', itemId: 'visual-habit-' + i, reason: habits[i][1], at: new Date(NOW - (3 - i) * 3600000).toISOString() });
   await fixtureAction({ type: 'reward.save', reward: pencil });
   await fixtureAction({ type: 'reward.save', reward: { id: 'gift-round-book', name: '故事绘本', points: 20, category: 'daily', enabled: true, icon: 'pencil' } });
-  progress('Synthetic habits, history and two gift prices saved');
+  progress('Synthetic points and two gift prices saved');
   await reloadHome();
   assert.deepEqual(M.totals(await Q.snapshot(page)), { earned: 13, spent: 0, available: 13 });
-  report.seed = { childName: '小宝', totals: { earned: 13, spent: 0, available: 13 }, historyCount: 9, habits: habits.map(row => row[0]), rewards: [{ id: 'gift-round-pencil', name: '彩色铅笔', points: 8 }, { id: 'gift-round-book', name: '故事绘本', points: 20 }] };
-  if (stage === 'final') {
+  report.seed = { childName: '小宝', totals: { earned: 13, spent: 0, available: 13 }, historyCount: visualHistory ? 9 : 1, habits: visualHistory ? habits.map(row => row[0]) : [], rewards: [{ id: 'gift-round-pencil', name: '彩色铅笔', points: 8 }, { id: 'gift-round-book', name: '故事绘本', points: 20 }] };
+  if (stage === 'final' && visualHistory) {
     const baseline = path.join(ROOT, 'data', 'ui-home-visual', 'gift-round', 'baseline', 'catalog', 'results.json');
     if (fs.existsSync(baseline)) {
       const original = JSON.parse(fs.readFileSync(baseline, 'utf8'));
@@ -199,7 +204,11 @@ async function catalog() {
     report.catalog = await page.$eval('.sheet', node => ({ text: node.innerText, width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height }));
     assert.match(report.catalog.text, /13/); assert.match(report.catalog.text, /彩色铅笔/); assert.match(report.catalog.text, /故事绘本/);
     for (const [id, points] of [['gift-round-pencil', 8], ['gift-round-book', 20]]) {
-      assert.match(await page.$eval(a('redeem', id), node => node.textContent), new RegExp(String(points)));
+      assert.match(await page.$eval(a('redeem', id), node => (node.closest('.gift-choice-row') || node).innerText), new RegExp(String(points)));
+    }
+    if (stage === 'final') {
+      assert.match(await page.$eval(a('gift-redeem-now', 'gift-round-pencil'), node => node.innerText), /兑 · 8 分/);
+      assert.equal(await page.$(a('gift-redeem-now', 'gift-round-book')), null);
     }
     await shot('02-catalog');
     await click(page, a('redeem', 'gift-round-book'));
@@ -298,58 +307,89 @@ async function observeGiftFeedback() {
     notice.addEventListener('animationstart', event => feedback.animations.push(event.animationName));
   });
 }
+const pencilId = 'gift-round-pencil';
+const quickPencil = a('gift-redeem-now', pencilId);
+const pinAnswer = '#parent-form [name="answer"]';
+async function trustDevice() {
+  const result = await env.api(page, '/api/parent/device', 'POST', { enabled: true, credential: PIN });
+  assert.equal(result.status, 200); assert.equal(result.body.enabled, true);
+}
+async function observeClicks() {
+  await page.evaluate(() => {
+    window.giftClicks = [];
+    document.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (button) window.giftClicks.push({ action: button.dataset.action || button.type, label: button.innerText.trim(), trusted: event.isTrusted, pointer: event.pointerType, x: event.clientX, y: event.clientY });
+    }, true);
+  });
+}
 async function direct() {
-  const giftId = 'gift-round-pencil', trusted = selected === 'direct-trusted', matching = selected === 'direct-pending';
-  if (trusted) {
-    const device = await env.api(page, '/api/parent/device', 'POST', { enabled: true, credential: PIN });
-    assert.equal(device.status, 200); assert.equal(device.body.enabled, true);
+  const trusted = selected === 'direct-trusted', matching = selected === 'direct-pending';
+  if (trusted) await trustDevice();
+  if (matching) await fixtureAction({ type: 'redemption.request', rewardId: pencilId }, false);
+  if (selected === 'direct') {
     await fixtureAction({ type: 'reward.save', reward: { id: 'gift-stickers', name: '贴纸', points: 2, category: 'daily', enabled: true } });
     await fixtureAction({ type: 'redemption.request', rewardId: 'gift-stickers' }, false);
-  } else if (matching) await fixtureAction({ type: 'redemption.request', rewardId: giftId }, false);
-  await reloadHome(); await openCatalog(); await observeGiftFeedback();
-  const before = await sql(), marker = env.calls.length;
-  await Q.check('Parents redeem directly from the gift detail with the configured authorization', async () => {
-    await click(page, a('redeem', giftId));
-    assert.equal(await page.$eval('.sheet-footer .primary', node => node.innerText), '家长直接兑换');
-    assert.match(await page.$eval(SAVE, node => node.innerText), matching ? /已提交申请/ : /提交申请/);
-    await shot('01-direct-gift'); await click(page, a('gift-redeem-now'));
-    const parent = await page.waitForSelector('#parent-form', { visible: true });
-    assert.match(await parent.evaluate(node => node.innerText), /彩色铅笔/);
-    assert.match(await parent.evaluate(node => node.innerText), /兑换后剩\s*5\s*分/);
-    if (trusted) {
-      await page.waitForFunction(() => FamilyDemo.getUI().authPhase === 'confirm');
-      assert.equal(await page.$('#parent-form [name="answer"]'), null);
-      assert.match(await page.$eval(Q.parentSubmit, node => node.innerText), /确认兑换/);
-    } else {
-      const answer = '#parent-form [name="answer"]';
-      await page.waitForSelector(answer, { visible: true });
-      await B.fill(page, answer, '111111'); await click(page, Q.parentSubmit);
-      await page.waitForSelector('#parent-error:not([hidden])', { visible: true });
-      await B.fill(page, answer, PIN);
+  }
+  await reloadHome(); await observeGiftFeedback(); await observeClicks();
+  const before = await sql(), marker = env.calls.length, payloads = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname !== '/api/action' || request.method() !== 'POST') return;
+    const { action } = JSON.parse(request.postData());
+    payloads.push({ type: action.type, id: action.id, expectedPoints: action.expectedPoints, requestId: action.requestId, rewardId: action.rewardId });
+  });
+  await Q.check('Two actual clicks from the points home commit on a trusted device or open PIN for that gift', async () => {
+    assert.ok(await Q.visible(page, '[data-home-mode="points"] ' + a('jump-rewards')));
+    await click(page, a('jump-rewards'));
+    assert.equal(await page.$eval(quickPencil, node => node.innerText), '兑 · 8 分');
+    await shot('01-catalog'); await click(page, quickPencil);
+    report.mouseEvents = await page.evaluate(() => window.giftClicks.slice());
+    assert.deepEqual(report.mouseEvents.map(event => event.action), ['jump-rewards', 'gift-redeem-now']);
+    assert.ok(report.mouseEvents.every(event => event.trusted && event.pointer === 'mouse'));
+    if (!trusted) {
+      await page.waitForSelector(pinAnswer, { visible: true });
+      assert.equal((await Q.ui(page)).authPhase, 'verify');
+      assert.match(await page.$eval('#parent-form', node => node.innerText), /彩色铅笔/);
+      if (!matching) {
+        await click(page, a('parent-cancel'));
+        assert.equal((await Q.ui(page)).form, 'rewards'); assert.deepEqual(await sql(), before);
+        assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+        await click(page, quickPencil); await page.waitForSelector(pinAnswer, { visible: true });
+        await B.fill(page, pinAnswer, '111111'); await click(page, Q.parentSubmit);
+        await page.waitForSelector('#parent-error:not([hidden])', { visible: true });
+      }
+      assert.deepEqual(await sql(), before);
+      assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+      await shot('02-direct-authorization'); await B.fill(page, pinAnswer, PIN); await click(page, Q.parentSubmit);
     }
-    assert.deepEqual(await sql(), before, 'Opening and reviewing a direct gift has no ledger effects');
-    assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
-    await shot('02-direct-authorization'); await B.click(page, Q.parentSubmit, { clickCount: 2 });
     await page.waitForSelector('#toast.gift-receipt', { visible: true });
     const after = await sql(), record = after.state.redemptions[0];
     assert.equal(after.revision, before.revision + 1);
     assert.deepEqual(M.totals(after.state), { earned: 13, spent: 8, available: 5 });
-    assert.equal(after.state.redemptions.length, 1); assert.equal(record.rewardId, giftId);
+    assert.equal(after.state.redemptions.length, 1); assert.equal(record.rewardId, pencilId); assert.equal(record.points, 8);
     if (matching) {
       assert.equal(after.state.requests.length, 1); assert.equal(after.state.requests[0].status, 'approved');
       assert.equal(after.state.requests[0].redemptionId, record.id);
-    } else assert.deepEqual(after.state.requests, before.state.requests, 'Direct redemption preserves other pending gifts and creates no application');
-    const calls = env.calls.slice(marker);
-    assert.deepEqual(calls.filter(call => call.path === '/api/action').map(call => call.action.type), [matching ? 'redemption.approve' : 'reward.redeem']);
-    assert.equal(calls.some(call => call.path === '/api/parent/challenge'), !trusted);
-    report.receiptText = await page.$eval('#toast', node => node.innerText);
+    } else assert.deepEqual(after.state.requests, before.state.requests);
+    const writes = env.calls.slice(marker).filter(call => call.path === '/api/action');
+    assert.deepEqual(writes.map(call => call.action.type), [matching ? 'redemption.approve' : 'reward.redeem']);
+    assert.equal(writes[0].action.hasGrant, !trusted);
+    assert.equal(env.calls.slice(marker).some(call => call.path === '/api/parent/challenge'), !trusted);
+    assert.deepEqual(payloads.map(action => [action.type, action.expectedPoints, action.requestId || action.rewardId]), [[writes[0].action.type, 8, matching ? before.state.requests[0].id : pencilId]]);
+    const receipts = (await env.database.query('SELECT action_id,revision FROM saas_action_receipts WHERE family_id=$1 AND action_id=$2', [familyId, payloads[0].id])).rows;
+    assert.equal(receipts.length, 1); assert.equal(receipts[0].revision, after.revision);
+    assert.equal(record.id, 'redeem-' + receipts[0].action_id);
+    report.sqlite = { beforeRevision: before.revision, afterRevision: after.revision, beforeTotals: M.totals(before.state), totals: M.totals(after.state), redemptions: after.state.redemptions, requests: after.state.requests, actionReceipts: receipts };
+    report.actions = payloads; report.receiptText = await page.$eval('#toast', node => node.innerText);
     assert.match(report.receiptText, /彩色铅笔/); assert.match(report.receiptText, /扣\s*8\s*分，剩\s*5\s*分/);
     assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 1);
+    if (trusted) assert.equal(await page.evaluate(() => window.giftClicks.length), 2);
+    assert.equal((await Q.ui(page)).form, 'rewards');
     await shot('03-direct-receipt'); await reloadHome();
     assert.equal(await page.$('#toast.gift-receipt'), null); assert.deepEqual(await sql(), after);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), 5);
     report.finalTotals = M.totals(after.state);
-    progress('One direct confirmation and one debit survived refresh; request states matched the chosen gift');
+    progress('Priced catalog button committed once; checked actual mouse clicks, family ledger, action receipt and reload');
   });
 }
 async function directRace() {
@@ -357,7 +397,7 @@ async function directRace() {
     await fixtureAction({ type: 'points.add', name: '额外积分', points: 8 });
     await fixtureAction({ type: 'redemption.request', rewardId: 'gift-round-pencil' }, false);
     await reloadHome(); await openCatalog(); await observeGiftFeedback();
-    await click(page, a('redeem', 'gift-round-pencil')); await click(page, a('gift-redeem-now'));
+    await click(page, quickPencil);
     const answer = '#parent-form [name="answer"]';
     await page.waitForSelector(answer, { visible: true });
     const requestId = (await sql()).state.requests.find(row => row.status === 'pending').id;
@@ -366,10 +406,73 @@ async function directRace() {
     assert.equal(M.totals(committed.state).available, 13, 'A second purchase would still be affordable');
     await B.fill(page, answer, PIN); await click(page, Q.parentSubmit);
     await page.waitForFunction(() => !FamilyDemo.getUI().auth);
-    assert.match(await page.$eval('.sheet-body', node => node.innerText), /申请已更新/);
-    assert.equal(await page.$(a('gift-redeem-now')), null);
+    assert.equal((await Q.ui(page)).form, 'rewards');
+    assert.match(await page.$eval('#form-error', node => node.innerText), /记录已更新/);
     assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
     assert.deepEqual(await sql(), committed); assert.equal(committed.state.redemptions.length, 1);
+  });
+}
+async function directPrice() {
+  await Q.check('The price shown in the row is the only price authorized by its click', async () => {
+    await trustDevice(); await reloadHome(); await openCatalog(); await observeGiftFeedback();
+    assert.equal(await page.$eval(quickPencil, node => node.innerText), '兑 · 8 分');
+    const gift = (await sql()).state.rewards.find(item => item.id === pencilId);
+    await fixtureAction({ type: 'reward.save', reward: { ...gift, points: 11 } });
+    const repriced = await sql();
+    await click(page, quickPencil);
+    await page.waitForFunction(selector => document.querySelector(selector)?.innerText === '兑 · 11 分', {}, quickPencil);
+    assert.deepEqual(await sql(), repriced); assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+    await click(page, quickPencil); await page.waitForSelector('#toast.gift-receipt', { visible: true });
+    assert.deepEqual(M.totals((await sql()).state), { earned: 13, spent: 11, available: 2 });
+    assert.match(await page.$eval('#toast', node => node.innerText), /扣 11 分，剩 2 分/);
+  });
+}
+async function directDouble() {
+  await Q.check('A rapid second mouse tap cannot double-spend; a later deliberate second gift is available in the same row', async () => {
+    await trustDevice(); await fixtureAction({ type: 'points.add', name: '两份礼品', points: 8 });
+    await reloadHome(); await openCatalog(); await observeGiftFeedback();
+    const before = await sql(), marker = env.calls.length;
+    const point = await page.$eval(quickPencil, node => {
+      node.scrollIntoView({ block: 'nearest' }); const rect = node.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    });
+    await page.mouse.click(...point);
+    await page.mouse.click(...point, { count: 1, clickCount: 2 });
+    await page.waitForSelector('#toast.gift-receipt', { visible: true });
+    const first = await sql();
+    assert.deepEqual(M.totals(first.state), { earned: 21, spent: 8, available: 13 });
+    assert.equal(first.state.redemptions.length, 1); assert.equal(first.revision, before.revision + 1);
+    await page.waitForFunction(selector => document.querySelector(selector)?.innerText === '再兑 · 8 分', {}, quickPencil);
+    assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 1);
+    await click(page, quickPencil);
+    await page.waitForFunction(() => window.__giftFeedback.appearances === 2);
+    const second = await sql(); assert.deepEqual(M.totals(second.state), { earned: 21, spent: 16, available: 5 });
+    assert.equal(second.state.redemptions.length, 2); assert.equal(second.revision, before.revision + 2);
+    assert.equal(new Set(second.state.redemptions.map(row => row.id)).size, 2);
+    const writes = env.calls.slice(marker).filter(call => call.path === '/api/action');
+    assert.equal(writes.length, 2); assert.ok(writes.every(row => row.action.type === 'reward.redeem'));
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, quickPencil);
+    assert.match(await page.$eval(a('redeem', pencilId), node => node.innerText), /还差\s*3\s*分/);
+    await reloadHome(); assert.deepEqual(await sql(), second);
+    report.purchases = [first, second].map(result => ({ revision: result.revision, totals: M.totals(result.state), receipts: result.state.redemptions.map(row => row.id) }));
+  });
+}
+async function directDetail() {
+  await Q.check('The gift title opens a read-only detail; the child can apply and the parent can fulfill that request in one explicit click', async () => {
+    await trustDevice(); await reloadHome(); await openCatalog(); await observeGiftFeedback();
+    const before = await sql(), marker = env.calls.length;
+    await click(page, a('redeem', pencilId));
+    assert.equal(await page.$eval(SAVE, node => node.innerText), '提交申请，稍后由家长确认');
+    assert.deepEqual(await sql(), before); assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+    await click(page, SAVE); await Q.settled(page);
+    const applied = await sql();
+    assert.deepEqual(M.totals(applied.state), M.totals(before.state));
+    assert.equal(applied.state.requests[0].status, 'pending'); assert.equal(applied.state.redemptions.length, 0);
+    await click(page, a('redeem', pencilId)); assert.equal(await page.$eval(SAVE, node => node.disabled), true);
+    await click(page, quickPencil); await page.waitForSelector('#toast.gift-receipt', { visible: true });
+    const approved = await sql();
+    assert.equal(approved.state.requests[0].redemptionId, approved.state.redemptions[0].id);
+    assert.deepEqual(M.totals(approved.state), { earned: 13, spent: 8, available: 5 });
+    assert.equal(env.calls.slice(marker).some(row => row.path === '/api/parent/challenge'), false);
   });
 }
 async function flow() {
@@ -464,7 +567,7 @@ async function flow() {
 }
 persist();
 Q.execute(async () => {
-  await setup(); await ({ catalog, cancel, flow, celebration: flow, direct, 'direct-trusted': direct, 'direct-pending': direct, 'direct-race': directRace })[selected]();
+  await setup(); await ({ catalog, cancel, flow, celebration: flow, direct, 'direct-trusted': direct, 'direct-pending': direct, 'direct-race': directRace, 'direct-price': directPrice, 'direct-double': directDouble, 'direct-detail': directDetail })[selected]();
   assert.deepEqual(Q.report.pageErrors, []); report.checks.push('No uncaught browser errors');
   report.finalSourceHashes = hashes(); report.sourceStable = JSON.stringify(report.sourceHashes) === JSON.stringify(report.finalSourceHashes);
   report.finalLiveSourceHashes = hashes(ROOT);
