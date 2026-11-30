@@ -148,7 +148,7 @@ test('an unavailable requested category stays optional until the parent chooses 
       assert.deepEqual(accepted.action,{type:'points.add',payload:{name:'吃饭很快',points:5,newCategoryName:'饮食习惯'}});
       assert.match(accepted.summary,/新建并归入「饮食习惯」/);
     }
-    for (const wording of ['给吃饭很快加5分，新建饮食习惯','新建『饮食习惯』分类，给吃饭很快加5分','吃饭很快加5分，并新建饮食习惯分类']) {
+    for (const wording of ['给吃饭很快加5分，新建饮食习惯','新建『饮食习惯』分类，给吃饭很快加5分','吃饭很快加5分，并新建饮食习惯分类','吃饭很快加5分，再新建饮食习惯']) {
       const combined=await service.chat(wording,state,now);
       assert.deepEqual(combined.action,{type:'points.add',payload:{name:'吃饭很快',points:5,newCategoryName:'饮食习惯'}},wording);
     }
@@ -170,6 +170,25 @@ test('a model can suggest a new name without committing it, and a new activity s
   assert.equal(premature.kind,'clarify');
   assert.equal((await local().chat('新建这个分类',state,now,{draft:suggested,
     draftStatus:{actions:[{index:0,type:'points.add',status:'committed'}]}})).kind,'clarify');
+});
+
+test('asking about a category or declining its creation keeps the award free of a creation request',async()=>{
+  const state=seed(), service=local();
+  for (const wording of ['吃饭很快加5分，新建饮食习惯吗','吃饭很快加5分，可以创建饮食习惯分类吗？']) {
+    const proposed=await service.chat(wording,state,now);
+    assert.deepEqual(proposed.action?.payload,{name:'吃饭很快',points:5,categoryId:''},wording);
+    assert.equal(proposed.suggestedCategoryName,'饮食习惯');
+    const confirmed=await service.chat('好，就新建这个分类',state,now,{draft:proposed});
+    assert.deepEqual(confirmed.action?.payload,{name:'吃饭很快',points:5,newCategoryName:'饮食习惯'});
+    const declined=await service.chat('不用新建这个分类了',state,now,{draft:proposed});
+    assert.deepEqual(declined.action?.payload,{name:'吃饭很快',points:5,categoryId:''});
+    assert.equal(declined.suggestedCategoryName,undefined);
+  }
+  const ordinary=await service.chat('吃饭很快加5分，不用新建分类',state,now);
+  assert.deepEqual(ordinary.action?.payload,{name:'吃饭很快',points:5,categoryId:'habits'});
+  const standalone=await service.chat('可以创建饮食习惯分类吗？',state,now);
+  assert.equal(standalone.kind,'clarify');
+  assert.match(standalone.question,/饮食习惯/);
 });
 
 test('a standalone category can be created, selected next time, reused by name and never silently restored',async()=>{

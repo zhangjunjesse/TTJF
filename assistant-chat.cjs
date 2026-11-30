@@ -271,8 +271,7 @@ function localSingle(text,state,now,options={}) {
   return {kind:'clarify',question:result.question && !/当前是本地指令演示/.test(result.question)?result.question:'可以帮你查积分、设置常用行为、整理本次加分、核对礼品或提醒。请说具体想做什么。'};
 }
 function instructionParts(text) {
-  const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；')
-    .replace(/([分份])[，,]?\s*(?:并且|同时|并)\s*(?=新建|创建|归入|归到)/g,'$1，');
+  const sequenced=A.joinAwardCategory(text).replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
   return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
 }
 function localChat(text,state,now,options={}) {

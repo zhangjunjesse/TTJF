@@ -881,7 +881,7 @@
       var relevant = specific.length ? specific : active.filter(function (row) { return row.name === topic.broader; });
       if (matches.some(function (row) { return row.name !== topic.broader; })) { return {categoryId:''}; }
       if (relevant.length) { return {categoryId:relevant.length === 1 ? relevant[0].id : ''}; }
-      if (!pointCategoryCatalog(state).some(function (row) { return row.name === topic.names[0]; })) {
+      if (!pointCategoryCatalog(state).some(function (row) { return topic.names.indexOf(row.name) >= 0; })) {
         return {suggestedCategoryName:topic.names[0]};
       }
     }

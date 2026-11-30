@@ -54,7 +54,9 @@
   }
   function fillPointCategory(state, fields, options, award) {
     var fromModel = options && has(options, 'requestedCategory'), choice = fromModel && options.requestedCategory;
+    if (choice && choice.existingOnly) { choice = {categoryId:fields.categoryId || ''}; }
     if (!choice) {
+      if (has(fields,'categoryId') && has(fields,'newCategoryName')) { return {question:'请选已有分类，或提供一个要新建的分类名称。'}; }
       if (fromModel && fields.id) { delete fields.categoryId; return {}; }
       if (fields.categoryId !== undefined) {
         var selected = find(M.pointCategories(state), fields.categoryId);
@@ -88,18 +90,28 @@
     return {};
   }
   function categoryCreationClause(part, allowBare) {
-    var command = /^(?:(?:请|帮我|麻烦|单独|另外|为这笔加分|为这笔|给这笔加分)\s*)*(?:创建|新建|新增|添加)(?:一?个)?\s*(.*?)[。！!]?$/.exec(trim(part));
+    var wording = trim(part).replace(/[。！!]$/, '');
+    var suffix = /(?:可以吗|合适吗|好吗|行吗|好不好|怎么样|[吗么呢])?[?？]$|(?:可以吗|合适吗|好吗|行吗|好不好|怎么样|[吗么呢])$/;
+    var asking = suffix.test(wording);
+    var command = /^(?:(?:请|帮我|麻烦|单独|另外|为这笔加分|为这笔|给这笔加分)\s*)*(?:(不用|不必|不要|暂不|无需|不想|别|不)|(要不要|需不需要|是否可以|能不能|能否|可以|建议|考虑))?\s*(?:创建|新建|新增|添加)(?:一?个)?\s*(.*)$/.exec(wording.replace(suffix, ''));
     if (!command) { return null; }
-    var value = command[1];
+    var value = command[3].replace(/[吧了]$/, '');
     var named = /^(?:积分|加分)?(?:分类|类别)\s*(?:名字?叫|名为|叫做?|名称为|[：:])?\s*(.*)$/.exec(value) ||
       /^(.*?)(?:的)?(?:积分分类|加分分类|分类|类别)$/.exec(value);
-    if (named) { return {name:trim(named[1]).replace(/^(?:叫做?|名为)\s*/, ''),standalone:true}; }
-    if (allowBare && !/常用|模板|规则|提醒|礼品|家庭/.test(value)) { return {name:trim(value),standalone:false}; }
-    return null;
+    if (!named && (!allowBare || /常用|模板|规则|提醒|事项|礼品|奖励|家庭/.test(value))) { return null; }
+    return {name:trim(named ? named[1] : value).replace(/^(?:叫做?|名为)\s*/, ''),
+      standalone:!!named,declined:!!command[1],tentative:!!command[2] || asking};
+  }
+  function joinAwardCategory(text) {
+    return text.replace(/((?:[零〇一二两三四五六七八九十百\d０-９]\s*(?:个?积分|分|份)|(?:模板|常用行为)\s*加分))[，,]?\s*(?:并且|同时|然后|再|并)\s*(?=新建|创建|归入|归到|归为|分到)/g,'$1，');
   }
   function pointCategoryClause(text, state, pendingSuggestion) {
+    text = joinAwardCategory(text);
+    if (pendingSuggestion) {
+      text = trim(text).replace(/^(?:(?:好的?|行|同意|那就|就)[，,\s]*)+(?=(?:请|帮我|创建|新建))/, '');
+    }
     var sections = text.split(/([，,])/), instruction = '', found = false;
-    var selected = [], excluded = [], standalone = false;
+    var selected = [], excluded = [], standalone = false, noCreation = false;
     var acceptsLabel = /常用|模板|每次|奖励|加分|[零〇一二两三四五六七八九十百\d]\s*分/.test(text);
     var assignment = /(?:(不要|不想|不必|不用|无需|不能|暂不|别|勿|不)(?:再)?|(?:但要|而要|请|要))?\s*(?:分类(?:改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|归在|分到|分在)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?\s*[。！!]?$|(?:暂不分类|不要分类|不分类)\s*[。！!]?$/;
     for (var i = 0; i < sections.length; i += 2) {
@@ -107,16 +119,17 @@
       var label = !match && i && acceptsLabel && /^\s*([^，,]{1,24}类)\s*$/.exec(part);
       var creation = !match && categoryCreationClause(part, !!pendingSuggestion || acceptsLabel && sections.length > 1);
       var rest = part;
+      if (creation && creation.declined) { found = true; noCreation = true; continue; }
       if (match || creation || label) {
         found = true;
         rest = match ? trim(part.slice(0, match.index)) : '';
         var name = trim(creation ? creation.name : match ? match[2] : label[1]);
         var accepting = creation && pendingSuggestion && !/单独|另外/.test(part) &&
-          (name === pendingSuggestion || /^(?:这个|该|建议的|上面的)$/.test(name));
+          (name === pendingSuggestion || /^(?:这个|该|建议的|上面的)?$/.test(name));
         if (accepting) { name = pendingSuggestion; }
         var nested = match && name && /^(?:新建|创建)(?:的)?\s*(.+)$/.exec(name);
         if (nested) { name = nested[1].replace(/(?:积分分类|分类|类别)$/, ''); }
-        var target = name || creation ? namedPointCategory(state, name, !!(creation || nested)) : {categoryId:''};
+        var target = name || creation ? namedPointCategory(state, name, !!(creation && !creation.tentative || nested)) : {categoryId:''};
         if (target.question) { return target; }
         if (creation && creation.standalone && !accepting) { standalone = true; }
         var list = match && match[1] ? excluded : selected;
@@ -129,6 +142,10 @@
       if (rest) { instruction += (instruction && i ? sections[i - 1] : '') + rest; }
     }
     if (!found) { return null; }
+    if (noCreation && !excluded.length && !selected.length) { return {text:trim(instruction),existingOnly:true}; }
+    if (noCreation && selected.some(function (entry) { return entry.choice.newCategoryName || entry.choice.suggestedCategoryName; })) {
+      return {question:'这个分类还没有创建。请选一个已有分类，或选「未分类」。'};
+    }
     if (selected.length !== 1 || excluded.some(function (entry) { return entry.key === selected[0].key; })) {
       return {question:'这笔希望归入哪个分类？请在加分指令后补上一个分类，也可以选「未分类」。'};
     }
@@ -136,6 +153,7 @@
   }
   function pointCategoryCreationDraft(choice, state) {
     if (choice.question) { return clarify(choice.question); }
+    if (choice.suggestedCategoryName) { return clarify('家里还没有「' + choice.suggestedCategoryName + '」。要新建这个积分分类吗？'); }
     if (choice.newCategoryName) {
       return base({kind:'action',action:{type:'pointCategory.save',payload:{category:{name:choice.newCategoryName}}},
         title:'新建积分分类',summary:'新建「' + choice.newCategoryName + '」，确认后可供家庭加分使用。'});
@@ -574,6 +592,6 @@
     return {kind:'action',action:{type:'points.add',payload:{itemId:items[0].id}}};
   }
   return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause,
-    namedPointCategory:namedPointCategory, pointCategoryCreationDraft:pointCategoryCreationDraft, pointCategoryCaption:pointCategoryCaption,
+    namedPointCategory:namedPointCategory, pointCategoryCreationDraft:pointCategoryCreationDraft, pointCategoryCaption:pointCategoryCaption, joinAwardCategory:joinAwardCategory,
     requestedTemplateAward:requestedTemplateAward, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));
