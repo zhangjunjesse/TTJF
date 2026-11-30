@@ -207,6 +207,9 @@ em { font-style: normal; }
 .field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { padding-right: 10px; padding-left: 10px; }
 .field input:disabled, .field select:disabled, .field textarea:disabled { color: var(--action-disabled-ink); -webkit-text-fill-color: var(--action-disabled-ink); opacity: 1; cursor: not-allowed; }
 .field select { padding-right: 22px; -webkit-appearance: menulist; appearance: auto; }
+.sheet .point-category-create { min-height: 44px; max-width: 100%; padding: 4px 10px; color: #315941; white-space: normal; overflow-wrap: anywhere; }
+.sheet .point-category-new { margin-top: 8px; }
+.sheet .sheet-footer [data-action="points-confirm"] { text-wrap: balance; }
 .field input[type="date"], .field input[type="time"] { min-width: 0; width: 100%; min-height: 48px; text-align: left; }
 .field input::-webkit-date-and-time-value { text-align: left; }
 .field textarea { resize: vertical; min-height: 88px; }

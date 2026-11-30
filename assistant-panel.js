@@ -91,8 +91,19 @@
   function resultCard(result, index, isCurrent, committed) {
     var action = isCurrent ? actionAt(index) : null, pending = !!action && action.status === 'pending';
     var label = committed || action && action.status === 'committed' ? '已办理' : isCurrent ? '待核对' : '历史草稿';
-    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' +
-      (pending ? button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', ' data-step-index="' + index + '" data-turn-id="' + esc(draft.turnId) + '" data-generation="' + esc(generation) + '"' + (busy() ? ' disabled' : '')) : '') + '</article>';
+    var actions = '';
+    if (pending) {
+      if (config.presentDraft) result = config.presentDraft(result);
+      var attrs = ' data-step-index="' + index + '" data-turn-id="' + esc(draft.turnId) + '" data-generation="' + esc(generation) + '"' + (busy() ? ' disabled' : '');
+      var controls = config.cardControls && config.cardControls(result);
+      if (controls) {
+        var primary = controls.confirm ? 'confirm' : 'category';
+        actions = button(primary, esc(controls.confirm || '选择积分分类') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs) +
+          '<div class="assistant-draft-links">' + (controls.category && controls.confirm ? button('category', '改分类或新建', 'assistant-draft-link', attrs) : '') +
+          button('apply', controls.category ? '修改详情' : '修改名称', 'assistant-draft-link', attrs) + '</div>';
+      } else actions = button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs);
+    }
+    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' + actions + '</article>';
   }
   function normalized(value) { return String(value || '').replace(/[\s\u200b，,。.!！?？：:；;·“”「」‘’'"+＋、()（）\-—]/g, ''); }
   function supplementalText(message, result) {
@@ -204,7 +215,7 @@
     var retryButton = host.querySelector('[data-assistant-action="retry"]'); retryButton.hidden = !retry; retryButton.disabled = !!active;
     retryButton.textContent = retry === 'turn' ? '重试这条消息' : '重新同步';
     doc.getElementById('assistant-clear-confirm').hidden = !confirming;
-    var applies = host.querySelectorAll('[data-assistant-action="apply"]');
+    var applies = host.querySelectorAll('.assistant-draft-pending button');
     Array.prototype.forEach.call(applies, function (node) { node.disabled = busy() || confirming || !!pendingTurn || retry === 'read'; });
     var historyButton = host.querySelector('[data-assistant-action="history"]'); if (historyButton) historyButton.disabled = busy() || confirming;
   }
@@ -614,11 +625,12 @@
   function typed() { if (voice || holding) stopVoice(); text = input.value.slice(0, 1200); editing = true; voiceNote = ''; notice = ''; growInput(); updateControls(); }
   function submitted(event) { event.preventDefault(); event.stopPropagation(); if (event.target.id === 'assistant-chat-form') send(); }
   function showConfirmation(show) { confirming = show; stopVoice(); voiceNote = ''; updateControls(); focus(show ? host.querySelector('[data-assistant-action="cancel-clear"]') : host.querySelector('[data-assistant-action="clear"]')); }
-  function handoff(node, isRoute) {
+  function handoff(node, isRoute, mode) {
     if (!current() || applying || confirming || node.disabled || node.getAttribute('data-generation') !== generation) return;
     var index = Number(node.getAttribute('data-step-index')), fromDraft = !isRoute || node.getAttribute('data-from-draft') === 'true';
     var result = fromDraft ? draft && parts(draft.result)[index] : parts((messages[Number(node.getAttribute('data-message-index'))] || {}).result)[index];
     var action = fromDraft ? actionAt(index) : null, meta = { generation: generation, index: index, readOnly: !!isRoute };
+    if (mode) meta.mode = mode;
     if (!result || typeof config.applyResult !== 'function') return;
     if (!isRoute && (busy() || pendingTurn || retry === 'read' || !action || action.status !== 'pending' || node.getAttribute('data-turn-id') !== draft.turnId)) return;
     if (fromDraft) { meta.draft = copy(draft); meta.turnId = draft.turnId; if (action) meta.actionId = action.actionId; }
@@ -644,6 +656,7 @@
     else if (action === 'history') readEarlier();
     else if (action === 'example') { stopVoice(); text = node.getAttribute('data-prompt') || ''; input.value = text; voiceNote = ''; notice = '已放进输入框，核对后再发送。'; growInput(); updateControls(); }
     else if (action === 'retry' && !active) { if (retry === 'turn' && pendingTurn && pendingTurn.generation === generation) sendTurn(pendingTurn); else read(false); }
+    else if (action === 'confirm' || action === 'category') handoff(node, false, action);
     else if (action === 'apply' || action === 'route') handoff(node, action === 'route');
   }
   function focusables() {

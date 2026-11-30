@@ -214,7 +214,7 @@
   function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), openedRevision: f.openedRevision, ledgerAward: !!f.ledgerAward, homeAwardKey: f.homeAwardKey, awardSearch: f.awardSearch, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
   function copyAwardAction(action) {
     var saved = {};
-    ['id', 'type', 'itemId', 'name', 'points', 'reason', 'categoryId', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
+    ['id', 'type', 'itemId', 'name', 'points', 'reason', 'categoryId', 'newCategoryName', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
       if (action[key] !== undefined) saved[key] = ordinary(action[key]);
     });
     return saved;
@@ -303,6 +303,7 @@
       var submitted = submittedAwards[awardId], usesDefaultTime = f.data.recordTimeEdited === false && submitted && submitted.form === f;
       return action.name === record.name && action.points === record.points && action.reason === record.reason &&
         action.categoryId === (submitted ? submitted.action : record).categoryId &&
+        action.newCategoryName === (submitted ? submitted.action : record).newCategoryName &&
         (!action.at || Date.parse(action.at) === Date.parse(record.at) || usesDefaultTime) &&
         (action.saveAsTemplate ? record.itemId === 'item-' + awardId : (action.itemId || '') === record.itemId) &&
         (ignorePhotos || JSON.stringify(action.photoIds || []) === JSON.stringify(record.photoIds || []));
@@ -315,7 +316,7 @@
       var award = submittedAwards[id], original = award.action;
       if (ui.form !== award.form && !((!ui.form.assistantDraft || ui.form.assistantDraft.actionId === id) &&
           (action.itemId || '') === (original.itemId || '') && action.name === original.name && action.points === original.points &&
-          (action.reason || '') === (original.reason || '') && action.categoryId === original.categoryId &&
+          (action.reason || '') === (original.reason || '') && action.categoryId === original.categoryId && action.newCategoryName === original.newCategoryName &&
           !!action.saveAsTemplate === !!original.saveAsTemplate && action.at === original.at)) return false;
       matched = award; return true;
     });
@@ -841,6 +842,14 @@
   function authorizeConfirmedAction(auth) {
     if (!auth.recoveryAward) {
       if (!awardPhotosReady(auth.tx.form)) { showError('请先处理照片：重试、重拍或移除后继续。'); return; }
+      if (auth.tx.action.type === 'points.add') {
+        var problem = awardCategoryProblem(auth.tx.form);
+        if (problem) { showError(problem); return; }
+        if (auth.tx.action.newCategoryName !== undefined) {
+          try { M.apply(state, auth.tx.action, appClock(), calendarZone()); }
+          catch (e) { showError(errorText(e)); return; }
+        }
+      }
       updateAwardPhotoAction(auth);
     }
     if (auth.tx.revision !== revision) { conflict(auth.tx, { revision: revision, state: state }); return; }
@@ -956,7 +965,7 @@
     if (!ui.form || ui.auth) return;
     var values = fields(), f = ui.form;
     // Category changes carry their source. Reading the select during an unrelated edit must not pin a suggestion.
-    Object.keys(values).forEach(function (key) { if (['pin', 'confirmPin', 'setupPin', 'setupConfirm', 'answer', 'credential', 'categoryId'].indexOf(key) < 0) f.data[key] = values[key]; });
+    Object.keys(values).forEach(function (key) { if (['pin', 'confirmPin', 'setupPin', 'setupConfirm', 'answer', 'credential', 'categoryId', 'newCategoryName'].indexOf(key) < 0) f.data[key] = values[key]; });
     saveFormDraft(f);
   }
   function saveFormDraft(f) {
@@ -1066,7 +1075,8 @@
   function templateSavePreview() {
     var f = ui.form; if (!f || f.kind !== 'points' || f.data.itemId || !f.data.saveAsTemplate) return '';
     var d = f.data, name = (d.name || '').trim(), same = state.pointItems.filter(function (p) { return p.name === name; }), enabled = same.filter(function (p) { return p.enabled; })[0];
-    return facts([['新增常用', name || '名称待填'], ['默认分值', d.points == null || String(d.points).trim() === '' ? '—' : '+' + d.points], ['默认分类', pointCategoryName(formPointCategory(f).id)]], 'template-values') + (same.length ? '<div class="template-duplicate"><span>同名 · 另存一项</span>' + (enabled ? button('choose-point', '选用已有', 'text-button', enabled.id) : button('point-list', '查看已停用项', 'text-button')) + '</div>' : '');
+    var choice = formPointCategory(f);
+    return facts([['新增常用', name || '名称待填'], ['默认分值', d.points == null || String(d.points).trim() === '' ? '—' : '+' + d.points], ['默认分类', choice.source === 'unresolved' ? '待选择' : awardCategoryName(choice.id, choice.newName)]], 'template-values') + (same.length ? '<div class="template-duplicate"><span>同名 · 另存一项</span>' + (enabled ? button('choose-point', '选用已有', 'text-button', enabled.id) : button('point-list', '查看已停用项', 'text-button')) + '</div>' : '');
   }
   function pointsAmount(value) { return (value == null || String(value).trim() === '' ? '—' : '+' + esc(value)) + '<small> 分</small>'; }
   function awardSubmitLabel(f) {
@@ -1095,6 +1105,23 @@
     var row = id && find(categories || M.pointCategories(state), id);
     return row ? row.name + (row.archived ? '（已归档）' : '') : '未分类';
   }
+  function awardCategoryName(id, newName, forBooking) {
+    var name = pointCategoryName(id);
+    if (newName !== undefined) {
+      name = newName.trim();
+      if (!name) return '待填写新分类名称';
+      var existing = M.pointCategories(state).find(function (row) { return !row.archived && row.name.toLowerCase() === name.toLowerCase(); });
+      if (!existing) return '新建「' + name + '」';
+      name = existing.name;
+    }
+    return forBooking ? '记入「' + name + '」' : name;
+  }
+  function awardCategoryProblem(f) {
+    if (!f || f.kind !== 'points') return '';
+    if (f.data.categorySource === 'unresolved') return '请选择或新建分类';
+    if (f.data.newCategoryName !== undefined && !f.data.newCategoryName.trim()) return '请填写新分类名称';
+    return '';
+  }
   function templateCategoryName(item, categories) {
     return item.categoryId === undefined ? '按行为自动匹配' : pointCategoryName(item.categoryId, categories);
   }
@@ -1116,24 +1143,34 @@
       var row = id && find(M.pointCategories(state), id);
       if (row && row.archived) note = '已归档，请重新选择';
     }
-    return { id: id, note: note, source: source, canSuggest: !saved };
+    return { id: id, note: note, source: source, canSuggest: !saved, newName: d.newCategoryName,
+      canCreate: f.kind === 'points' && !!(f.assistantDraft || d.suggestedCategoryName || d.newCategoryName !== undefined) };
   }
   function setCategoryFromForm(target, f, values) {
-    var id = formPointCategory(f, values).id;
-    if (id === undefined) delete target.categoryId;
-    else target.categoryId = id;
+    var choice = formPointCategory(f, values);
+    delete target.newCategoryName;
+    if (choice.id === undefined || choice.newName !== undefined) delete target.categoryId;
+    else target.categoryId = choice.id;
+    if (choice.newName !== undefined) target.newCategoryName = choice.newName.trim();
   }
   function pointCategoryOptions(choice) {
     var options = [['', '未分类']], noMatch = choice.source === 'auto' && !choice.id;
     if (choice.canSuggest) options.unshift(['@auto', noMatch ? '未分类（暂无建议）' : '按行为自动匹配']);
+    if (choice.source === 'unresolved') options.unshift(['@choose', '请选择积分分类']);
     M.pointCategories(state).forEach(function (c) {
       if (!c.archived || c.id === choice.id) options.push([c.id, c.name + (c.archived ? '（已归档）' : '')]);
     });
-    return selectOptions(choice.source === 'onUse' || noMatch ? '@auto' : choice.id || '', options);
+    if (choice.canCreate) options.push(['@new', '新建分类…']);
+    var selected = choice.newName !== undefined ? '@new' : choice.source === 'unresolved' ? '@choose' : choice.source === 'onUse' || noMatch ? '@auto' : choice.id || '';
+    return selectOptions(selected, options);
   }
   function pointCategoryField(f) {
     var choice = formPointCategory(f);
-    return '<label class="field point-category-field"><span>积分分类<small id="point-category-origin" class="point-category-origin" aria-live="polite">' + esc(choice.note) + '</small></span><select name="categoryId" aria-label="积分分类" aria-describedby="point-category-origin">' + pointCategoryOptions(choice) + '</select></label>';
+    var html = '<label class="field point-category-field"><span>积分分类<small id="point-category-origin" class="point-category-origin" aria-live="polite">' + esc(choice.note) + '</small></span><select name="categoryId" aria-label="积分分类" aria-describedby="point-category-origin">' + pointCategoryOptions(choice) + '</select></label>';
+    if (!choice.canCreate) return html;
+    var creating = choice.newName !== undefined, suggestion = f.data.suggestedCategoryName;
+    if (suggestion) html += '<button type="button" class="text-button point-category-create" data-action="use-suggested-category"' + (choice.source === 'unresolved' ? '' : ' hidden') + '>新建「' + esc(suggestion) + '」并使用</button>';
+    return html + '<label class="field point-category-new"' + (creating ? '' : ' hidden') + '><span>新分类名称</span><input type="text" name="newCategoryName" maxlength="24" required value="' + esc(choice.newName) + '"' + (creating ? '' : ' disabled') + '></label>';
   }
   function refreshPointCategory(f) {
     var field = document.querySelector('.point-category-field');
@@ -1141,23 +1178,41 @@
     var choice = formPointCategory(f);
     field.querySelector('select').innerHTML = pointCategoryOptions(choice);
     field.querySelector('small').textContent = choice.note;
+    var newInput = document.querySelector('.point-category-new input'), suggestion = document.querySelector('.point-category-create');
+    if (newInput) {
+      newInput.disabled = choice.newName === undefined;
+      newInput.parentNode.hidden = newInput.disabled;
+      if (newInput.value !== (choice.newName || '')) newInput.value = choice.newName || '';
+    }
+    if (suggestion) suggestion.hidden = choice.source !== 'unresolved';
   }
   function choosePointCategory(f, value) {
-    if (value === '@auto') { delete f.data.categoryId; delete f.data.categorySource; }
+    delete f.data.newCategoryName;
+    if (value === '@new') {
+      delete f.data.categoryId; f.data.categorySource = 'manual';
+      f.data.newCategoryName = f.data.suggestedCategoryName || '';
+    }
+    else if (value === '@auto') { delete f.data.categoryId; delete f.data.categorySource; }
+    else if (value === '@choose') { f.data.categoryId = ''; f.data.categorySource = 'unresolved'; }
     else { f.data.categoryId = value; f.data.categorySource = 'manual'; }
   }
-  function assistantCategoryPatch(patch) {
-    if (!patch || patch.categoryId === undefined) return patch;
+  function assistantCategoryPatch(patch, suggestion) {
+    if (!patch) return patch;
+    if (patch.newCategoryName !== undefined) return Object.assign({}, patch, { categorySource: 'assistant' });
+    if (suggestion) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved', suggestedCategoryName: suggestion });
+    if (patch.categoryId === undefined) return patch;
     var category = find(M.pointCategories(state), patch.categoryId);
+    if (patch.categoryId && (!category || category.archived)) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved' });
     return Object.assign({}, patch, { categoryId: category && !category.archived ? category.id : '', categorySource: 'assistant' });
   }
   function applyAssistantFields(f, patch, keys) {
-    if (f.data.categorySource === 'assistant' && patch.categoryId === undefined &&
-        ['itemId', 'name'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); })) {
-      choosePointCategory(f, '@auto');
+    var manual = f.data.categorySource === 'manual';
+    var behaviorChanged = ['itemId', 'name'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); });
+    if (!manual && (patch.categorySource || (behaviorChanged && (f.data.categorySource === 'assistant' || f.data.categorySource === 'unresolved')))) {
+      choosePointCategory(f, '@auto'); delete f.data.suggestedCategoryName;
     }
     (keys || Object.keys(patch)).forEach(function (key) {
-      if (f.data.categorySource === 'manual' && (key === 'categoryId' || key === 'categorySource')) return;
+      if (manual && ['categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName'].indexOf(key) >= 0) return;
       if (patch[key] !== undefined) f.data[key] = patch[key];
     });
   }
@@ -1302,6 +1357,35 @@
     else return false;
     return true;
   }
+  function presentAssistantDraft(result) {
+    var action = result.action, p = action && action.payload;
+    if (!state || !p || action.type !== 'points.add') return result;
+    if (p.categoryId) {
+      var selected = find(M.pointCategories(state), p.categoryId);
+      if (!selected || selected.archived) return Object.assign({}, result, { summary:(result.summary || p.name || '加分') + ' · 原分类' + (selected ? '已归档' : '已更新') + '，请选择分类' });
+    }
+    if (p.categoryId !== undefined || p.newCategoryName !== undefined || result.suggestedCategoryName) return result;
+    var choice = M.pointCategorySuggestion(state, p), suggested = choice.suggestedCategoryName;
+    if (!choice.categoryId && !suggested) return result;
+    var label = suggested ? '建议新建「' + suggested + '」' : pointCategoryName(choice.categoryId);
+    var summary = result.summary && result.summary.replace(/ · 未分类$/, '') + ' · ' + label;
+    var projected = Object.assign({}, result, { categoryName:label, summary:summary, action:Object.assign({}, action, { payload:Object.assign({}, p, { categoryId:choice.categoryId || '' }) }) });
+    if (suggested) projected.suggestedCategoryName = suggested;
+    return projected;
+  }
+  function assistantCardControls(result) {
+    // A card opened over an editor must first merge any fields the parent already chose.
+    if (ui.form || !result.action) return null;
+    var a = result.action, p = a.payload || {};
+    if (a.type === 'pointCategory.save' && p.category && !p.category.id) return { confirm: '确认新建「' + p.category.name + '」' };
+    if (a.type !== 'points.add') return null;
+    var name = p.newCategoryName || result.suggestedCategoryName, category = p.categoryId && find(M.pointCategories(state), p.categoryId);
+    var rule = p.itemId && find(state.pointItems, p.itemId), points = p.points || rule && rule.points;
+    if (!points) return null;
+    if (p.categoryId && (!category || category.archived)) return { category: true };
+    var target = name || category ? awardCategoryName(p.categoryId, name, true) + '并加 ' : '按未分类加 ';
+    return { category: true, confirm: target + points + ' 分' };
+  }
   function applyAssistantCard(result, meta) {
     if (!assistantAvailable() || !result) return false;
     if (result.kind === 'route') return openAssistantRoute(result.route);
@@ -1310,8 +1394,11 @@
     if (!binding || draft.sourceRevision !== revision || draft.familyDay !== today()) {
       toast('家庭记录已变化，请在助手中重新核对'); sync(); return false;
     }
+    result = presentAssistantDraft(result);
     var editor = assistantEditor(result);
     if (!editor) { toast('无法办理这项操作，请在助手中重新选择'); return false; }
+    var mode = meta.mode, controls = mode && assistantCardControls(result);
+    if (mode && (!controls || !controls[mode])) return false;
     rememberDraft();
     var sameTarget = ui.form && ['id','itemId','rewardId','requestId','taskId'].every(function (field) {
       return (ui.form.data[field] || '') === (editor.data[field] || '');
@@ -1320,11 +1407,20 @@
       // A partially filled form can contain a reason or time the parent didn't ask to replace.
       applyAssistantFields(ui.form, editor.patch);
       ui.form.openedRevision = revision;
-    } else openForm(editor.kind, editor.data);
+    } else openForm(editor.kind, editor.data, false, false, true);
     if (result.kind === 'form' && (result.missing || []).indexOf('points') >= 0 && !ui.form.data.templatePointsChosen && Number(ui.form.data.points) === 5) ui.form.data.points = '';
     ui.form.assistantDraft = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
+    if (mode === 'category') ui.form.assistantDraft.categoryReview = true;
+    if (mode === 'confirm' && ui.form.data.categorySource === 'unresolved') choosePointCategory(ui.form, '@new');
+    else if (mode === 'confirm' && editor.kind === 'points' && ui.form.data.categoryId === undefined && ui.form.data.newCategoryName === undefined) choosePointCategory(ui.form, '');
     awardPhotos(ui.form);
     render(false);
+    if (mode) {
+      try {
+        var action = makeAction(ui.form, ui.form.data);
+        beginAction(action, action.type === 'points.add' ? '已加 ' + action.points + ' 分。' : '分类已保存', mode === 'confirm' ? 'confirmed' : null);
+      } catch (e) { showError(errorText(e)); }
+    }
     return true;
   }
   function assistantEditor(result) {
@@ -1342,6 +1438,7 @@
     else if (a.type === 'task.save') { kind = 'task'; patch = p.task; previous = patch && find(state.tasks, patch.id); }
     else if (a.type === 'reward.save') { kind = 'reward'; patch = p.reward; previous = patch && find(state.rewards, patch.id); }
     else if (a.type === 'pointItem.save') { kind = 'pointItem'; patch = p.item; previous = patch && find(state.pointItems, patch.id); }
+    else if (a.type === 'pointCategory.save' && p.category && !p.category.id) { kind = 'pointCategory'; patch = { name:p.category.name }; }
     else if (a.type === 'redemption.request') { kind = 'request'; patch = {rewardId:p.rewardId}; }
     else if (a.type === 'redemption.approve') { kind = 'approve'; patch = {requestId:p.requestId, note:p.note || ''}; }
     else if (['task.toggle','task.ack','task.snooze'].indexOf(a.type) >= 0) { kind = 'taskAction'; patch = {type:a.type, taskId:p.taskId, minutes:p.minutes, title:result.title || '处理提醒'}; }
@@ -1349,7 +1446,7 @@
       kind = 'assistantReview'; patch = {command:Object.assign({}, p, {type:a.type}), title:result.title || '核对操作'};
     } else return null;
     if (!patch || (patch.id && !previous)) return null;
-    if (kind === 'points' || kind === 'pointItem') patch = assistantCategoryPatch(patch);
+    if (kind === 'points' || kind === 'pointItem') patch = assistantCategoryPatch(patch, kind === 'points' && result.suggestedCategoryName);
     return {kind:kind, patch:patch, data:Object.assign({}, previous || {}, patch)};
   }
   function assistantReviewBody(command) {
@@ -1889,7 +1986,7 @@
       var a = result.action, p = a.payload || {}, data, previous;
       if (context === 'pointItemCreate' && a.type === 'pointItem.save') { fillNewPointItem(f, p.item); return; }
       if (context === 'points' && a.type === 'points.add') {
-        applyAssistantFields(f, assistantCategoryPatch(p), ['name', 'points', 'reason', 'categoryId', 'categorySource']);
+        applyAssistantFields(f, assistantCategoryPatch(p, result.suggestedCategoryName), ['name', 'points', 'reason', 'categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName']);
         if (p.itemId !== undefined) f.data.itemId = p.itemId || ''; if (f.data.itemId) f.data.saveAsTemplate = false;
         f.aiStatus = '草稿已填写'; render(false); return;
       }
@@ -2017,7 +2114,7 @@
       actions = button('point-category-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新建积分分类');
     }
     else if (f.kind === 'pointCategory') {
-      title = d.id ? '编辑积分分类' : '新建积分分类'; submit = '保存分类';
+      title = d.id ? '编辑积分分类' : '新建积分分类'; submit = f.assistantDraft ? '确认新建分类' : '保存分类';
       body = field('分类名称', 'name', d.name || '', 'required maxlength="24"');
       if (d.id) body += select('状态', 'archived', String(d.archived), [['false', '使用中'], ['true', '已归档']]) + '<p class="template-help">归档后，已有记录会保留这个分类。</p>';
     }
@@ -2124,7 +2221,7 @@
   }
   function actionSummary(action, editingAwardCategory) {
     var rows = [], req, r, target, t = M.totals(state);
-    if (action.type === 'points.add') { rows = [['孩子', state.childName], ['行为', action.name], ['本次加分', '+' + action.points + ' 分'], ['记录时间', action.at ? niceTime(action.at) : '确认完成时'], ['原因', action.reason || '未填写']]; if (!editingAwardCategory) rows.push(['积分分类', pointCategoryName(action.categoryId)]); if (action.saveAsTemplate) rows.push(['新增常用', action.name]); }
+    if (action.type === 'points.add') { rows = [['孩子', state.childName], ['行为', action.name], ['本次加分', '+' + action.points + ' 分'], ['记录时间', action.at ? niceTime(action.at) : '确认完成时'], ['原因', action.reason || '未填写']]; if (!editingAwardCategory) rows.push(['积分分类', awardCategoryName(action.categoryId, action.newCategoryName)]); if (action.saveAsTemplate) rows.push(['新增常用', action.name]); }
     else if (action.type === 'redemption.approve') { req = find(state.requests, action.requestId); r = req && find(state.rewards, req.rewardId); rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + action.expectedPoints], ['兑换后余额', t.available - action.expectedPoints]]; if (action.note) rows.push(['备注', action.note]); }
     else if (action.type === 'reward.redeem') { r = find(state.rewards, action.rewardId); var cost = action.expectedPoints == null && r ? r.points : action.expectedPoints; rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + cost], ['兑换后余额', t.available - cost]]; }
     else if (action.type === 'pet.buy') { var status = playStatus(); target = status && find(status.catalog, action.itemId); rows = [['道具', target ? target.name : action.itemId], ['单价', (target ? target.points : 3) + ' 分 / 件'], ['数量', action.quantity], ['本次扣分', '−' + action.expectedPoints], ['购买后余额', t.available - action.expectedPoints]]; }
@@ -2148,8 +2245,15 @@
     return facts(rows, 'authorization-values');
   }
   function isLedgerAward(auth) { return !!(auth && auth.tx.ledgerAward && auth.tx.action.type === 'points.add'); }
+  function awardConfirmationLabel(auth) {
+    var f = auth.tx.form, action = auth.tx.action;
+    if (!auth.recoveryAward && f && f.assistantDraft && (f.assistantDraft.categoryReview || f.data.suggestedCategoryName || action.newCategoryName !== undefined)) {
+      return awardCategoryProblem(f) || awardCategoryName(action.categoryId, action.newCategoryName, true) + '并加 ' + action.points + ' 分';
+    }
+    return isLedgerAward(auth) && !canSkipParent(action) ? '去家长验证' : '确认加' + action.points + '分';
+  }
   function ledgerAwardSummary(action, editingAwardCategory) {
-    var classification = editingAwardCategory ? '' : '<p class="ledger-award-category">积分分类 · ' + esc(pointCategoryName(action.categoryId)) + '</p>';
+    var classification = editingAwardCategory ? '' : '<p class="ledger-award-category">积分分类 · ' + esc(awardCategoryName(action.categoryId, action.newCategoryName)) + '</p>';
     return '<div class="ledger-award-summary"><div class="ledger-award-child"><span class="ledger-award-avatar">' + avatarImage(state.childAvatar, state.childName) + '</span><span>' + esc(state.childName) + '</span></div><h3 class="ledger-award-name">' + esc(action.name) + '</h3><strong class="ledger-award-amount">+' + esc(action.points) + '<small>分</small></strong><div class="ledger-award-meta"><span>记录时间</span><time' + (action.at ? ' datetime="' + esc(action.at) + '"' : '') + '>' + esc(action.at ? niceTime(action.at) : '确认完成时') + '</time></div>' + classification + (action.reason ? '<p class="ledger-award-reason">' + esc(action.reason) + '</p>' : '') + (action.saveAsTemplate ? '<p class="ledger-award-template">同时存为常用行为</p>' : '') + '</div>';
   }
   function parentContent() {
@@ -2176,7 +2280,7 @@
     var body = (ledgerReview ? summary : '') + '<p id="parent-dialog-prompt" class="parent-dialog-prompt">' + prompt + '</p>', submit = '验证并完成';
     if (confirming) {
       if (categoryChange || redeeming) submit = !skipParent ? '去家长验证' : categoryChange ? '确认保存' : '确认兑换';
-      else submit = ledgerAward && !skipParent ? '去家长验证' : '确认加' + a.tx.action.points + '分';
+      else submit = awardConfirmationLabel(a);
     }
     else if (a.phase === 'setup') { body += field('设置PIN', 'setupPin', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password') + field('确认PIN', 'setupConfirm', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password'); submit = '设置并完成'; }
     else if (a.phase === 'verify') { body += (a.method === 'math' ? '<p class="math-question">' + esc(a.question) + '</p>' : '') + field(a.method === 'math' ? '答案' : a.tx.action.type === 'parent.configure' ? '当前PIN' : '家长PIN', 'answer', '', 'required inputmode="numeric" autocomplete="off"' + (a.method === 'pin' ? ' minlength="6" maxlength="12" pattern="[0-9]{6,12}"' : ''), a.method === 'pin' ? 'password' : 'text'); }
@@ -2191,7 +2295,7 @@
       if (confirming && !a.recoveryAward) body += AwardPhotos.editor(awardPhotos(a.tx.form));
       else if (a.tx.action.photoIds && a.tx.action.photoIds.length) body += '<p class="award-photo-count">本次照片 ' + a.tx.action.photoIds.length + ' 张</p>';
     }
-    var parentBusy = !!(a.busy || pending), photoBlocked = confirming && !a.recoveryAward && !awardPhotosReady(a.tx.form), dangerous = deletingItem || a.tx.action.type === 'task.delete';
+    var parentBusy = !!(a.busy || pending), reviewBlocked = confirming && !a.recoveryAward && (!awardPhotosReady(a.tx.form) || awardCategoryProblem(a.tx.form)), dangerous = deletingItem || a.tx.action.type === 'task.delete';
     if (dangerous) {
       var verb = deletingItem ? '删除' : '取消';
       if (a.phase === 'verify') submit = '验证并' + verb;
@@ -2200,7 +2304,7 @@
       else if (a.phase === 'retry') submit = '重试' + verb;
     }
     var title = deletingItem ? '确认删除常用行为' : confirming ? categoryChange ? '核对积分分类' : redeeming ? '确认兑换' : ledgerAward ? '核对加分' : '确认本次加分' : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
-    return sheet(title, ledgerReview || categoryChange ? '' : confirming ? redeeming ? '核对礼品与扣分' : '核对孩子、行为、分值与时间' : local ? '本机' : '共享', '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || photoBlocked ? ' disabled' : '') + '>' + submit + '</button></div></form>', true);
+    return sheet(title, ledgerReview || categoryChange ? '' : confirming ? redeeming ? '核对礼品与扣分' : '核对孩子、行为、分值与时间' : local ? '本机' : '共享', '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || reviewBlocked ? ' disabled' : '') + '>' + esc(submit) + '</button></div></form>', true);
   }
   function isAppPage() {
     if (!ui.form) return ui.view === 'reminders';
@@ -2425,6 +2529,13 @@
     if (action === 'pet-touch' && !ui.auth) { touchPet(); return; }
     if (action === 'form-close' || action === 'parent-cancel') { closeForm(); return; }
     if (action === 'points-confirm') { submitParent(document.getElementById('parent-form')); return; }
+    if (action === 'use-suggested-category' && !pending) {
+      var categorySelect = document.querySelector('.point-category-field select');
+      if (!categorySelect || !ui.form || ui.form.data.categorySource !== 'unresolved') return;
+      categorySelect.value = '@new'; categorySelect.dispatchEvent(new Event('change', {bubbles:true}));
+      var categoryInput = document.querySelector('.point-category-new input'); if (categoryInput) categoryInput.focus();
+      return;
+    }
     if (pending) return;
     if (ui.auth) return;
     if (Farm && Farm.handle(action, id, element)) return;
@@ -2558,15 +2669,19 @@
       return;
     }
     if (input.name === 'categoryId' && event.type === 'input') return;
-    if (input.name === 'categoryId' && form && ui.form) {
+    if ((input.name === 'categoryId' || input.name === 'newCategoryName') && form && ui.form) {
       var review = form.id === 'parent-form' && ui.auth && ui.auth.phase === 'confirm' && !ui.auth.recoveryAward && !ui.auth.busy && !pending && ui.auth.tx.action.type === 'points.add';
       if (form.id === 'editor-form' || review) {
-        choosePointCategory(ui.form, input.value);
+        if (input.name === 'categoryId') choosePointCategory(ui.form, input.value);
+        else if (!input.disabled) { ui.form.data.newCategoryName = input.value; ui.form.data.categorySource = 'manual'; }
         if (review) {
           setCategoryFromForm(ui.auth.tx.action, ui.form);
           ui.auth.tx.signature = awardSignature(ui.auth.tx.action);
           ui.auth.tx.grant = null;
           saveFormDraft(ui.form); refreshPointCategory(ui.form);
+          var confirm = form.querySelector('[data-action="points-confirm"]');
+          confirm.textContent = awardConfirmationLabel(ui.auth);
+          confirm.disabled = !awardPhotosReady(ui.form) || !!awardCategoryProblem(ui.form);
         }
       }
     }
@@ -2575,7 +2690,7 @@
       if (ui.form.kind === 'points' && input.name === 'recordTime') { ui.form.data.recordTimeEdited = true; ui.form.data.recordDate = today(); }
       if (ui.form.kind === 'pointItem' && !ui.form.data.id && input.name === 'points') ui.form.data.templatePointsChosen = true;
       rememberDraft();
-      if (['points', 'pointItem', 'awardCategory'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
+      if (['points', 'pointItem', 'awardCategory'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId', 'newCategoryName'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
       if (ui.form.kind === 'awardCategory') {
         var scored = find(state.points, ui.form.data.pointId), save = document.querySelector('.sheet-save');
         if (save) save.disabled = pending || !scored || (scored.categoryId || '') === formPointCategory(ui.form).id;
@@ -2617,7 +2732,10 @@
       saveParentDevice(true, credential); credential = ''; return;
     }
     if (ui.form.kind === 'voice') { interpret(); return; }
-    try { var action = makeAction(ui.form, fields()), message = action.type === 'points.add' ? '已加 ' + action.points + ' 分。' : action.type === 'redemption.request' ? '申请已提交' : action.type === 'redemption.approve' ? '兑换成功 · −' + action.expectedPoints + ' 分' : '已保存。'; beginAction(action, message, isHomeAwardEditor(ui.form) ? 'confirmed' : null); } catch (e) { showError(errorText(e)); }
+    var categoryProblem = awardCategoryProblem(ui.form);
+    if (categoryProblem) { showError(categoryProblem); var field = event.target.elements.categoryId; if (field) field.focus(); return; }
+    var confirmed = isHomeAwardEditor(ui.form) || (ui.form.assistantDraft && ui.form.kind === 'pointCategory');
+    try { var action = makeAction(ui.form, fields()), message = action.type === 'points.add' ? '已加 ' + action.points + ' 分。' : action.type === 'redemption.request' ? '申请已提交' : action.type === 'redemption.approve' ? '兑换成功 · −' + action.expectedPoints + ' 分' : '已保存。'; beginAction(action, message, confirmed ? 'confirmed' : null); } catch (e) { showError(errorText(e)); }
   });
   document.addEventListener('keydown', function (event) {
     if (chat && chat.isOpen()) return;
@@ -2691,7 +2809,7 @@
   if (!M) { document.getElementById('app').innerHTML = '<p class="loading-screen">数据模块未加载</p>'; return; }
   if (chat) chat.init({
     onOpen:syncThemeColor, onClose:syncThemeColor,
-    request:request, applyResult:applyAssistantCard, canOpen:assistantAvailable, context:assistantContext, onCleared:clearAssistantEditors,
+    request:request, applyResult:applyAssistantCard, presentDraft:presentAssistantDraft, cardControls:assistantCardControls, canOpen:assistantAvailable, context:assistantContext, onCleared:clearAssistantEditors,
     scope:scopeToken,
     speechHints:function () {
       if (!state) return [];
