@@ -242,7 +242,8 @@ test('spending today does not count as encouragement or create invented chart da
   assert.deepEqual(summary.days.map(day => [day.points, day.count]), Array.from({ length: 7 }, () => [0, 0]));
   assert.equal(summary.recent[0].kind, 'redemption');
   const html = Home.render({ state, summary });
-  assert.equal((html.match(/style="height:0%"/g) || []).length, 7);
+  assert.match(html, /这 7 天还没有加分记录/);
+  assert.doesNotMatch(html, /<polyline/);
   assert.match(html, /今日获得/);
   assert.match(html, /0 次加分/);
 });
@@ -252,7 +253,7 @@ test('home and detail render saved content as text and preserve action entrances
   state.pointItems = [item('safe-item', hostile, 5, '<script>alert(2)</script>')];
   state.points = [{ ...point('safe-record', '2026-11-20T16:01:00.000Z', 5, hostile, 'safe-item'), reason: '<script>alert(3)</script>' }];
   const summary = Home.analyze({ state, now, zone });
-  const html = Home.render({ state, summary, items: state.pointItems, allCount: 1 });
+  const html = Home.render({ state, summary });
   const detail = Home.summaryBody({ summary });
   for (const content of [html, detail]) {
     assert.ok(!content.includes('<img src=x'));
@@ -260,9 +261,10 @@ test('home and detail render saved content as text and preserve action entrances
     assert.match(content, /&lt;img src=x onerror=alert\(1\)&gt;/);
   }
   assert.match(html, /data-home-mode="points"/);
-  for (const action of ['records', 'add-points', 'jump-rewards', 'choose-point', 'all-behaviors', 'home-week']) {
+  for (const action of ['records', 'add-points', 'jump-rewards', 'home-category', 'home-week']) {
     assert.match(html, new RegExp('data-action="' + action + '"'));
   }
+  assert.doesNotMatch(html, /快捷加分|data-action="(?:choose-point|all-behaviors)"/);
   assert.match(html, /data-testid="earned-points"/);
   assert.match(html, /data-testid="available-points"/);
   assert.match(detail, /data-testid="home-week-summary"/);
@@ -313,6 +315,72 @@ test('empty families have seven zero days and clear empty states', () => {
   assert.equal(summary.days.length, 7);
   const html = Home.render({ state, summary });
   assert.match(html, /暂无积分记录/);
-  assert.match(html, /添加一个值得鼓励的小习惯/);
+  assert.match(html, /记下一笔加分，就能看到对应分类的每日变化/);
   assert.match(Home.summaryBody({ summary }), /这 7 天暂无加分记录/);
+});
+
+test('the category lines and comparisons use saved awards, including archived and historically uncategorized entries', () => {
+  const state = empty();
+  state.pointCategories.find(row => row.id === 'exercise').name = '亲子运动';
+  state.pointCategories.find(row => row.id === 'exercise').archived = true;
+  const categorized = (id, name, at, value, categoryId) => ({ ...point(id, at, value, name), categoryId });
+  state.points = [
+    categorized('previous', '前一周', '2026-11-14T15:59:59.999Z', 10, 'study'),
+    categorized('reading', '周日阅读', '2026-11-14T16:00:00.000Z', 2, 'study'),
+    categorized('writing', '周日写字', '2026-11-15T02:01:00.000Z', 3, 'study'),
+    categorized('late', '周五读书', '2026-11-20T15:59:59.999Z', 4, 'study'),
+    categorized('ball', '周六打球', '2026-11-20T16:00:00.000Z', 3, 'exercise'),
+    point('legacy', '2026-11-18T08:00:00Z', 1, '旧记录无分类'),
+    categorized('earlier', '更早的家务', '2026-11-11T08:00:00Z', 5, 'chores'),
+    categorized('future', '下一天', '2026-11-21T16:00:00.000Z', 6, 'study')
+  ];
+  state.redemptions = [redemption('gift', now)];
+  const before = JSON.stringify(state), summary = Home.analyze({ state, now, zone });
+  const rows = new Map(summary.categoryReport.rows.map(row => [row.categoryId, row]));
+  assert.deepEqual(rows.get('study').dailyPoints, [5, 0, 0, 0, 0, 4, 0]);
+  assert.deepEqual(rows.get('exercise').dailyPoints, [0, 0, 0, 0, 0, 0, 3]);
+  assert.deepEqual(rows.get('').dailyPoints, [0, 0, 0, 1, 0, 0, 0]);
+  assert.equal(rows.get('study').previousPoints, 10);
+  for (const row of rows.values()) assert.equal(row.dailyPoints.reduce((total, n) => total + n, 0), row.points);
+  assert.deepEqual(summary.days.map((_, i) => [...rows.values()].reduce((total, row) => total + row.dailyPoints[i], 0)),
+    summary.days.map(day => day.points));
+  const chart = Home.categoryTrend({ summary });
+  assert.deepEqual([...chart.matchAll(/data-action="home-category" data-id="([^"]*)"/g)].map(match => match[1]), ['study', 'exercise', '']);
+  assert.deepEqual([...chart.matchAll(/<time datetime="([^"]+)"/g)].map(match => match[1]), summary.days.map(day => day.key));
+  assert.match(chart, /学习，近 7 天 9 分，前 7 天 10 分/);
+  assert.match(chart, /亲子运动，近 7 天 3 分，前 7 天 0 分/);
+  assert.match(chart, /11月15日 5 分，11月16日 0 分/);
+  assert.match(chart, /查看全部 4 类/);
+  assert.equal(JSON.stringify(state), before);
+
+  const filtered = Home.summaryBody({ state, summary, categoryId: 'study' });
+  assert.match(filtered, /前 7 天（11.8 — 11.14）记录了 10 分，1 次/);
+  assert.match(filtered, /<option value="category:study" selected>/);
+  for (const name of ['周日阅读', '周日写字', '周五读书']) assert.ok(filtered.includes(name));
+  for (const name of ['周六打球', '旧记录无分类', '下一天']) assert.ok(!filtered.includes(name));
+  const unclassified = Home.summaryBody({ state, summary, categoryId: '' });
+  assert.match(unclassified, /<option value="category:" selected>未分类/);
+  assert.match(unclassified, /旧记录无分类/);
+  assert.doesNotMatch(unclassified, /周六打球|周日阅读/);
+  const previousOnly = Home.summaryBody({ state, summary, categoryId: 'chores' });
+  assert.match(previousOnly, /近 7 天记了 0 次/);
+  assert.match(previousOnly, /记录了 5 分，1 次/);
+  assert.doesNotMatch(previousOnly, /<polyline|周六打球|周日阅读/);
+});
+
+test('an open category keeps its scope after another device reclassifies the last award', () => {
+  const state = empty();
+  state.points = [{ ...point('last', now, 3, '收拾书桌'), categoryId: 'chores' }];
+  const detail = Home.summaryBody({ state, summary: Home.analyze({ state, now, zone }), categoryId: 'study' });
+  assert.match(detail, /<option value="category:study" selected>学习/);
+  assert.match(detail, /近 7 天记了 0 次/);
+  assert.doesNotMatch(detail, /收拾书桌|<polyline/);
+});
+
+test('only previous-week awards give an honest comparison on an empty home chart', () => {
+  const state = empty();
+  state.points = [{ ...point('prior', '2026-11-12T12:00:00Z', 8), categoryId: 'study' }];
+  const chart = Home.categoryTrend({ state, now, zone });
+  assert.match(chart, /前 7 天共记了 8 分/);
+  assert.doesNotMatch(chart, /<polyline|data-action="home-category"/);
 });

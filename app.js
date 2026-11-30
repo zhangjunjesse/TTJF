@@ -1898,7 +1898,7 @@
     if (f.kind === 'behaviorPicker') return behaviorPickerContent();
     if (f.kind === 'farm' && Farm) return Farm.panel(f);
     if (f.kind === 'homeInbox') { title = homeInboxTitle(); f.openedRevision = revision; ui.inboxKey = homeInboxKey(); body = '<div id="home-inbox-body">' + homeInboxBody() + '</div>'; }
-    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ summary: homeSummary(), icon: icon, button: button }); }
+    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: homeSummary(), categoryId: d.categoryId, icon: icon, button: button }); }
     else if (f.kind === 'records') { title = d.source === 'rewards' ? '兑换记录' : '积分记录'; body = recordsBody(); }
     else if (f.kind === 'recordDetail') { title = d.recordKind === 'points' ? '加分详情' : d.recordKind === 'purchase' ? '购买详情' : '兑换详情'; body = recordDetailBody(d); }
     else if (f.kind === 'awardCategory') {
@@ -2114,7 +2114,8 @@
     return '<div class="sheet-overlay' + (auth ? ' global-dialog-overlay' : '') + '">' + backdrop + '<section class="sheet' + dialogClass + '" data-form-kind="' + (auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '') + '" role="dialog" aria-modal="true" aria-labelledby="sheet-title"' + (auth ? ' data-auth-phase="' + ui.auth.phase + '" aria-describedby="parent-dialog-prompt"' : '') + '><div class="sheet-grip" aria-hidden="true"></div><header class="sheet-header"><div class="sheet-nav-start">' + button(auth ? 'parent-cancel' : 'form-close', icon(nested ? 'back' : 'close'), 'icon-button', '', auth ? '返回修改' : nested ? '返回上一级' : '关闭面板') + '</div><div class="sheet-heading"><h2 id="sheet-title">' + title + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="sheet-nav-actions">' + (actions || '') + '</div></header>' + content + '</section></div>';
   }
   function homeWeekView(sheetEl) {
-    var view = { days: {}, focusDate: null };
+    var detail = sheetEl.querySelector('.points-week-detail');
+    var view = { days: {}, focusDate: null, filter: detail ? detail.getAttribute('data-week-filter') : '' };
     Array.prototype.forEach.call(sheetEl.querySelectorAll('details.points-summary-day[data-date]'), function (dayEl) {
       var date = dayEl.getAttribute('data-date');
       view.days[date] = dayEl.open;
@@ -2124,6 +2125,8 @@
   }
   function restoreHomeWeekView(view) {
     if (!view) return false;
+    var detail = document.querySelector('.sheet .points-week-detail');
+    if (!detail || detail.getAttribute('data-week-filter') !== view.filter) return false;
     var target = null;
     Array.prototype.forEach.call(document.querySelectorAll('.sheet details.points-summary-day[data-date]'), function (dayEl) {
       var date = dayEl.getAttribute('data-date');
@@ -2334,7 +2337,10 @@
       catch (e) { toast('浏览器无法更改本机首页'); return; }
       render(false); toast(saas ? '下次打开积分首页' : '下次打开时按窗口大小选择首页');
     }
-    else if (action === 'home-week') openForm('homeWeek', {});
+    else if (action === 'home-week' || action === 'home-all-categories' || action === 'home-category') {
+      openForm('homeWeek', action === 'home-category' ? { categoryId: id } : {});
+      ui.recordHomeReturn = true;
+    }
     else if (action === 'home-inbox') openForm('homeInbox', {});
     else if (action === 'all-behaviors') openForm('behaviorPicker', { query: '', page: 0 });
     else if (action === 'picker-search' && ui.form && ui.form.kind === 'behaviorPicker') { ui.form.data.searchOpen = !(ui.form.data.searchOpen || ui.form.data.query); if (!ui.form.data.searchOpen) { ui.form.data.query = ''; ui.form.data.page = 0; } render(false); var pickerSearch = document.getElementById('behavior-search'); if (ui.form.data.searchOpen && pickerSearch) pickerSearch.focus(); }
@@ -2465,6 +2471,11 @@
   document.addEventListener('input', draftInput);
   document.addEventListener('cancel', function (event) { if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) cancelAwardPhotoInput(event.target); }, true);
   document.addEventListener('change', function (event) {
+    if (event.target.id === 'home-week-filter' && ui.form && ui.form.kind === 'homeWeek') {
+      if (event.target.value) ui.form.data.categoryId = event.target.value.slice('category:'.length);
+      else delete ui.form.data.categoryId;
+      render(false); return;
+    }
     if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) { receiveAwardPhotoInput(event.target); return; }
     if (event.target.id === 'behavior-page' && ui.form && ui.form.kind === 'behaviorPicker') { if (ui.form.data.page !== Number(event.target.value) - 1) { ui.form.data.page = Number(event.target.value) - 1; updatePicker(true); } return; }
     if (event.target.id === 'avatar-file') { if (saas) receiveAvatar(event.target); else loadAvatar(event.target.files && event.target.files[0]); return; }
