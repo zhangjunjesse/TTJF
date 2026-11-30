@@ -307,6 +307,14 @@ em { font-style: normal; }
 @media (max-height: 510px) and (min-width: 480px) {
   .sheet.ledger-sheet[data-form-kind="request"] .sheet-footer:has(.gift-apply-later) { grid-template-columns: 1fr 1fr; gap: 8px; }
 }
+.sheet .gift-choice-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.sheet .gift-choice-row > .gift-quick-redeem {
+  min-width: 64px; min-height: 48px; max-width: 11em; padding: 8px 13px; border: 1px solid #446747; border-radius: 12px;
+  color: #fff; background: #385c3c; font: inherit; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.sheet .gift-choice-row > .gift-quick-redeem:disabled { color: #4a5b45; background: #e8eee4; border-color: #c3cfbd; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-choice-row { border-bottom: 1px solid #e3e8de; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-choice-row > .reward-card { grid-template-columns: 40px minmax(0, 1fr) 14px; border-bottom: 0; }
 #toast.gift-receipt {
   top: max(12px, calc(env(safe-area-inset-top, 0px) + 8px)); bottom: auto;
   display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px;

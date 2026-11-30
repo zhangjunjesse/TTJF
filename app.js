@@ -629,6 +629,7 @@
   }
   function showError(message) { var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error'); if (el) { el.textContent = message; el.hidden = false; } else toast(message); }
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
+  function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
   function conflict(tx, result) {
     if (submittedAwards[tx.action.id] && result.state) {
       setSnapshot(result); if (reconcileSubmittedAward(submittedAwards[tx.action.id])) return;
@@ -638,6 +639,7 @@
       render(false); showError('助手草稿已变化，请打开助手重新核对'); return;
     }
     if (result.state) setSnapshot(result);
+    if (ui.form === tx.form && tx.action.type === 'redemption.approve') markReviewedGift(ui.form, tx.action.requestId);
     if (ui.auth && ui.auth.tx === tx) ui.auth.autoPin = null;
     clearParentSecrets(tx);
     tx.grant = null; tx.uncertain = false; tx.revision = revision; retryTx = tx.action.type === 'parent.configure' ? null : tx;
@@ -751,7 +753,7 @@
     // A retry can be initiated from a newly reopened editor.
     tx.form = ui.form;
     tx.ledgerAward = action.type === 'points.add' && !!(ui.form && ui.form.ledgerAward);
-    tx.ledgerRedemption = (action.type === 'redemption.approve' || action.type === 'reward.redeem') && ledgerGiftFlow();
+    tx.ledgerRedemption = isGiftDebit(action) && ledgerGiftFlow();
     if (!tx.uncertain) { tx.revision = revision; tx.previousGrowth = M.growth(state); tx.previousPetStatus = playStatus(); }
     try { if (action.type !== 'parent.configure' && (local || (action.type !== 'pet.care' && action.type.indexOf('farm.') !== 0))) M.apply(state, tx.action, appClock(), calendarZone()); } catch (e) { showError(errorText(e)); return; }
     retryTx = tx; invalidateAssistant(ui.form); if (ui.form) ui.form.avatarRequest = null; stopRecognition();
@@ -760,6 +762,7 @@
     ui.auth = { tx: tx, recoveryAward: !!recoveringAward, rebasedAwardTime: rebasedAwardTime, phase: tx.action.type === 'points.add' || canSkipParent(tx.action) ? 'confirm' : meta.parent.configured === false ? 'setup' : 'loading', busy: false, challengeId: null, method: 'pin', question: '', expiresAt: null, autoPin: null };
     if (tx.uncertain && (tx.grant || tx.deviceAttempt)) { submitTransaction(tx); return; }
     if (awardReview === 'confirmed' && !recoveringAward && !tx.uncertain) { authorizeConfirmedAction(ui.auth); return; }
+    if (ui.auth.phase === 'confirm' && isGiftDebit(tx.action) && tx.form && !tx.form.assistantDraft && ['rewards', 'request', 'approve'].indexOf(tx.form.kind) >= 0) { authorizeConfirmedAction(ui.auth); return; }
     render(false); if (ui.auth.phase === 'loading') issueChallenge(ui.auth);
   }
   function issueChallenge(auth) {
@@ -861,7 +864,7 @@
   }
   function submitTransaction(tx) {
     if (pending) return;
-    if ((tx.action.type === 'redemption.approve' || tx.action.type === 'reward.redeem') && state.appliedActions.indexOf(tx.action.id) < 0) {
+    if (isGiftDebit(tx.action) && state.appliedActions.indexOf(tx.action.id) < 0) {
       tx.giftReceiptId = 'redeem-' + tx.action.id;
     }
     if (local) {
@@ -909,13 +912,14 @@
     delete submittedAwards[tx.action.id];
     if (AwardPhotos) AwardPhotos.closeViewer();
     var giftFlow = ui.form === tx.form && ledgerGiftFlow();
+    var redeemed = tx.giftReceiptId && find(state.redemptions, tx.giftReceiptId);
     if (['points.add', 'pet.care', 'pet.scene'].indexOf(tx.action.type) >= 0 && ui.form && ui.form !== tx.form) rememberDraft();
     pending = false; tx.grant = null; if (retryTx === tx) retryTx = null;
     if (ui.auth && ui.auth.tx === tx) ui.auth = null;
     var keepFarm = tx.form && ui.form === tx.form && tx.form.kind === 'farm' && ['farm.harvest', 'farm.animalCare', 'farm.place', 'farm.exchange'].indexOf(tx.action.type) >= 0;
     var keepInbox = tx.form && ui.form === tx.form && tx.form.kind === 'homeInbox' && ['task.ack', 'task.snooze', 'task.toggle', 'redemption.cancel'].indexOf(tx.action.type) >= 0;
     if (tx.form && ui.form === tx.form) {
-      if (keepInbox || keepFarm || (giftFlow && tx.form.kind === 'rewards' && tx.action.type === 'redemption.cancel')) ui.form.openedRevision = revision;
+      if (keepInbox || keepFarm || (tx.form.kind === 'rewards' && (redeemed || (giftFlow && tx.action.type === 'redemption.cancel')))) ui.form.openedRevision = revision;
       else {
         if (!tx.form.assistantDraft) { delete drafts[draftKey(tx.form)]; saveStore(DRAFT, drafts); }
         ui.form = ui.stack.pop() || null;
@@ -923,6 +927,7 @@
         if (tx.action.type === 'pointItem.save' && ui.form && ui.form.kind === 'point-list') { ui.form.data.aiText = ''; ui.form.aiStatus = '已保存'; }
       }
     }
+    if (redeemed && ui.form && ui.form.kind === 'rewards') markGiftRedeemed(ui.form, redeemed.rewardId);
     var message = tx.message || '已保存';
     if (tx.action.type === 'points.add') { discardAwardPhotos(tx.form, tx.action.photoIds || []); if (!tx.keepAwardDraft) { discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); ui.form = null; ui.stack = []; ui.view = 'points'; } var g = growthInfo(), pet = currentPet(); message = '+' + tx.action.points + ' 分 · ' + (tx.previousGrowth && g.level > tx.previousGrowth.level ? '升级啦！' : '记好啦！'); ui.petReaction = 'celebrate'; ui.petMessage = message; }
     if (tx.action.type === 'pet.buy') { message = '补给已入背包'; if (ui.form && ui.form.kind === 'petHub') { ui.form.data.tab = 'bag'; ui.form.openedRevision = revision; } }
@@ -935,7 +940,6 @@
     if (tx.action.type === 'pet.configure') { clearTimeout(petTimer); ui.careBusy = false; ui.petReaction = 'idle'; ui.petMessage = ''; clearToast(); }
     persist(); render(false);
     var receipt = tx.action.type === 'points.add' && ui.homeMode === 'points' ? pointsReceipt(tx.action) : '';
-    var redeemed = tx.giftReceiptId && find(state.redemptions, tx.giftReceiptId);
     if (redeemed) { showGiftReceipt(redeemed); play('redeem'); }
     else if (keepInbox) clearToast();
     else toast(receipt || message, !!receipt);
@@ -1537,14 +1541,36 @@
     var request = activeRequest();
     return request && request.rewardId === rewardId ? request.id : '';
   }
-  function redeemSelectedGift() {
-    if (!ui.form || ui.form.kind !== 'request' || ui.form.assistantDraft) return;
-    var data = ui.form.data, reward = find(state.rewards, data.rewardId);
-    if (!reward) { showError('礼品不存在'); return; }
-    data.pendingGiftRequestId = data.pendingGiftRequestId || pendingGiftRequestId(reward.id);
-    var action = data.pendingGiftRequestId
-      ? { type: 'redemption.approve', requestId: data.pendingGiftRequestId, expectedPoints: reward.points }
-      : { type: 'reward.redeem', rewardId: reward.id, expectedPoints: reward.points };
+  function giftRedeemButton(reward, requestId, label, className, disabled) {
+    return '<button type="button" data-action="gift-redeem-now" data-id="' + esc(reward.id) + '" data-points="' + reward.points + '" data-request-id="' + esc(requestId || '') +
+      '" class="' + className + '" aria-label="' + esc(reward.name + '，' + label) + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  }
+  function markGiftRedeemed(form, rewardId) {
+    var recent = { id: rewardId, justRedeemed: true };
+    form.recentGift = recent;
+    setTimeout(function () {
+      recent.justRedeemed = false;
+      if (ui.form === form && form.recentGift === recent && !ui.auth && !pending) render(false);
+    }, 800);
+  }
+  function markReviewedGift(form, requestId) {
+    var reviewed = requestId && find(state.requests, requestId);
+    if (form && form.kind === 'rewards' && reviewed && reviewed.status === 'approved') markGiftRedeemed(form, reviewed.rewardId);
+  }
+  function redeemSelectedGift(id, element) {
+    var form = ui.form;
+    if (!form || form.assistantDraft || !element || element.disabled || ui.auth || pending) return;
+    if (form.kind !== 'rewards' && (form.kind !== 'request' || form.data.rewardId !== id)) return;
+    if (form.recentGift && form.recentGift.id === id && form.recentGift.justRedeemed) return;
+    var reward = find(state.rewards, id), price = Number(element.dataset.points), requestId = element.dataset.requestId;
+    if (!reward || reward.points !== price || requestId !== pendingGiftRequestId(id)) {
+      markReviewedGift(form, requestId);
+      form.openedRevision = revision; render(false); showError('礼品或申请已更新，请重新选择'); return;
+    }
+    if (form.kind === 'request') form.data.pendingGiftRequestId = requestId;
+    var action = requestId
+      ? { type: 'redemption.approve', requestId: requestId, expectedPoints: price }
+      : { type: 'reward.redeem', rewardId: id, expectedPoints: price };
     beginAction(action);
   }
   function showGiftReceipt(record) {
@@ -1573,12 +1599,18 @@
     var ready = [], later = [];
     rewards.forEach(function (r) {
       var permission = M.availability(state, r.id, now, zone), rule = ledger ? giftAvailability(permission, r, balance) : availabilityLabel(permission);
+      var redeemed = ui.form.recentGift && ui.form.recentGift.id === r.id, justRedeemed = redeemed && ui.form.recentGift.justRedeemed;
+      var hasButton = permission.allowed || justRedeemed;
       var cost = '<span class="reward-cost">' + r.points + '<small> 分</small></span>';
       var symbol = '<span class="reward-symbol ' + esc(r.category) + '">' + icon(r.icon) + '</span>';
       var hint = '<small class="reward-rule">' + esc(rule) + '</small>';
-      var info = '<span class="reward-info"><strong>' + esc(r.name) + '</strong>' + (ledger ? (permission.allowed ? '' : hint) : cost + hint) + '</span>';
-      var card = button('redeem', symbol + info + (ledger ? cost : '') + icon('chevron'), 'reward-card', r.id, ledger ? r.name + '，' + r.points + ' 分，' + rule : '');
-      if (ledger && !permission.allowed) later.push(card); else ready.push(card);
+      var info = '<span class="reward-info"><strong>' + esc(r.name) + '</strong>' + (ledger ? (permission.allowed ? '' : hint) : (hasButton ? '' : cost) + hint) + '</span>';
+      var card = button('redeem', symbol + info + (ledger && !hasButton ? cost : '') + icon('chevron'), 'reward-card', r.id, '查看' + r.name + '详情，' + r.points + ' 分，' + rule);
+      if (hasButton) {
+        var quick = giftRedeemButton(r, req && req.rewardId === r.id ? req.id : '', justRedeemed ? '已兑换' : (redeemed ? '再兑 · ' : '兑 · ') + r.points + ' 分', 'gift-quick-redeem', justRedeemed || pending);
+        card = '<div class="gift-choice-row">' + card + quick + '</div>';
+      }
+      if (ledger && !permission.allowed && !justRedeemed) later.push(card); else ready.push(card);
     });
     var pendingRequest = req ? requestStrip(req, ledger) : '';
     if (!ledger) return '<div class="rewards-sheet-heading"><p>可用 <strong>' + balance + '</strong> 分</p>' + button('rewards-history', icon('list') + '<span>兑换记录</span>', 'text-button rewards-history-entry', '', '查看兑换记录') + '</div>' + pendingRequest + giftFilters(false) + '<div class="rewards-grid">' + ready.join('') + '</div>' + (rewards.length ? '' : emptyGiftCatalog());
@@ -2018,7 +2050,7 @@
         permission = M.availability(state, r.id, appClock(), calendarZone());
         if (ledgerGiftFlow()) {
           body = giftDetail(r, r.points, total.available, permission.allowed);
-          if (f.kind === 'approve') submit = canSkipParent({ type: 'redemption.approve' }) ? '核对兑换' : '去家长验证';
+          if (f.kind === 'approve') submit = canSkipParent({ type: 'redemption.approve' }) ? '确认兑换' : '去家长验证';
         } else {
           body = '<div class="redeem-preview"><span class="reward-symbol ' + r.category + '">' + icon(r.icon) + '</span><h3>' + esc(r.name) + '</h3><strong>' + r.points + '<small> 分</small></strong></div><div class="redemption-math"><div><span>可用</span><b>' + total.available + '</b></div><span>−</span><div><span>兑换扣分</span><b>' + r.points + '</b></div><span>=</span><div><span>兑换后</span><b>' + (total.available - r.points) + '</b></div></div>';
         }
@@ -2080,7 +2112,7 @@
       var submitLabel = f.kind === 'request' ? '申请兑换' : f.kind === 'approve' ? '确认兑换' : f.kind === 'petBuy' ? '确认购买' : /^保存|^设置/.test(submit) ? '保存' : submit;
       var giftFooter = chooseGift || (ledgerGiftFlow() && (f.kind === 'request' || f.kind === 'approve'));
       var saveButton = '<button type="submit" form="editor-form" class="btn ' + (chooseGift ? 'outline gift-apply-later' : 'primary') + ' sheet-save" aria-label="' + esc(submit) + '" data-label="' + esc(submit) + '" aria-busy="' + !!submitBusy + '"' + (submitBusy || submitBlocked || (chooseGift && alreadyRequested) ? ' disabled' : '') + '>' + (pending ? '保存中' : f.kind === 'profile' && f.avatarBusy ? '处理中' : giftFooter ? submit : submitLabel) + '</button>';
-      if (chooseGift) footer = '<button type="button" data-action="gift-redeem-now" class="btn primary" aria-busy="' + !!submitBusy + '"' + (submitBusy || submitBlocked ? ' disabled' : '') + '>家长直接兑换</button>' + saveButton;
+      if (chooseGift) footer = giftRedeemButton(r, d.pendingGiftRequestId || pendingGiftRequestId(r.id), '家长直接兑换 · ' + r.points + ' 分', 'btn primary', submitBusy || submitBlocked) + saveButton;
       else if (giftFooter || isHomeAwardEditor(f)) footer = saveButton; else actions += saveButton;
     }
     if (f.assistantDraft) {
@@ -2471,7 +2503,7 @@
     else if (action === 'reward-filter') { ui.filter = id; render(false); }
     else if (action === 'history') { ui.history = id; render(false); }
     else if (action === 'redeem') openForm('request', { rewardId: id, pendingGiftRequestId: pendingGiftRequestId(id) });
-    else if (action === 'gift-redeem-now') redeemSelectedGift();
+    else if (action === 'gift-redeem-now') redeemSelectedGift(id, element);
     else if (action === 'redemption-approve') openForm('approve', { requestId: id, note: '' });
     else if (action === 'redemption-cancel') beginAction({ type: 'redemption.cancel', requestId: id }, '申请已取消');
     else if (action === 'reward-new') openForm('reward', { category: 'daily', enabled: true }, true);
