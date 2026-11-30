@@ -158,7 +158,8 @@ async function expiredPreview(env) {
       Q.click(page, '#save-game')
     ]);
     assert.equal(preview.status(), 401);
-    await page.waitForFunction(() => document.getElementById('operator-controls').hidden, { timeout: 27000 });
+    await page.waitForFunction(() => !document.getElementById('operator-retry').hidden, { timeout: 27000 });
+    assert.equal(await page.evaluate(privateControlsCleared), true);
     assert.match(await page.$eval('#operator-status', node => node.textContent), /登录已过期/);
     assert.equal(await page.$('#preview-frame iframe'), null);
     assert.deepEqual(env.calls.filter(call => call.path === api && call.method === 'POST'), []);
@@ -220,6 +221,11 @@ async function sessionLogout(env) {
   await sibling.goto(env.origin); await Q.ready(sibling); await Q.account(sibling);
   Q.active(portal); portal.setDefaultTimeout(6000);
   await startTrial(portal, env);
+  if (storageUnavailable) {
+    await portal.evaluate(path => window.__qaTransport.arm({ path, method: 'POST', status: 200 }), api);
+    await Q.click(portal, '#save-game');
+    await portal.waitForFunction(() => window.__qaTransport.pending().length === 1);
+  }
   await Q.check('Logout in the family app clears a visible operator preview before the server revokes the session', async () => {
     const isLogout = request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/auth/logout';
     const holdLogout = request => { if (!isLogout(request)) request.continue().catch(() => {}); };
@@ -230,6 +236,18 @@ async function sessionLogout(env) {
       assert.equal((await env.request('/api/session', { headers: credentials })).body.authenticated, true);
       assert.equal(await portal.evaluate(() => document.visibilityState), 'visible');
       await portal.waitForFunction(privateControlsCleared);
+      if (storageUnavailable) {
+        await portal.evaluate(() => window.__qaTransport.release());
+        assert.equal(await portal.evaluate(privateControlsCleared), true, 'an old publish receipt cannot restore the signed-out operator');
+        Q.report.transport.push(await portal.evaluate(() => window.__qaTransport.log.at(-1)));
+      } else {
+        const reopened = await env.newPage({ context: portal.browserContext() });
+        const response = await reopened.goto(env.origin + route);
+        assert.equal(response.status(), 200, 'The server session has not yet been revoked');
+        await reopened.waitForFunction(() => document.getElementById('operator-status').textContent.includes('退出'));
+        assert.equal(await reopened.evaluate(privateControlsCleared), true, 'a new tab honors a stored pending logout');
+        await reopened.close();
+      }
       const reads = env.calls.filter(call => call.path === api).length;
       await portal.evaluate(() => {
         window.dispatchEvent(new Event('focus'));
@@ -251,7 +269,8 @@ async function sessionLogout(env) {
     await Q.login(sibling, operator);
     await portal.waitForSelector('#operator-controls', { visible: true });
     assert.match(await portal.$eval('#operator-account', node => node.textContent), /partner-operator@example\.test/);
-    assert.equal(await portal.$('input[name="game"]:checked, #preview-frame iframe'), null);
+    assert.equal(await portal.$('#preview-frame iframe'), null);
+    assert.equal(await portal.$eval('#game-list', list => list.querySelector(':checked')?.value || null), storageUnavailable ? sample.id : null);
   });
 }
 
@@ -273,6 +292,7 @@ async function sessionRecheck(env) {
       });
       await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
       await portal.evaluate(() => window.__qaTransport.release());
+      Q.report.transport.push(await portal.evaluate(() => window.__qaTransport.log.at(-1)));
       assert.equal(await portal.evaluate(privateControlsCleared), true);
       assert.match(await portal.$eval('#operator-status', node => node.textContent), /网络|连上/);
     } finally {
@@ -281,10 +301,23 @@ async function sessionRecheck(env) {
     await Q.click(portal, '#reload-settings');
     await portal.waitForSelector('#operator-controls', { visible: true });
     assert.equal(await portal.$('input[name="game"]:checked, #preview-frame iframe'), null);
+    const otherTab = await env.newPage({ context: portal.browserContext() });
+    await otherTab.bringToFront();
+    await portal.waitForFunction(() => document.hidden, { polling: 100 });
+    assert.equal(await portal.evaluate(privateControlsCleared), true);
+    await portal.bringToFront();
+    await portal.waitForSelector('#operator-controls', { visible: true });
+    await otherTab.close();
+    await portal.evaluate(path => {
+      window.__qaTransport.arm({ path, method: 'GET', status: 200 });
+      window.dispatchEvent(new Event('focus'));
+    }, api);
+    await portal.waitForFunction(() => window.__qaTransport.pending().length === 1);
     await portal.setOfflineMode(true);
     try {
       await portal.evaluate(() => window.dispatchEvent(new Event('focus')));
       await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
+      await portal.evaluate(() => window.__qaTransport.release());
       assert.equal(await portal.evaluate(privateControlsCleared), true);
     } finally {
       await portal.setOfflineMode(false);
@@ -292,9 +325,36 @@ async function sessionRecheck(env) {
   });
 }
 
+async function sessionPreviewFocus(env) {
+  const portal = await accountPage(env, operator);
+  await startTrial(portal, env);
+  await Q.check('Play survives focus moves inside the operator tab, and returning from another tab checks permission again', async () => {
+    const game = await (await portal.$('#preview-frame iframe')).contentFrame();
+    await game.click('#play');
+    await Q.click(portal, '#preview-title');
+    await game.click('#play');
+    assert.equal(await game.$eval('#score', score => score.textContent), '2');
+    const sibling = await env.newPage({ context: portal.browserContext() });
+    try {
+      await sibling.bringToFront();
+      await portal.waitForFunction(() => document.hidden, { polling: 100 });
+      assert.equal(await portal.evaluate(privateControlsCleared), true, 'leaving the tab clears the focused preview');
+      await portal.setOfflineMode(true);
+      await portal.bringToFront();
+      await portal.waitForFunction(() => !document.getElementById('operator-retry').hidden);
+      assert.equal(await portal.evaluate(privateControlsCleared), true);
+      assert.match(await portal.$eval('#operator-status', node => node.textContent), /网络|连上/);
+    } finally {
+      await portal.setOfflineMode(false);
+      await sibling.close();
+    }
+  });
+}
+
 async function run() {
   const cases = { empty, catalog, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
-    'session-storage': sessionLogout, 'session-broadcast': sessionLogout, 'session-recheck': sessionRecheck };
+    'session-storage': sessionLogout, 'session-broadcast': sessionLogout, 'session-recheck': sessionRecheck,
+    'session-preview-focus': sessionPreviewFocus };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
   Q.phase('partner-operator-' + CASE);
   const options = { partnerGameOperatorEmails: [operator] };

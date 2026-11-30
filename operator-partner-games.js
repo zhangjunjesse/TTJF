@@ -1,7 +1,9 @@
 (function () {
   'use strict';
-  var selection = null, credential = '', busy = false, epoch = 0;
+  var selection = null, busy = false, pendingRequest = null;
   var entry = window.FamilyPartnerGameEntry, trial = null;
+  var signalKey = 'ttjf-saas-auth-change-v1', lastSignal = '', logoutId = '', logoutNote = '', settledLogouts = [];
+  var returningFromTrial = false;
   var controls = document.getElementById('operator-controls');
   var status = document.getElementById('operator-status');
   var preview = document.getElementById('game-preview');
@@ -15,12 +17,14 @@
     showDraft();
   }
   function closePreview() {
+    returningFromTrial = false;
     if (trial) {
       clearTimeout(trial.timer);
       if (trial.publish) { setBusy(false); message('已取消保存。'); }
       trial = null;
     }
     document.getElementById('preview-frame').textContent = '';
+    document.getElementById('preview-title').textContent = '游戏预览';
     preview.hidden = true; previewButton.setAttribute('aria-expanded', 'false');
   }
   function pendingGame() {
@@ -39,11 +43,15 @@
     saveButton.disabled = busy || !draft;
   }
   function request(method, body, done) {
-    var generation = epoch, xhr = new XMLHttpRequest();
+    var xhr = new XMLHttpRequest();
+    pendingRequest = xhr;
     xhr.open(method, '/api/operator/partner-games', true); xhr.timeout = 10000;
     xhr.setRequestHeader('Accept', 'application/json');
-    if (body) { xhr.setRequestHeader('Content-Type', 'application/json'); xhr.setRequestHeader('X-CSRF-Token', credential); }
-    function finish(code, result) { if (generation === epoch) done(code, result); }
+    if (body) { xhr.setRequestHeader('Content-Type', 'application/json'); xhr.setRequestHeader('X-CSRF-Token', selection.csrfToken); }
+    function finish(code, result) {
+      if (pendingRequest !== xhr) return;
+      pendingRequest = null; done(code, result);
+    }
     xhr.onload = function () {
       var result = {}; try { result = JSON.parse(xhr.responseText); } catch (_) {}
       finish(xhr.status, result);
@@ -52,7 +60,7 @@
     xhr.send(body ? JSON.stringify(body) : null);
   }
   function adopt(result) {
-    selection = result; credential = result.csrfToken;
+    selection = result;
     controls.hidden = false;
     document.getElementById('operator-account').textContent = '运营账号：' + result.operatorEmail;
     document.getElementById('current-game').textContent = result.game ? result.game.title : '暂无';
@@ -66,21 +74,36 @@
     });
     showDraft();
   }
+  function clearAccount() {
+    // A response already received can still deliver its callback after abort.
+    var xhr = pendingRequest; pendingRequest = null;
+    if (xhr) xhr.abort();
+    selection = null; controls.hidden = true; form.hidden = true;
+    closePreview();
+    document.getElementById('operator-account').textContent = '';
+    document.getElementById('current-game').textContent = '';
+    document.getElementById('game-list').textContent = '';
+    document.getElementById('operator-retry').hidden = true;
+    setBusy(false); message(logoutNote || '正在核对运营权限…');
+  }
   function failed(code, result) {
     if (code === 401 || code === 403) {
-      selection = null; credential = ''; controls.hidden = true; closePreview(); showDraft();
-      document.getElementById('operator-account').textContent = '';
+      clearAccount();
       message(code === 401 ? '登录已过期，请返回首页登录运营账号。' : '这个账号没有可用的游戏运营权限。', 'error');
     } else message(result.error || (code === 0 ? '还没有连上服务，请检查网络后重试。' : '暂时无法保存，请重新读取后再试。'), 'error');
     document.getElementById('operator-retry').hidden = false;
   }
-  function load() {
-    epoch++; closePreview(); setBusy(true); document.getElementById('operator-retry').hidden = true;
+  function load(previewError) {
+    clearAccount();
+    if (logoutId || document.hidden) return;
+    setBusy(true);
     message('正在读取当前运营设置…');
     request('GET', null, function (code, result) {
       setBusy(false);
       if (code !== 200) { failed(code, result); return; }
-      adopt(result); message(result.games.length ? '保存后，所选游戏会显示在所有家庭的「伙伴」页。' : '暂无可选择的游戏。');
+      adopt(result);
+      if (previewError) message('游戏暂时打不开，请核对后重新预览。', 'error');
+      else message(result.games.length ? '保存后，所选游戏会显示在所有家庭的「伙伴」页。' : '暂无可选择的游戏。');
     });
   }
   function publish(selected) {
@@ -96,12 +119,7 @@
     });
   }
   function previewFailed() {
-    closePreview(); setBusy(true);
-    request('GET', null, function (code, result) {
-      setBusy(false);
-      if (code !== 200) { failed(code, result); return; }
-      message('游戏暂时打不开，请核对后重新预览。', 'error');
-    });
+    load(true);
   }
   function openPreview(draft, focus) {
     var frame = document.createElement('iframe');
@@ -144,10 +162,52 @@
     var draft = pendingGame();
     if (draft) message('已选择「' + draft.title + '」。可以先预览，点保存后才会向孩子开放。');
   });
+  function rememberLogout(id) {
+    settledLogouts.push(id);
+    if (settledLogouts.length > 32) settledLogouts.shift();
+  }
+  function accountChanged(value) {
+    if (typeof value !== 'string' || !value || value === lastSignal) return;
+    lastSignal = value;
+    var change = /^logout-(start|failed|settled):(.+)$/.exec(value);
+    if (change) {
+      var kind = change[1], id = change[2];
+      if (settledLogouts.indexOf(id) >= 0) return;
+      // The family app keeps the same winning ID when two tabs log out together.
+      if (kind === 'start' && logoutId) {
+        if (id === logoutId) return;
+        if (id < logoutId) { rememberLogout(id); return; }
+        rememberLogout(logoutId);
+      } else if (logoutId && id !== logoutId) return;
+      if (kind !== 'settled') {
+        logoutId = id;
+        logoutNote = kind === 'failed' ? '退出结果待确认，请返回首页重试退出。' : '正在退出登录…';
+        clearAccount(); return;
+      }
+      rememberLogout(id); logoutId = ''; logoutNote = '';
+    } else if (logoutId) return;
+    load();
+  }
   document.getElementById('close-preview').addEventListener('click', function () { closePreview(); previewButton.focus(); });
-  document.getElementById('reload-settings').addEventListener('click', load);
-  document.addEventListener('visibilitychange', function () { if (document.hidden) closePreview(); else load(); });
-  window.addEventListener('pagehide', function () { epoch++; closePreview(); });
+  document.getElementById('reload-settings').addEventListener('click', function () { load(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) clearAccount(); else load(); });
+  window.addEventListener('pagehide', clearAccount);
   window.addEventListener('pageshow', function (event) { if (event.persisted) load(); });
-  load();
+  window.addEventListener('blur', function () {
+    // Entering the sandboxed game blurs this window while its document still has focus.
+    returningFromTrial = !!(trial && document.hasFocus() && document.activeElement === trial.frame);
+  });
+  window.addEventListener('focus', function () {
+    if (returningFromTrial) { returningFromTrial = false; return; }
+    if (!document.hidden) load();
+  });
+  window.addEventListener('storage', function (event) { if (event.key === signalKey) accountChanged(event.newValue); });
+  var channel;
+  try {
+    channel = new window.BroadcastChannel(signalKey);
+    channel.onmessage = function (event) { accountChanged(event.data); };
+  } catch (_) {}
+  var storedSignal;
+  try { storedSignal = window.localStorage.getItem(signalKey); } catch (_) {}
+  if (storedSignal) accountChanged(storedSignal); else load();
 }());
