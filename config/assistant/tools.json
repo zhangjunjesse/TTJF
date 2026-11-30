@@ -384,6 +384,12 @@
               "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
               "description": "可选，填写 context.pointCategories 中的启用分类 ID。家长明确选未分类时传空字符串，无法判断时省略，由应用参考已有行为。"
             },
+            "newCategoryName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "description": "本笔适合的新分类名称，与 categoryId 只选一个。家长明确要求创建并用于这笔加分时，两者在同一张草稿确认。仅提出名称时，应用只展示可选建议。"
+            },
             "itemId": {
               "type": "string",
               "maxLength": 200,
@@ -405,6 +411,21 @@
             }
           },
           "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "draft_point_category",
+        "description": "家长单独要求创建家庭积分分类时，准备一个等待确认的分类草稿。同名在用分类可以直接选用。需要给同一笔加分建分类时，使用 draft_award 的 newCategoryName。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 24 }
+          },
+          "required": ["name"],
           "additionalProperties": false
         }
       }

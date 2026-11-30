@@ -156,6 +156,32 @@ test('suggestions honor exact templates and family records before vocabulary, in
   assert.equal(suggest('自主阅读', { itemId: 'other-family' }), '');
 });
 
+test('meal recommendations use a fitting active family category and respect the meaning of the whole activity', () => {
+  let state = empty();
+  const suggest = (name, reason) => M.pointCategorySuggestion(state, {name, reason});
+  for (const name of ['吃饭很快', '自己按时吃完了午饭', '吃饭不磨蹭', '好好吃早餐']) {
+    assert.equal(suggest(name).categoryId, 'habits', name);
+  }
+  assert.equal(suggest('今天的新进步', '吃饭很快').categoryId, 'habits');
+  for (const name of ['吃苦耐劳', '讨论孩子吃饭很快的原因', '做好吃饭前的准备', '买饭盒', '绘画展志愿者']) {
+    assert.deepEqual(suggest(name), {}, name);
+  }
+  assert.equal(suggest('阅读关于吃饭的绘本').categoryId, 'study');
+  assert.equal(suggest('吃饭后主动洗碗').categoryId, 'chores');
+  state = save(state, {name:'饮食习惯'});
+  const specific = state.pointCategories.at(-1).id;
+  assert.equal(suggest('吃饭很快').categoryId, specific);
+  state = award(state, '吃饭很快', 'chores');
+  assert.equal(suggest('吃饭很快').categoryId, 'chores');
+  state = apply(state, 'pointItem.save', {item:{name:'吃饭很快', points:3, categoryId:''}});
+  assert.equal(suggest('吃饭很快').categoryId, '');
+  state = save(state, {id:specific, archived:true});
+  assert.equal(suggest('自己吃午饭').categoryId, 'habits');
+  state = save(state, {id:'habits', archived:true});
+  assert.deepEqual(suggest('自己吃午饭'), {});
+  assert.deepEqual(suggest('弹钢琴'), {suggestedCategoryName:'音乐'});
+});
+
 test('category comparisons count earned records by two equal Shanghai calendar windows, including previous-only groups', () => {
   let state = empty();
   const add = (when, points, categoryId) => {

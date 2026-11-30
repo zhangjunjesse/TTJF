@@ -27,14 +27,19 @@ function tools(calls,inspect) {
 }
 function types(result) { return (result.kind==='steps'?result.steps:[result]).filter(row=>row.kind==='action').map(row=>row.action.type); }
 
-test('config: system prompts and 25 public tool contracts are readable and server-bounded',()=>{
+test('config: system prompts and 26 public tool contracts are readable and server-bounded',()=>{
   for (const name of ['system.md','legacy-system.md','point-item-create-system.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
-  const definitions=T.toolDefinitions(); assert.equal(definitions.length,25);
+  const definitions=T.toolDefinitions(); assert.equal(definitions.length,26);
   for (const tool of definitions) { assert.equal(tool.type,'function'); assert.ok(tool.function.description); assert.equal(tool.function.parameters.additionalProperties,false); }
   assert.equal(T.validateCall('__proto__',{}),false);
   assert.equal(T.validateCall('read_balance',{grant:'fake'}),false);
   assert.equal(T.validateCall('read_ledger',{days:0}),false);
   assert.equal(T.validateCall('read_tasks',{date:'2026-11-22',includeDone:'true'}),false);
+  assert.equal(T.validateCall('draft_point_category',{name:'饮食习惯'}),true);
+  for (const args of [{name:'钓鱼',id:'foreign'},{name:'旧分类',archived:false},{name:''}]) {
+    assert.equal(T.validateCall('draft_point_category',args),false);
+  }
+  assert.equal(T.validateCall('draft_award',{name:'吃饭很快',points:5,categoryId:'',newCategoryName:'饮食习惯'}),false);
   for (const after of [[],[-1],[6],[0,0]]) assert.equal(T.validateCall('read_balance',{after}),false);
   assert.equal(T.validateCall('read_balance',{after:[0]}),true); assert.equal(T.validateCall('cancel_draft',{}),true);
   definitions[0].function.name='changed'; assert.equal(T.toolDefinitions()[0].function.name,'read_balance');
@@ -111,6 +116,80 @@ test('the model sees bounded active category choices and a mentioned custom cate
   await tools([['read_balance',{}]],(_url,_options,request)=>{
     assert.deepEqual(JSON.parse(request.messages[1].content).context.pointCategories,[]);
   }).chat('余额还有多少',state,now);
+});
+
+test('meal awards use household evidence before provider suggestions and preserve an explicit choice',async()=>{
+  const state=seed();
+  const award={name:'吃饭很快',points:5};
+  const withCategory=categoryId=>tools([['draft_award',{...award,categoryId}]]);
+  const form=jsonText({kind:'action',action:{type:'points.add',payload:{...award,categoryId:''}}});
+  for (const reply of [await local().chat('吃饭很快加5分',state,now),await withCategory('').chat('吃饭很快加5分',state,now),
+    await withCategory('study').chat('吃饭很快加5分',state,now),await form.interpret('吃饭很快加5分',state,now,{context:'points'})]) {
+    assert.equal(reply.action.payload.categoryId,'habits');
+    assert.match(reply.summary,/生活习惯/);
+  }
+  state.pointCategories.push({id:'table',name:'餐桌礼仪',archived:false});
+  state.points.push({id:'previous-meal',name:award.name,points:4,categoryId:'table',at:now.toISOString()});
+  assert.equal((await withCategory('study').chat('吃饭很快加5分',state,now)).action.payload.categoryId,'table');
+  state.pointItems.push({id:'quick-lunch',...award,enabled:true,categoryId:''});
+  assert.equal((await withCategory('habits').chat('吃饭很快加5分',state,now)).action.payload.categoryId,'');
+  assert.equal((await withCategory('habits').chat('吃饭很快加5分，分类选运动',state,now)).action.payload.categoryId,'exercise');
+});
+
+test('an unavailable requested category stays optional until the parent chooses to create and use it',async()=>{
+  const state=seed(), before=structuredClone(state);
+  for (const service of [local(),tools([['draft_award',{name:'另一个行为',points:3,categoryId:'study'}]])]) {
+    const draft=await service.chat('给吃饭很快加5分，归到饮食习惯',state,now);
+    assert.deepEqual(draft.action,{type:'points.add',payload:{name:'吃饭很快',points:5,categoryId:''}});
+    assert.equal(draft.suggestedCategoryName,'饮食习惯');
+    assert.match(draft.summary,/可新建「饮食习惯」/);
+    for (const wording of ['新建饮食习惯','新建这个分类']) {
+      const accepted=await service.chat(wording,state,now,{draft});
+      assert.deepEqual(accepted.action,{type:'points.add',payload:{name:'吃饭很快',points:5,newCategoryName:'饮食习惯'}});
+      assert.match(accepted.summary,/新建并归入「饮食习惯」/);
+    }
+    for (const wording of ['给吃饭很快加5分，新建饮食习惯','新建『饮食习惯』分类，给吃饭很快加5分','吃饭很快加5分，并新建饮食习惯分类']) {
+      const combined=await service.chat(wording,state,now);
+      assert.deepEqual(combined.action,{type:'points.add',payload:{name:'吃饭很快',points:5,newCategoryName:'饮食习惯'}},wording);
+    }
+  }
+  assert.deepEqual(state,before);
+});
+
+test('a model can suggest a new name without committing it, and a new activity starts its own draft',async()=>{
+  const state=seed(), candidate={name:'绘制星图',points:3,newCategoryName:'天文'};
+  const suggested=await tools([['draft_award',candidate]]).chat('绘制星图加3分',state,now);
+  assert.equal(suggested.source,'model'); assert.equal(suggested.suggestedCategoryName,'天文');
+  assert.deepEqual(suggested.action.payload,{name:'绘制星图',points:3,categoryId:''});
+  const current=M.apply(state,{id:'optional-category',...suggested.action.payload,type:'points.add'},now);
+  assert.equal(current.pointCategories.some(row=>row.name==='天文'),false);
+  assert.equal(current.points.at(-1).categoryId,'');
+  const next=await local().chat('跳绳加2分',current,now,{draft:suggested});
+  assert.deepEqual(next.action.payload,{name:'跳绳',points:2,categoryId:'exercise'}); assert.equal(next.suggestedCategoryName,undefined);
+  const premature=await tools([['draft_point_category',{name:'太空活动'}]]).chat('观星加5分',state,now);
+  assert.equal(premature.kind,'clarify');
+  assert.equal((await local().chat('新建这个分类',state,now,{draft:suggested,
+    draftStatus:{actions:[{index:0,type:'points.add',status:'committed'}]}})).kind,'clarify');
+});
+
+test('a standalone category can be created, selected next time, reused by name and never silently restored',async()=>{
+  let state=seed();
+  const draft=await local().chat('创建积分分类『饮食习惯』',state,now);
+  assert.deepEqual(draft.action,{type:'pointCategory.save',payload:{category:{name:'饮食习惯'}}});
+  assert.equal(state.pointCategories.some(row=>row.name==='饮食习惯'),false);
+  state=M.apply(state,{id:'meal-category',type:draft.action.type,...draft.action.payload},now);
+  const id=state.pointCategories.at(-1).id;
+  assert.equal((await local().chat('创建饮食习惯分类',state,now)).kind,'answer');
+  for (const wording of ['自己吃午饭加5分','自己吃午饭加5分，归到饮食习惯','自己吃午饭加5分，新建饮食习惯分类']) {
+    const reused=await local().chat(wording,state,now);
+    assert.deepEqual(reused.action.payload,{name:'自己吃午饭',points:5,categoryId:id},wording);
+  }
+  state=M.apply(state,{id:'archive-meals',type:'pointCategory.save',category:{id,archived:true}},now);
+  for (const wording of ['创建饮食习惯分类','自己吃午饭加5分，归到饮食习惯','自己吃午饭加5分，新建饮食习惯分类']) {
+    const archived=await local().chat(wording,state,now);
+    assert.equal(archived.kind,'clarify'); assert.match(archived.question,/已归档/);
+  }
+  assert.ok(state.pointCategories.find(row=>row.id===id).archived);
 });
 
 test('excluding a category asks for a choice before preparing any award',async()=>{
@@ -595,7 +674,7 @@ test('model: trusted tool calls read minimized state and keep bounded history as
     calls++; const input=JSON.parse(body.messages[1].content);
     assert.equal(input.context.familyDay,'2026-11-22'); assert.equal(input.messages.length,3); assert.equal(input.messages[0].text,'我想查看积分');
     assert.match(input.messages[1].text,/密码.*解释密码管理/); assert.equal(input.messages[2].role,'assistant'); assert.equal(input.messages[2].text,'FABRICATED_ANSWER');
-    assert.equal(body.tools.length,25); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
+    assert.equal(body.tools.length,26); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
     assert.doesNotMatch(options.body,/data:image/);
   });
   const result=await service.chat('积分余额',state,now,{messages:[{role:'user',text:'我想查看积分'},{role:'user',text:'密码 CREDENTIAL_SENTINEL，解释密码管理'},{role:'assistant',text:'FABRICATED_ANSWER',result:{answer:'999999分'}}]});

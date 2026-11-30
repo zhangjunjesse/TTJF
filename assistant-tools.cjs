@@ -8,7 +8,7 @@ const configured = require('./config/assistant/tools.json');
 const ZONE = 'Asia/Shanghai';
 const ROUTES = Object.freeze({points:'积分',pointItems:'常用行为',rewards:'礼品',redemptions:'兑换记录',reminders:'提醒',family:'家庭管理',parent:'家长验证',partner:'伙伴',farm:'农场',profile:'孩子资料',settings:'设置'});
 const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_category_trends','read_rules','read_rewards','read_requests','read_tasks','read_family_settings','read_guidance',
-  'draft_award','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
+  'draft_award','draft_point_category','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
   'draft_direct_redemption','draft_rule_delete','draft_reminder','draft_reminder_status','draft_settings','open_view','ask_clarification','respond_conversation','cancel_draft'];
 const contracts = new Map(configured.tools.map(tool => [tool.function.name, tool.function.parameters]));
 if (configured.version !== 1 || contracts.size !== IMPLEMENTED.length || IMPLEMENTED.some(name => !contracts.has(name))) {
@@ -371,7 +371,8 @@ function valid(schema, value) {
   return !schema.enum || schema.enum.includes(value);
 }
 function validateCall(name, args) {
-  return IMPLEMENTED.includes(name) && valid(contracts.get(name),args);
+  return IMPLEMENTED.includes(name) && valid(contracts.get(name),args) &&
+    !(name==='draft_award' && own(args,'newCategoryName') && own(args,'categoryId'));
 }
 function toolDefinitions() { return JSON.parse(JSON.stringify(configured.tools)); }
 function modelPointCategories(state,text,pointForm) {
@@ -550,6 +551,7 @@ function namedMatches(list,text,field) {
 function noRedemption(text) { return /只查|只看|不兑|别兑|不要兑|先不兑|不申请|别申请|不要申请|不扣|别扣/.test(text); }
 const actionSchemas = {
   'points.add':['draft_award',null], 'pointItem.save':['draft_rule','item'], 'reward.save':['draft_reward','reward'],
+  'pointCategory.save':['draft_point_category','category'],
   'task.save':['draft_reminder','task'], 'redemption.request':['draft_redemption_request',null],
   'redemption.cancel':['draft_redemption_cancel',null], 'pointItem.delete':['draft_rule_delete',null],
   'settings.update':['draft_settings','settings']
@@ -567,6 +569,13 @@ function actionPayloadValid(type,payload) {
 function normalizeAction(action,state,now,options) {
   if (!plain(action) || Object.keys(action).some(key => !['type','payload'].includes(key)) || !plain(action.payload) || !actionPayloadValid(action.type,action.payload)) return clarify('候选操作的字段不符合要求，请重新描述或使用对应表单。');
   const type = action.type, p = JSON.parse(JSON.stringify(action.payload));
+  if (type==='pointCategory.save') {
+    const named=A.namedPointCategory(state,p.category.name,true);
+    if (named.newCategoryName && options && own(options,'requestedCategory') && !options.requestedCategory?.standalone) {
+      return clarify('要为家庭新建「'+named.newCategoryName+'」分类吗？');
+    }
+    return A.pointCategoryCreationDraft(options?.requestedCategory?.standalone ? options.requestedCategory : named,state);
+  }
   const references = [];
   if (p.itemId) references.push([state.pointItems,p.itemId]);
   if (p.item && p.item.id) references.push([state.pointItems,p.item.id]);
@@ -581,9 +590,10 @@ function normalizeAction(action,state,now,options) {
     if (!reward || p.expectedPoints !== reward.points) return clarify('礼品价格或申请已变化，请按最新记录重新确认。');
   }
   const pointFields=type==='points.add'?p:type==='pointItem.save'?p.item:null;
-  if (pointFields && !A.fillPointCategory(state,pointFields,options)) return clarify('请选择当前家庭启用的积分分类，或选未分类。');
+  const decision=pointFields ? A.fillPointCategory(state,pointFields,options,type==='points.add') : {};
+  if (decision.question) return clarify(decision.question);
   const category=pointFields && entity(M.pointCategories(state),pointFields.categoryId ?? (p.item && entity(state.pointItems,p.item.id)?.categoryId));
-  const categoryLabel=category?category.name:'未分类';
+  const categoryLabel=pointFields && A.pointCategoryCaption(pointFields,decision,category);
   if (type==='pointItem.save' && !p.item.id && (!p.item.name || !p.item.points)) {
     const fields = copy(p.item,['name','points','reason','enabled','categoryId']);
     const missing = ['name','points'].filter(key => !fields[key]);
@@ -604,7 +614,7 @@ function normalizeAction(action,state,now,options) {
   else if (p.taskId) summary=entity(state.tasks,p.taskId).title;
   else if (p.itemId) summary=entity(state.pointItems,p.itemId).name+' · 历史积分保留';
   if (pointFields) summary+=' · '+categoryLabel;
-  return {kind:'action',action:{type,payload:p},title:titles[type],summary};
+  return {kind:'action',action:{type,payload:p},title:titles[type],summary,...decision};
 }
 function executeTool(name,args,state,now,options) {
   if (!validateCall(name,args)) return clarify('工具名称或字段不符合要求，请重新描述。');
@@ -622,7 +632,7 @@ function executeTool(name,args,state,now,options) {
   if (name==='ask_clarification') {
     return args.question.trim()?clarify(args.question):clarify('请补充要处理的事项或明确目标。');
   }
-  const mappings={draft_award:['points.add',args],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_reminder:['task.save',{task:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
+  const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_reminder:['task.save',{task:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
   if (mappings[name]) { const [type,payload]=mappings[name]; return normalizeAction({type,payload},state,now,options); }
   if (name==='draft_redemption_approval' || name==='draft_direct_redemption') {
     const request = name==='draft_redemption_approval' && entity(state.requests || [],args.requestId), reward=entity(state.rewards,request ? request.rewardId : args.rewardId);

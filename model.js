@@ -827,43 +827,68 @@
     });
     return suggested;
   }
-  function suggestPointCategory(state, input) {
+  // A complete activity can match a more specific family category. A mention in
+  // an unrelated activity (e.g. “读了关于吃饭的绘本”) is insufficient.
+  var ACTIVITY_CATEGORIES = [
+    { names: ['饮食习惯', '用餐习惯', '饮食'], broader: '生活习惯',
+      activity: /^(?:(?:给|孩子|今天|每天|这次|自己|自主|独立|主动|自觉|按时|准时|认真|好好|安静|很快|已经|能))*(?:吃(?:完了?|了)?(?:饭|早饭|午饭|晚饭|早餐|午餐|晚餐)|用餐|进餐)(?:(?:时|的时候)?(?:很快|速度快|快了?|快多了|比较快|按时|不磨蹭|没有磨蹭|没磨蹭|不挑食|光盘|吃得干净|吃得很好))?[了。！!]?$/ },
+    { names: ['音乐', '器乐'], broader: '艺术',
+      activity: /^(?:(?:今天|每天|坚持|认真|自己|独立|主动|练习))*(?:练琴|弹钢琴|拉小提琴|弹吉他|吹长笛)(?:\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分钟|小时|遍|次))?[了。！!]?$/ },
+    { names: ['绘画', '美术'], broader: '艺术',
+      activity: /^(?:(?:今天|每天|坚持|认真|自己|独立|主动|练习))*(?:画画|画水彩画|画素描|画国画)(?:\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分钟|小时|张|幅))?[了。！!]?$/ }
+  ];
+  function pointCategorySuggestion(state, input) {
     var active = pointCategories(state).filter(function (category) { return !category.archived; });
     var activeIds = Object.create(null);
     active.forEach(function (category) { activeIds[category.id] = true; });
     var name = behaviorText(input.name), reason = behaviorText(input.reason);
     if (input.itemId) {
       var item = find(state.pointItems, input.itemId);
-      if (!item || !item.enabled) { return ''; }
-      if (own.call(item, 'categoryId')) { return activeIds[item.categoryId] ? item.categoryId : ''; }
+      if (!item || !item.enabled) { return {categoryId:''}; }
+      if (own.call(item, 'categoryId')) { return {categoryId:activeIds[item.categoryId] ? item.categoryId : ''}; }
       if (!name) { name = behaviorText(item.name); }
       var byItem = historicalCategory(state.points, activeIds, function (row) { return row.itemId === item.id; });
-      if (byItem !== undefined) { return byItem; }
+      if (byItem !== undefined) { return {categoryId:byItem}; }
     } else if (name) {
       var templates = state.pointItems.filter(function (entry) {
         return entry.enabled && own.call(entry, 'categoryId') && behaviorText(entry.name) === name;
       });
       if (templates.length) {
         var choice = templates[0].categoryId;
-        return activeIds[choice] && templates.every(function (entry) { return entry.categoryId === choice; }) ? choice : '';
+        return {categoryId:activeIds[choice] && templates.every(function (entry) { return entry.categoryId === choice; }) ? choice : ''};
       }
     }
     if (name) {
       var byName = historicalCategory(state.points, activeIds, function (row) {
         return (!input.itemId || !row.itemId) && behaviorText(row.name) === name;
       });
-      if (byName !== undefined) { return byName; }
+      if (byName !== undefined) { return {categoryId:byName}; }
     }
     var exact = active.filter(function (category) {
       var label = behaviorText(category.name);
       return label === name || label === reason;
     });
-    if (exact.length) { return exact.length === 1 ? exact[0].id : ''; }
+    if (exact.length) { return {categoryId:exact.length === 1 ? exact[0].id : ''}; }
     var words = name + ' ' + reason;
     var matches = active.filter(function (category) {
       return POINT_CATEGORY_DEFAULTS.some(function (rule) { return category.name === rule.name && rule.words.test(words); });
     });
-    return matches.length === 1 ? matches[0].id : '';
+    var topics = ACTIVITY_CATEGORIES.filter(function (topic) { return topic.activity.test(name) || topic.activity.test(reason); });
+    if (topics.length > 1) { return {categoryId:''}; }
+    if (topics.length) {
+      var topic = topics[0];
+      var specific = active.filter(function (row) { return topic.names.indexOf(row.name) >= 0; });
+      var relevant = specific.length ? specific : active.filter(function (row) { return row.name === topic.broader; });
+      if (matches.some(function (row) { return row.name !== topic.broader; })) { return {categoryId:''}; }
+      if (relevant.length) { return {categoryId:relevant.length === 1 ? relevant[0].id : ''}; }
+      if (!pointCategoryCatalog(state).some(function (row) { return row.name === topic.names[0]; })) {
+        return {suggestedCategoryName:topic.names[0]};
+      }
+    }
+    return matches.length ? {categoryId:matches.length === 1 ? matches[0].id : ''} : {};
+  }
+  function suggestPointCategory(state, input) {
+    return pointCategorySuggestion(state, input).categoryId || '';
   }
   function categoryAnalysis(state, now, days, zone, previousOffsetDays) {
     days = integer(days === undefined ? 7 : days, '统计天数', 1);
@@ -1281,6 +1306,6 @@
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
     availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
-    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, categoryAnalysis: categoryAnalysis,
+    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

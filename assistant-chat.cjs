@@ -87,7 +87,7 @@ function safeDraft(draft) {
   if (!T.plain(draft)) return null;
   // A saved draft is conversation data, including committed steps. Do not
   // re-interpret it against today's state or lose its original step indexes.
-  if (draft.kind==='action' && T.plain(draft.action)) return {kind:draft.kind,action:T.copy(draft.action,['type','payload'])};
+  if (draft.kind==='action' && T.plain(draft.action)) return {...T.copy(draft,['kind','suggestedCategoryName']),action:T.copy(draft.action,['type','payload'])};
   if (draft.kind==='form') return T.copy(draft,['kind','form','fields','missing','question']);
   if (draft.kind==='steps' && Array.isArray(draft.steps)) return {kind:draft.kind,steps:draft.steps.slice(0,6).map(safeDraft)};
   if (draft.kind==='answer') return T.copy(draft,['kind','scope','answer','query','after','deferred']);
@@ -120,7 +120,8 @@ function applyCorrection(text,state,now,options) {
     delete fields.id; delete fields.enabled;
     // A template preset is not proof that its reason happened this time.
     if (type==='pointItem.save') delete fields.reason;
-    return T.normalizeAction({type:'points.add',payload:fields},state,now);
+    const selection=draft.suggestedCategoryName && !rename ? A.namedPointCategory(state,draft.suggestedCategoryName,false) : null;
+    return T.normalizeAction({type:'points.add',payload:fields},state,now,selection?{requestedCategory:selection}:undefined);
   }
   if (type==='reward.save' && scores.length===1) return T.normalizeAction({type,payload:{reward:{...source,points:scores[0]}}},state,now);
   if (type==='task.save') {
@@ -168,21 +169,20 @@ function localAwardNotation(text,state,now) {
   const score=amount[2].replace(/[０-９]/g,char=>String.fromCharCode(char.charCodeAt(0)-0xFEE0));
   return T.executeTool('draft_award',{name:behavior,points:T.numericValues(score+'分')[0]},state,now);
 }
-function withPointCategory(original,categoryId,state,now) {
+function withPointCategory(original,selection,state,now) {
   const type=original?.kind==='form' && original.form==='pointItem'?'pointItem.save':original?.action?.type;
   if (type!=='points.add' && type!=='pointItem.save') return null;
-  if (categoryId===null) return T.clarify('请选择当前家庭启用的积分分类，或选未分类。');
   const fields=original.fields || original.action.payload.item || original.action.payload;
-  const edited={...fields,categoryId};
-  return T.normalizeAction({type,payload:type==='pointItem.save'?{item:edited}:edited},state,now);
+  return T.normalizeAction({type,payload:type==='pointItem.save'?{item:fields}:fields},state,now,{requestedCategory:selection});
 }
 function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
-  const selection=A.pointCategoryClause(text,state);
+  const prior=T.activeDraft(options), selection=A.pointCategoryClause(text,state,prior?.suggestedCategoryName);
   if (selection) {
     if (selection.question) return T.clarify(selection.question);
-    const original=selection.text?localSingle(selection.text,state,now,options):T.activeDraft(options);
-    const result=withPointCategory(original,selection.categoryId,state,now);
+    if (selection.standalone) return A.pointCategoryCreationDraft(selection,state);
+    const original=selection.text?localSingle(selection.text,state,now,options):prior;
+    const result=withPointCategory(original,selection,state,now);
     if (result) return result;
     if (!selection.text) return T.clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
   }
@@ -271,7 +271,8 @@ function localSingle(text,state,now,options={}) {
   return {kind:'clarify',question:result.question && !/当前是本地指令演示/.test(result.question)?result.question:'可以帮你查积分、设置常用行为、整理本次加分、核对礼品或提醒。请说具体想做什么。'};
 }
 function instructionParts(text) {
-  const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
+  const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；')
+    .replace(/([分份])[，,]?\s*(?:并且|同时|并)\s*(?=新建|创建|归入|归到)/g,'$1，');
   return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
 }
 function localChat(text,state,now,options={}) {
@@ -296,21 +297,21 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const options={...inputOptions,context,text:text.trim()};
     const categoryQuery=T.categoryQueryFromText(text,state);
     if (categoryQuery) return T.fitResult(tagged(T.queryResult(categoryQuery,state,now),'local'),state,now);
-    const parts=instructionParts(text), choices=parts.map(part=>A.pointCategoryClause(part,state));
+    const prior=draftState(options.draft,options.draftStatus), localOptions={...options,draft:prior.draft,draftStatus:prior.status};
+    const pendingSuggestion=T.activeDraft(localOptions)?.suggestedCategoryName;
+    const parts=instructionParts(text), choices=parts.map(part=>A.pointCategoryClause(part,state,pendingSuggestion));
     const missingChoice=choices.find(choice=>choice?.question);
     if (missingChoice) return tagged(T.clarify(missingChoice.question),'local');
     const categoryEdit=parts.length===1?choices[0]:null;
     if (categoryEdit) {
-      const prior=draftState(options.draft,options.draftStatus);
-      const localOptions={...options,draft:prior.draft,draftStatus:prior.status};
       if (!categoryEdit.text) return tagged(localSingle(text,state,now,localOptions),'local');
       const requested=localSingle(categoryEdit.text,state,now,localOptions);
-      const selected=withPointCategory(requested,categoryEdit.categoryId,state,now);
+      const selected=withPointCategory(requested,categoryEdit,state,now);
       if (selected) return T.fitResult(tagged(selected,'local'),state,now);
     }
     if (enabled && !apiKey) throw new Error('ASSISTANT_UNAVAILABLE');
     if (!enabled) {
-      const prior=draftState(options.draft,options.draftStatus), localOptions={...options,draft:prior.draft,draftStatus:prior.status}, fixed=preflight(text);
+      const fixed=preflight(text);
       if (fixed) return tagged(fixed,'local');
       if (T.isDraftCancellation(text)) return tagged({kind:'answer',answer:'当前待确认草稿已取消，历史记录保留，账本没有变化。',cancelDraft:true},'local');
       if (prior.committed && !T.activeDraft(localOptions) && /^(?:改成|改为|改到|调整为|不对|不是|应该|分值改)/.test(text.trim())) return tagged(T.clarify('此前候选已办理，不能把它改成另一笔。查看或更正记录请打开对应界面；新增一笔请明确说明。'),'local');
