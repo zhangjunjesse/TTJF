@@ -2218,7 +2218,7 @@
     var backdropAction = auth ? 'parent-cancel' : 'form-close';
     var backdrop = '<div class="sheet-backdrop" data-action="' + backdropAction + '"></div>' +
       '<div class="sheet-status-edge" aria-hidden="true" data-action="' + backdropAction + '"></div>';
-    return '<div class="sheet-overlay' + (auth ? ' global-dialog-overlay' : '') + '">' + backdrop + '<section class="sheet' + dialogClass + '" data-form-kind="' + (auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '') + '" role="dialog" aria-modal="true" aria-labelledby="sheet-title"' + (auth ? ' data-auth-phase="' + ui.auth.phase + '" aria-describedby="parent-dialog-prompt"' : '') + '><div class="sheet-grip" aria-hidden="true"></div><header class="sheet-header"><div class="sheet-nav-start">' + button(auth ? 'parent-cancel' : 'form-close', icon(nested ? 'back' : 'close'), 'icon-button', '', auth ? '返回修改' : nested ? '返回上一级' : '关闭面板') + '</div><div class="sheet-heading"><h2 id="sheet-title">' + title + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="sheet-nav-actions">' + (actions || '') + '</div></header>' + content + '</section></div>';
+    return '<div class="sheet-overlay' + (auth ? ' global-dialog-overlay' : '') + '">' + backdrop + '<section class="sheet' + dialogClass + '" data-form-kind="' + (auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '') + '" role="dialog" aria-modal="true" aria-labelledby="sheet-title"' + (!auth && ui.form && ui.form.kind === 'homeWeek' ? ' data-week-depth="' + ui.stack.length + '"' : '') + (auth ? ' data-auth-phase="' + ui.auth.phase + '" aria-describedby="parent-dialog-prompt"' : '') + '><div class="sheet-grip" aria-hidden="true"></div><header class="sheet-header"><div class="sheet-nav-start">' + button(auth ? 'parent-cancel' : 'form-close', icon(nested ? 'back' : 'close'), 'icon-button', '', auth ? '返回修改' : nested ? '返回上一级' : '关闭面板') + '</div><div class="sheet-heading"><h2 id="sheet-title">' + title + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="sheet-nav-actions">' + (actions || '') + '</div></header>' + content + '</section></div>';
   }
   function homeWeekView(sheetEl) {
     var detail = sheetEl.querySelector('.points-week-detail');
@@ -2281,7 +2281,6 @@
     if (Farm) Farm.beforeRender();
     var shell = '<div class="app-shell"' + (ui.form || ui.auth ? ' aria-hidden="true"' : '') + '>' + header() + '<div id="reminder-slot">' + (ui.view === 'points' ? '' : reminderBanner()) + '</div><main id="main" class="app-main" tabindex="-1">' + (ui.view === 'points' ? pointsPage() : reminderPage()) + '</main>' + navigation() + '</div>';
     renderApp(shell, ui.auth ? parentContent() : ui.form ? editorContent() : '', oldSheet);
-    if (nextKind === 'homeWeek') document.querySelector('.sheet').setAttribute('data-week-depth', String(ui.stack.length));
     var main = document.getElementById('main');
     if (main) {
       var gallery = ui.view === 'points' && main.querySelector && main.querySelector('.pet-home-card.is-previewing');
