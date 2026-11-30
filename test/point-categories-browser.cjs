@@ -115,22 +115,27 @@ async function assistant() {
     await Q.shot(page, 'assistant-category-receipt-and-analysis');
   });
 }
+async function saveManualAward() {
+  const before = (await stored()).points.length;
+  await click(page, Q.save);
+  await page.waitForFunction(size => window.FamilyDemo.getState().points.length === size + 1, {}, before);
+}
 async function template() {
   await Q.check('Saving a manual award as a template keeps the parent’s category choice', async () => {
-    await click(page, action('add-points')); await click(page, action('points-new'));
+    await click(page, action('add-points'));
     await B.fillForm(page, {name:'读书',points:3});
     await page.waitForFunction(selector => document.querySelector(selector)?.value === 'study', {}, editCategory);
     await page.select(editCategory, '');
     await click(page, '#editor-form [name="saveAsTemplate"]');
-    await click(page, Q.save); await confirm();
+    await saveManualAward();
     const state = await stored(), row = state.points.at(-1);
     assert.equal(row.categoryId, '');
     assert.ok(state.pointItems.some(item => item.id === row.itemId && item.categoryId === ''));
     assert.equal(M.totals(state).earned, 3);
-    await Q.home(page); await click(page, action('choose-point', row.itemId));
-    await page.waitForSelector(reviewCategory, {visible:true});
-    assert.equal(await page.$eval(reviewCategory, node => node.value), '');
-    await click(page, action('parent-cancel'));
+    await Q.home(page); await click(page, action('add-points')); await click(page, action('choose-point', row.itemId));
+    await page.waitForSelector(editCategory, {visible:true});
+    assert.equal(await page.$eval(editCategory, node => node.value), '');
+    await click(page, '.sheet-header ' + action('form-close'));
     assert.deepEqual((await stored()).points, state.points);
   });
 }
@@ -146,7 +151,7 @@ async function assistantReplacement() {
   }
   for (const manual of [false, true]) {
     await Q.check(manual ? 'Replacing a draft keeps the category the parent chose' : 'Replacing a reading draft with stargazing removes the reading suggestion', async () => {
-      await click(page, action('add-points')); await click(page, action('points-new'));
+      await click(page, action('add-points'));
       await applyInstruction('读书加3分', '学习');
       assert.equal(await page.$eval(editCategory, node => node.value), 'study');
       if (manual) await page.select(editCategory, 'exercise');
@@ -186,9 +191,9 @@ async function legacyTemplate() {
       await B.fill(page, pin, Q.PIN); await click(page, Q.parentSubmit);
       await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'point-list' && !window.FamilyDemo.getUI().pending);
       const saved = templateFrom(await stored());
-      await Q.home(page); await click(page, action('choose-point', itemId));
-      const review = await page.$eval(reviewCategory, node => node.selectedOptions[0].textContent);
-      await confirm();
+      await Q.home(page); await click(page, action('add-points')); await click(page, action('choose-point', itemId));
+      const review = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
+      await saveManualAward();
       const row = (await stored()).points.at(-1);
       assert.deepEqual({editor, template:saved.categoryId, review, recorded:row.categoryId, points:row.points, itemId:row.itemId},
         {editor:manual ? '未分类' : '按行为自动匹配', template:manual ? '' : undefined, review:manual ? '未分类' : '学习',
@@ -201,9 +206,9 @@ async function legacyTemplate() {
 
 async function matching() {
   await Q.check('An automatic choice can learn a matching category created after the first award', async () => {
-    await click(page, action('add-points')); await click(page, action('points-new'));
+    await click(page, action('add-points'));
     await B.fillForm(page, {name:'观星',points:3});
-    await click(page, Q.save); await confirm();
+    await saveManualAward();
     const before = await stored();
     assert.equal(before.points.length, 1);
     assert.equal(Object.hasOwn(before.points[0], 'categoryId'), false);
@@ -211,7 +216,7 @@ async function matching() {
     await click(page, action('point-category-new')); await B.fillForm(page, {name:'观星'});
     await click(page, Q.save); await confirm();
     const star = M.pointCategories(await stored()).find(row => row.name === '观星');
-    await Q.home(page); await click(page, action('add-points')); await click(page, action('points-new'));
+    await Q.home(page); await click(page, action('add-points'));
     await B.fillForm(page, {name:'观星',points:3});
     await page.waitForFunction((s,id) => document.querySelector(s)?.value === id, {}, editCategory, star.id);
     assert.deepEqual((await stored()).points, before.points);
@@ -227,8 +232,8 @@ async function matching() {
       assert.equal(choices.length, 2);
       for (const label of ['学习','运动']) assert.ok(choices.some(row => row.text.includes(label) && row.accessible.includes(label)), label);
     }
-    await checkChoices('.points-home-behavior');
-    await click(page, action('add-points')); await checkChoices('.picker-behavior');
+    assert.equal(await page.$('.points-home [data-action="choose-point"]'), null);
+    await click(page, action('add-points')); await checkChoices('#editor-form [data-action="choose-point"]');
   });
 }
 

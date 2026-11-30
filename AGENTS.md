@@ -43,7 +43,7 @@
 - `npm run test:assistant:panel` 按 `ASSISTANT_PANEL_CASE=layout|lifecycle|drafts|voice|hold|hold-touch|history` 独立验证面板交互。`hold` 测松手发送和听不清时留稿，`hold-touch` 测触屏滑动取消与转文字。面板和集成测试均支持 `TEST_ARTIFACT_DIR`。嘈杂环境的转写准确率需用真机录音另测。
 - 助手草稿进入首次家长验证时，用 `ASSISTANT_FLOW_CASE=first-pin|first-pin-retry|first-pin-conflict|first-pin-concurrent` 分别验证正常续办、响应丢失后重试、并发设置 PIN 和独立记账导致草稿过期。
 - `ASSISTANT_PANEL_CASE=receipts|mixed-notes` 分别验证历史卡片的逐项办理状态，以及含办理步骤的历史消息能显示当时的查询答复和追问。
-- `npm run test:home:views` 使用隔离的家庭和 SQLite 测试首页。用 `DEVICE_HOME_CASE=phone|phone-landscape|desktop-screen|tablet|preferences|storage|sync` 选择手机、横屏、桌面窄窗口、平板、本机偏好、存储不可用或打开七日小结时收到家庭账本更新的场景。首页在首次打开时按窗口大小选择视图，只有用户显式保存的视图偏好才写入本机。
+- `npm run test:home:views` 使用隔离的家庭和 SQLite 测试首页。用 `DEVICE_HOME_CASE=phone|phone-landscape|desktop-screen|tablet|preferences|storage|sync` 选择手机、横屏、桌面窄窗口、平板、本机偏好、存储不可用或打开七日小结时收到家庭账本更新的场景。家庭版首次打开时进入积分首页。用户显式保存的本机首页偏好优先。
 - `TEST_ARTIFACT_DIR` 可把本轮证据写到独立目录；避免覆盖历史验收。详细范围和本次已知失败基线见 `docs/sqlite-verification.md`。
 - `npm run test:pet-home:browser` 通过隔离的 SaaS/SQLite 测试伙伴首页。`PET_HOME_CASE=home|preview|rotation|scope|touch|portraits` 选择场景，`PET_HOME_WIDTH`、`PET_HOME_HEIGHT` 选择手机或平板视口。`portraits` 检查 WebGL 不可用时的十套形态、成长足迹和伙伴设置。实体 iPad/Safari 需单独验收。
 - `farm/forest-bud/` 提供晶叶龙的模型、动作和成长装扮。改动形象后运行 `npm run build:farm` 和 `node tools/render-dragon-portraits.cjs`，同步实时模型与 `assets/farm/portraits/` 的静态图。

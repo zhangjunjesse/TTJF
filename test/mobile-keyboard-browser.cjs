@@ -159,7 +159,7 @@ async function setup() {
   assert.equal(originalLayout.height, HEIGHT); progress('Fixture ready');
 }
 async function openAward() {
-  await click(page, a('add-points')); await click(page, a('points-new'));
+  await click(page, a('add-points'));
   await page.waitForSelector('.sheet[data-form-kind="points"] #editor-form');
 }
 async function openEditor() {
@@ -233,7 +233,7 @@ async function pin() {
   const keyboardHeight = LANDSCAPE_PIN ? 195 : 360, reopenedHeight = LANDSCAPE_PIN ? 195 : 320;
   const keyboardOffset = LANDSCAPE_PIN ? 90 : 84;
   await openAward(); await B.fillForm(page, { name: '合成键盘确认', points: 5, reason: '家长仍可完成确认' });
-  await click(page, Q.save); await click(page, a('points-confirm')); await page.waitForSelector(B.SELECTORS.answer);
+  await click(page, Q.save); await page.waitForSelector(B.SELECTORS.answer);
   assert.ok(await page.$('.global-dialog-overlay .parent-dialog[role="dialog"][aria-modal="true"]'));
   const initial = await visible(B.SELECTORS.answer, 'Original global PIN dialog', true); await Q.shot(page, 'pin-original');
   await rememberedFocus(B.SELECTORS.answer);

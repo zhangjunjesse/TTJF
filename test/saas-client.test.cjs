@@ -354,7 +354,7 @@ test('a later family refresh confirms an award sent before two visibility change
   assert.equal(h.xhrs.filter(request => request.url === '/api/action').length, 1);
 });
 
-test('templates with the same name and score show their categories before selection on home and in the picker', () => {
+test('templates with the same name and score show their categories before selection in the award form', () => {
   const h = harness(); h.login();
   const current = snapshot('family-a', 2);
   current.state = M.createEmptyFamily({ childName: '小乐' }, NOW);
@@ -369,29 +369,28 @@ test('templates with the same name and score show their categories before select
     assert.ok(result, css + ': ' + id);
     return { spoken: result[1].match(/aria-label="([^"]+)"/)[1], visible: result[2].replace(/<[^>]+>/g, ' ') };
   }
-  for (const [css, ids] of [['points-home-behavior', ['book', 'uncategorized']], ['picker-behavior', ['book', 'uncategorized', 'ball']]]) {
-    if (css === 'picker-behavior') h.click('add-points', null, true);
-    for (const id of ids) {
-      const label = { book: '学习', uncategorized: '未分类', ball: '运动' }[id];
-      const { spoken, visible } = card(css, id);
-      assert.ok(spoken.includes(label) && visible.includes(label), 'Both names distinguish ' + id);
-    }
+  assert.doesNotMatch(h.html(), /data-action="choose-point"/);
+  h.click('add-points', null, true);
+  for (const id of ['book', 'uncategorized', 'ball']) {
+    const label = { book: '学习', uncategorized: '未分类', ball: '运动' }[id];
+    const { spoken, visible } = card('data-action="choose-point"', id);
+    assert.ok(spoken.includes(label) && visible.includes(label), 'Both labels distinguish ' + id);
   }
-  const separate = card('picker-behavior', 'longer');
+  const separate = card('data-action="choose-point"', 'longer');
   assert.ok(!separate.spoken.includes('学习') && !separate.visible.includes('学习'));
   const legacy = { id: 'old', name: '跳绳五分钟', enabled: true, points: 3, reason: '' };
   current.state.pointItems = [legacy, { ...legacy, id: 'manual-none', categoryId: '' }];
   h.click('form-close', null, true);
   h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 3 });
   h.click('add-points', null, true);
-  assert.match(card('picker-behavior', 'old').visible, /运动/);
-  assert.match(card('picker-behavior', 'manual-none').visible, /未分类/);
+  assert.match(card('data-action="choose-point"', 'old').visible, /运动/);
+  assert.match(card('data-action="choose-point"', 'manual-none').visible, /未分类/);
   current.state.pointItems = [legacy, { ...legacy, id: 'sport', categoryId: 'exercise' }, { ...legacy, id: 'disabled', enabled: false, categoryId: '' }];
   h.click('form-close', null, true);
   h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 4 });
   h.click('add-points', null, true);
-  assert.doesNotMatch(card('picker-behavior', 'old').visible, /运动/);
-  assert.doesNotMatch(card('picker-behavior', 'sport').visible, /运动/);
+  assert.doesNotMatch(card('data-action="choose-point"', 'old').visible, /运动/);
+  assert.doesNotMatch(card('data-action="choose-point"', 'sport').visible, /运动/);
 });
 
 test('editing template scores preserves missing, uncategorized and archived choices while a new award uses active categories', () => {

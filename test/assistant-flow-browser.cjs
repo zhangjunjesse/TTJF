@@ -208,7 +208,7 @@ async function launcherFlow(page, env, device, open) {
   });
   await Q.check(device + ': business editor keeps one nearby assistant entry and preserves the unsaved form', async () => {
     await B.homeView(page, 'points');
-    await click(page, action('all-behaviors')); await click(page, action('points-new'));
+    await click(page, action('add-points'));
     await B.fillForm(page, {name:'入口回归草稿',points:'5',reason:'打开和关闭助手后保留'});
     const draft = await page.$eval('#editor-form', form => Object.fromEntries(new FormData(form)));
     const visibleEntries = await page.$$eval(entry, nodes => nodes.filter(node => node.getClientRects().length).map(node => ({
@@ -733,7 +733,7 @@ async function run() {
   }
   if (device === 'template') {
     await Q.check('an award identified only by rule ID opens with that rule’s name and score', async () => {
-      await click(page, action('all-behaviors')); await click(page, action('points-new'));
+      await click(page, action('add-points'));
       await B.fillForm(page, {name:'整理桌面',points:'5',reason:'另一件事'});
       await open(); await B.fill(page, '#assistant-chat-input', '今天按独立阅读的规则加分'); await click(page, '#assistant-chat-send');
       await page.waitForSelector(selector('apply'), {visible:true}); await click(page, selector('apply'));
@@ -782,7 +782,7 @@ async function run() {
     await click(page, 'button' + selector('close'));
   });
   await Q.check('a parent edits the proposed five points to seven and saves one verified award in SQLite', async () => {
-    await click(page, action('all-behaviors')); await click(page, action('points-new'));
+    await click(page, action('add-points'));
     await B.fillForm(page, {reason:'自己选了一本书'});
     await open();
     await B.fill(page, '#assistant-chat-input', '今天独立阅读加5分');

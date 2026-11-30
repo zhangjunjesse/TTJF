@@ -71,10 +71,10 @@ async function setup() {
   await page.waitForFunction(() => window.FamilyDemo.getUI().parentConfigured === true); await Q.home(page); currentPin = PIN;
 }
 async function credit(points, reason = '合成业务事实') {
-  await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new'));
+  await Q.home(page); await click(page, a('add-points'));
   await form({ name: '合成自定义加分', points, reason }); return authorize('points.add ' + points);
 }
-async function templates() { await Q.home(page); await click(page, a('all-behaviors')); await click(page, a('point-list')); }
+async function templates() { await Q.home(page); await click(page, a('add-points')); await click(page, a('point-list')); }
 async function gifts() { await Q.home(page); await click(page, a('jump-rewards')); }
 async function reminders() { await Q.home(page); await B.navigate(page, 'reminders'); }
 async function preferences(target) { await Q.home(page); await click(page, a('preferences')); if (target) await click(page, a(target)); }
@@ -171,18 +171,18 @@ async function run() {
       await form({ name: '合成整理书包', points: 7, reason: '主动整理好书包' }); await authorize('create point template');
       id = (await state()).pointItems.find(item => item.name === '合成整理书包').id;
       assert.equal((await totals(page)).earned, 0);
-      await Q.home(page); await click(page, a('choose-point', id));
+      await Q.home(page); await click(page, a('add-points')); await click(page, a('choose-point', id));
       assert.equal(await page.$eval('[name="reason"]', node => node.value), '主动整理好书包');
       await authorize('award from template'); assert.equal((await totals(page)).earned, 7);
       await templates(); await click(page, a('point-item-edit', id));
       await form({ name: '合成整理书包改', points: 11, reason: '自己分类整理书本', enabled: 'false' }); await authorize('disable edited template');
       assert.equal((await state()).points[0].points, 7); assert.equal((await state()).points[0].name, '合成整理书包');
-      await Q.home(page); assert.equal(await page.$(a('choose-point', id)), null);
+      await Q.home(page); await click(page, a('add-points')); assert.equal(await page.$(a('choose-point', id)), null);
       await templates(); await click(page, a('point-item-edit', id)); await form({ enabled: 'true' }); await authorize('re-enable template');
-      await Q.home(page); assert.ok(await page.$(a('choose-point', id))); await Q.shot(page, 'points-template-updated');
+      await Q.home(page); await click(page, a('add-points')); assert.ok(await page.$(a('choose-point', id))); await Q.shot(page, 'points-template-updated');
     });
     await Q.check('Custom award validation, save-as-template, record display and history use real persisted amounts', async () => {
-      await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new'));
+      await Q.home(page); await click(page, a('add-points'));
       const before = await sql(); await form({ name: '合成独立完成', points: 13, reason: '' }); await click(page, save);
       assert.equal((await ui(page)).auth, false); assert.deepEqual(await sql(), before);
       await form({ reason: '独立完成今天的拼图' });
@@ -521,7 +521,7 @@ async function run() {
       await authorize('restored draft explicitly saved');
     });
     await Q.check('Parent answers and grants do not survive suspension or auto-submit after resume', async () => {
-      await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new')); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
+      await Q.home(page); await click(page, a('add-points')); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
       const before = await sql(); await click(page, save); await B.confirmPoints(page); await page.waitForSelector('#parent-form [name="answer"]'); await type(page, '#parent-form [name="answer"]', '246');
       await visibility(true); await visibility(false); await Q.ready(page, familyId);
       assert.equal((await ui(page)).auth, false); assert.equal(await page.$('#parent-form'), null); assert.deepEqual(await sql(), before);
@@ -559,7 +559,7 @@ async function run() {
           await publicClick('Shanghai date eligible request', save); const request = (await state()).requests.find(row => row.status === 'pending').id;
           await gifts(); await click(page, a('redemption-approve', request)); await authorize('Shanghai date eligible approval');
         }
-        await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new')); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
+        await Q.home(page); await click(page, a('add-points')); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
         assert.equal((await state()).points.at(-1).at, '2026-11-27T16:01:00.000Z'); assert.deepEqual(await totals(page), { earned: 21, spent: 5, available: 16 });
         await Q.shot(page, 'los-angeles-shanghai-calendar-complete');
       });

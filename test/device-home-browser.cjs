@@ -685,17 +685,17 @@ async function landscape() {
   });
 }
 async function tablet() {
-  await check('An iPad starts with its actual companion and a temporary points choice survives rotation', async () => {
+  await check('An iPad opens on points and keeps a temporary companion choice during rotation', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('companion'); await companionRenderer();
+    await mode('points'); await noPetRenderer();
     assert.equal(await preference(page), null);
-    await Q.shot(page, 'ipad-companion-default');
-    await B.homeView(page, 'points'); await mode('points'); await noPetRenderer();
-    await metrics(page, 1024, 768, 1024, 768); await mode('points');
-    await metrics(page, 390, 844, 768, 1024); await mode('points');
+    await Q.shot(page, 'ipad-points-default');
+    await B.homeView(page, 'companion'); await mode('companion'); await companionRenderer();
+    await metrics(page, 1024, 768, 1024, 768); await mode('companion');
+    await metrics(page, 390, 844, 768, 1024); await mode('companion');
     assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 768, 1024, 768, 1024); await reload();
-    await mode('companion'); await companionRenderer();
+    await mode('points'); await noPetRenderer();
     await unchanged(before, marker, 'iPad default and temporary choice');
   });
 }
@@ -715,7 +715,7 @@ async function preferences() {
   await Q.login(other, email, Q.PASSWORD, familyId); await Q.ready(other, familyId); await Q.home(other);
   await check('The same family on another device has an independent local default', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('companion', other); assert.equal(await preference(other), null, 'the first device preference is not copied with the account');
+    await mode('points', other); assert.equal(await preference(other), null, 'the first device preference is not copied with the account');
     await B.homeView(other, 'points'); await saveDefault(other); assert.equal(await preference(other), 'points');
     await reload(other); await mode('points', other); await noPetRenderer(other);
     await reload(); await mode('companion'); assert.equal(await preference(page), 'companion');
