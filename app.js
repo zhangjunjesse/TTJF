@@ -2001,7 +2001,7 @@
     if (f.kind === 'behaviorPicker') return behaviorPickerContent();
     if (f.kind === 'farm' && Farm) return Farm.panel(f);
     if (f.kind === 'homeInbox') { title = homeInboxTitle(); f.openedRevision = revision; ui.inboxKey = homeInboxKey(); body = '<div id="home-inbox-body">' + homeInboxBody() + '</div>'; }
-    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: homeSummary(), categoryId: d.categoryId, icon: icon, button: button }); }
+    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: homeSummary(), categoryId: d.categoryId, behaviorKey: d.behaviorKey, icon: icon, button: button }); }
     else if (f.kind === 'records') { title = d.source === 'rewards' ? '兑换记录' : '积分记录'; body = recordsBody(); }
     else if (f.kind === 'recordDetail') { title = d.recordKind === 'points' ? '加分详情' : d.recordKind === 'purchase' ? '购买详情' : '兑换详情'; body = recordDetailBody(d); }
     else if (f.kind === 'awardCategory') {
@@ -2446,8 +2446,11 @@
       catch (e) { toast('浏览器无法更改本机首页'); return; }
       render(false); toast(saas ? '下次打开积分首页' : '下次打开时按窗口大小选择首页');
     }
-    else if (action === 'home-week' || action === 'home-all-categories' || action === 'home-category') {
-      openForm('homeWeek', action === 'home-category' ? { categoryId: id } : {});
+    else if (action === 'home-week' || action === 'home-all-categories' || action === 'home-category' || action === 'home-behavior') {
+      var weekScope = {};
+      if (action === 'home-category') weekScope.categoryId = id;
+      if (action === 'home-behavior') weekScope.behaviorKey = id;
+      openForm('homeWeek', weekScope, !!(ui.form && ui.form.kind === 'homeWeek'));
       ui.recordHomeReturn = true;
     }
     else if (action === 'home-inbox') openForm('homeInbox', {});
@@ -2583,8 +2586,10 @@
   document.addEventListener('cancel', function (event) { if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) cancelAwardPhotoInput(event.target); }, true);
   document.addEventListener('change', function (event) {
     if (event.target.id === 'home-week-filter' && ui.form && ui.form.kind === 'homeWeek') {
-      if (event.target.value) ui.form.data.categoryId = event.target.value.slice('category:'.length);
-      else delete ui.form.data.categoryId;
+      var filter = event.target.value;
+      delete ui.form.data.categoryId; delete ui.form.data.behaviorKey;
+      if (filter.indexOf('category:') === 0) ui.form.data.categoryId = filter.slice('category:'.length);
+      if (filter.indexOf('behavior:') === 0) ui.form.data.behaviorKey = filter.slice('behavior:'.length);
       render(false); return;
     }
     if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) { receiveAwardPhotoInput(event.target); return; }
