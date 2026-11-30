@@ -183,9 +183,9 @@ async function run() {
     });
     await Q.check('Custom award validation, save-as-template, record display and history use real persisted amounts', async () => {
       await Q.home(page); await click(page, a('add-points'));
-      const before = await sql(); await form({ name: '合成独立完成', points: 13, reason: '' }); await click(page, save);
+      const before = await sql(); await form({ name: '合成独立完成', points: 0, reason: '' }); await click(page, save);
       assert.equal((await ui(page)).auth, false); assert.deepEqual(await sql(), before);
-      await form({ reason: '独立完成今天的拼图' });
+      await form({ points: 13, reason: '独立完成今天的拼图' });
       await page.$eval('[name="saveAsTemplate"]', node => { node.checked = true; node.dispatchEvent(new Event('change', { bubbles: true })); });
       await authorize('custom award saves template'); assert.equal((await totals(page)).earned, 20);
       assert.ok((await state()).pointItems.some(item => item.name === '合成独立完成'));

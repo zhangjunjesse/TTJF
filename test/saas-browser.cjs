@@ -429,7 +429,7 @@ async function run() {
     await click(page, action('preferences')); await click(page, action('parent-config'));
     await type(page, '#editor-form [name="pin"]', PIN); await type(page, '#editor-form [name="confirmPin"]', PIN); await click(page, save);
     await page.waitForFunction(() => window.FamilyDemo.getUI().parentConfigured === true); await home(page);
-    await click(page, action('add-points')); await click(page, action('points-new'));
+    await B.homeView(page, 'points'); await click(page, action('add-points'));
     await type(page, '#editor-form [name="name"]', '合成真实核验加分'); await type(page, '#editor-form [name="points"]', 500); await type(page, '#editor-form [name="reason"]', '仅隔离数据库测试');
     await click(page, save); await B.confirmPoints(page); await page.waitForSelector('#parent-form [name="answer"]'); assert.equal((await totals(page)).earned, 0);
     await type(page, '#parent-form [name="answer"]', '000000'); await click(page, parentSubmit);
@@ -489,7 +489,7 @@ async function run() {
   });
   await check('Logout clears the old family/renderer/draft before a held200 callback and foreground ticks run', async () => {
     await switchFamily(page, familyA);
-    await click(page, action('add-points')); await click(page, action('points-new'));
+    await B.homeView(page, 'points'); await click(page, action('add-points'));
     await type(page, '#editor-form [name="name"]', 'OLD_ACCOUNT_DRAFT_MUST_DISAPPEAR'); await home(page);
     await page.evaluate(() => window.__qaTransport.arm({ path: '/api/state', status: 200, method: 'GET' }));
     await page.waitForFunction(() => window.__qaTransport.pending().length === 1, { timeout: 14000 });
@@ -497,7 +497,7 @@ async function run() {
     await page.evaluate(() => window.__qaTransport.release()); await B.delay(1100); await assertCleared(page, [childA, childB]);
     report.transport.push((await page.evaluate(() => window.__qaTransport.log)).at(-1)); await shot(page, 'logout-cleared-after-late-response');
     await login(page, ownerEmail, PASSWORD, familyA); await ready(page, familyA);
-    await click(page, action('add-points')); await click(page, action('points-new'));
+    await B.homeView(page, 'points'); await click(page, action('add-points'));
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '', 'Previous account draft must not return after login');
     await home(page);
   });
