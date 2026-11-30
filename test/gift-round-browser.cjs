@@ -1,7 +1,7 @@
 'use strict';
 
 // Short, isolated gift checks. Uses no real family or production service.
-// GIFT_ROUND_STAGE=baseline|final GIFT_ROUND_CASE=catalog|cancel|flow node test/gift-round-browser.cjs
+// GIFT_ROUND_CASE selects catalog, cancel, flow, celebration, direct, direct-trusted, direct-pending or direct-race.
 // GIFT_ROUND_SNAPSHOT=1 explicitly reuses a frozen frontend during parallel UI work.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,8 +11,9 @@ const ROOT = path.resolve(__dirname, '..');
 const stage = process.env.GIFT_ROUND_STAGE || 'baseline';
 const selected = process.env.GIFT_ROUND_CASE || 'catalog';
 const useSnapshot = process.env.GIFT_ROUND_SNAPSHOT === '1';
+const reducedMotion = process.env.GIFT_ROUND_REDUCED_MOTION === '1';
 assert.ok(['baseline', 'final'].includes(stage));
-assert.ok(['catalog', 'cancel', 'flow'].includes(selected));
+assert.ok(['catalog', 'cancel', 'flow', 'celebration', 'direct', 'direct-trusted', 'direct-pending', 'direct-race'].includes(selected));
 const STATIC_ROOT = path.join(ROOT, 'data', 'ui-home-visual', 'gift-round', 'final', 'static-root');
 const staticManifest = path.join(STATIC_ROOT, 'snapshot.json');
 if (useSnapshot && !fs.existsSync(staticManifest)) {
@@ -28,7 +29,8 @@ if (useSnapshot && !fs.existsSync(staticManifest)) {
   console.log('Frozen public static frontend: ' + STATIC_ROOT);
 }
 const SOURCE_ROOT = useSnapshot ? STATIC_ROOT : ROOT;
-const OUT = path.join(ROOT, 'data', 'ui-home-visual', 'gift-round', stage, selected);
+const outputRoot = process.env.TEST_ARTIFACT_DIR ? path.resolve(process.env.TEST_ARTIFACT_DIR) : path.join(ROOT, 'data', 'ui-home-visual', 'gift-round');
+const OUT = path.join(outputRoot, stage, selected + (reducedMotion ? '-reduced' : ''));
 fs.mkdirSync(OUT, { recursive: true });
 // Keep earlier evidence when a visual correction causes this short group to rerun.
 const previousFile = path.join(OUT, 'results.json');
@@ -46,7 +48,7 @@ const SAVE = '.sheet button.sheet-save[type="submit"][form="editor-form"]';
 const NOW = Date.parse('2026-11-23T12:30:00Z');
 const files = ['app.js', 'home-points.js', 'home-points.css', 'styles.css', 'farm-world.css', 'index.html', 'saas-client.js'];
 const hashes = (directory = SOURCE_ROOT) => Object.fromEntries(files.map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')]));
-const report = { stage, case: selected, command: 'GIFT_ROUND_STAGE=' + stage + ' GIFT_ROUND_CASE=' + selected + (useSnapshot ? ' GIFT_ROUND_SNAPSHOT=1' : '') + ' node test/gift-round-browser.cjs',
+const report = { stage, case: selected, reducedMotion, command: 'GIFT_ROUND_STAGE=' + stage + ' GIFT_ROUND_CASE=' + selected + (reducedMotion ? ' GIFT_ROUND_REDUCED_MOTION=1' : '') + (useSnapshot ? ' GIFT_ROUND_SNAPSHOT=1' : '') + ' node test/gift-round-browser.cjs',
   status: 'running', startedAt: new Date().toISOString(), viewport: { width: 390, height: 700 },
   isolation: 'Synthetic family in a fresh temporary SQLite file and ephemeral loopback SaaS; no real records or external mail.',
   boundary: '390x700 Chromium CSS content viewport; native phone/iPad/Safari and safe areas are not verified.',
@@ -67,6 +69,12 @@ async function shot(name) {
   report.screenshots.push({ name, file }); persist();
 }
 async function sql() { return (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [familyId])).rows[0]; }
+async function reloadHome() {
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => { const s = window.FamilySaas?.status(); return s && (s.ready || s.view === 'families'); });
+  if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
+  await Q.ready(page, familyId); await Q.home(page); await B.homeView(page, 'points');
+}
 async function fixtureAction(input, protectedAction = true) {
   const current = await env.api(page, '/api/state'); assert.equal(current.status, 200);
   const action = { ...input, id: 'gift-round-' + (++sequence) };
@@ -84,14 +92,36 @@ async function setup() {
   Q.phase('gift-round-' + stage + '-' + selected); progress('Creating isolated SaaS/SQLite fixture');
   env = await Q.initialize(useSnapshot ? { staticRoot: STATIC_ROOT } : undefined); env.clock(NOW);
   page = await env.newPage({ width: 390, height: 700, controlledClock: true }); Q.active(page); page.setDefaultTimeout(7000);
+  if (reducedMotion) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   report.browserVersion = await page.browser().version();
   const session = await page.createCDPSession();
   await session.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false, screenWidth: 390, screenHeight: 700 });
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await Q.registerAndVerify(page, 'gift-round-' + Q.RUN + '@example.test');
   familyId = await Q.createFamily(page, '合成视觉核对家庭', '小宝');
+  if (selected === 'catalog' && stage === 'final') await Q.check('A new family can open the first gift editor from the empty catalog', async () => {
+    const before = await sql();
+    await click(page, a('jump-rewards'));
+    assert.match(await page.$eval('.sheet-body', node => node.innerText), /还没有礼品/);
+    assert.equal(await page.$('.sheet-body ' + a('redeem')), null);
+    await shot('00-empty-catalog');
+    await click(page, '.sheet-body ' + a('reward-new'));
+    await page.waitForSelector('#editor-form [name="name"]', { visible: true });
+    await Q.home(page);
+    assert.deepEqual(await sql(), before);
+  });
   await fixtureAction({ type: 'parent.setup', method: 'pin', pin: PIN, confirmPin: PIN }, false);
   progress('Synthetic account, family and parent PIN ready');
+  const pencil = { id: 'gift-round-pencil', name: '彩色铅笔', points: 8, category: 'daily', enabled: true, icon: 'pencil' };
+  if (selected === 'catalog' && stage === 'final') await Q.check('Disabled gifts stay out of the picker and can be managed', async () => {
+    await fixtureAction({ type: 'reward.save', reward: { ...pencil, enabled: false } });
+    await reloadHome(); await click(page, a('jump-rewards'));
+    assert.match(await page.$eval('.sheet-body', node => node.innerText), /还没有启用的礼品/);
+    assert.equal(await page.$(a('redeem', pencil.id)), null);
+    await click(page, '.sheet-body ' + a('reward-list'));
+    assert.match(await page.$eval(a('reward-edit', pencil.id), node => node.innerText), /已停用/);
+    await Q.home(page);
+  });
   const habits = [['阅读十分钟', '安静读完了一本故事书'], ['整理书包', '主动把学习用品放整齐'], ['按时起床', '闹钟响后自己起床'], ['主动分享', '把喜欢的玩具分享给朋友']];
   for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'pointItem.save', item: { id: 'visual-habit-' + i, name: habits[i][0], reason: habits[i][1], points: 2, enabled: true } });
   for (let days = 5; days >= 1; days--) {
@@ -100,13 +130,10 @@ async function setup() {
   }
   env.clock(NOW);
   for (let i = 0; i < habits.length; i++) await fixtureAction({ type: 'points.add', itemId: 'visual-habit-' + i, reason: habits[i][1], at: new Date(NOW - (3 - i) * 3600000).toISOString() });
-  await fixtureAction({ type: 'reward.save', reward: { id: 'gift-round-pencil', name: '彩色铅笔', points: 8, category: 'daily', enabled: true, icon: 'pencil' } });
+  await fixtureAction({ type: 'reward.save', reward: pencil });
   await fixtureAction({ type: 'reward.save', reward: { id: 'gift-round-book', name: '故事绘本', points: 20, category: 'daily', enabled: true, icon: 'pencil' } });
   progress('Synthetic habits, history and two gift prices saved');
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => { const s = window.FamilySaas?.status(); return s && (s.ready || s.view === 'families'); });
-  if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-  await Q.ready(page, familyId); await Q.home(page); await B.homeView(page, 'points');
+  await reloadHome();
   assert.deepEqual(M.totals(await Q.snapshot(page)), { earned: 13, spent: 0, available: 13 });
   report.seed = { childName: '小宝', totals: { earned: 13, spent: 0, available: 13 }, historyCount: 9, habits: habits.map(row => row[0]), rewards: [{ id: 'gift-round-pencil', name: '彩色铅笔', points: 8 }, { id: 'gift-round-book', name: '故事绘本', points: 20 }] };
   if (stage === 'final') {
@@ -179,6 +206,10 @@ async function catalog() {
     report.unaffordable = await page.$eval('.sheet', node => node.innerText);
     assert.equal(await page.$eval(SAVE, node => node.disabled), true);
     assert.match(report.unaffordable, /20/); assert.match(report.unaffordable, /13/);
+    if (stage === 'final') {
+      assert.match(report.unaffordable, /还差\s*7\s*分/);
+      assert.equal(await page.$eval(a('gift-redeem-now'), node => node.disabled), true);
+    }
     await checkPageEdge('unaffordable-detail', 'request');
     await shot('03-unaffordable');
     await click(page, '.sheet-header ' + a('form-close'));
@@ -193,9 +224,16 @@ async function catalog() {
     await click(page, '.sheet-header ' + a('form-close'));
     await checkPageEdge('back-from-affordable', 'rewards');
     if (stage === 'final') {
+      await click(page, a('reward-filter', 'weekend'));
+      assert.match(await page.$eval('.sheet-body', node => node.innerText), /这个类别还没有礼品/);
+      await click(page, '.gift-empty ' + a('reward-filter', 'all'));
+      await page.waitForSelector(a('redeem', 'gift-round-pencil'), { visible: true });
+      await click(page, a('reward-filter', 'weekend'));
       await click(page, '.sheet-header ' + a('form-close'));
       const restoredEdge = await checkPageEdge('home-restored', null);
       for (const source of ['theme', 'html', 'body']) assert.deepEqual(restoredEdge[source], homeEdge[source], source + ' returns to its original home color');
+      await openCatalog();
+      assert.ok(await Q.visible(page, a('redeem', 'gift-round-pencil')), 'Opening the catalog from home again shows all enabled gifts');
       report.checks.push('Phone theme-color, html and body stay opaque and match the header/backdrop composite through catalog, both details and return; bottom sheets preserve the upper home; closing restores the original home colors');
     }
     assert.deepEqual(await sql(), before, 'Catalog and cancelled detail leave SQLite unchanged');
@@ -248,9 +286,97 @@ async function cancel() {
     progress('Same-catalog one-click cancellation and deliberate resubmission passed');
   });
 }
+async function observeGiftFeedback() {
+  await page.evaluate(() => {
+    const notice = document.getElementById('toast');
+    const feedback = window.__giftFeedback = { appearances: 0, animations: [] };
+    new MutationObserver(mutations => {
+      for (const change of mutations) for (const node of change.addedNodes) {
+        if (node.nodeType === 1 && node.matches('.gift-receipt-mark')) feedback.appearances++;
+      }
+    }).observe(notice, { childList: true });
+    notice.addEventListener('animationstart', event => feedback.animations.push(event.animationName));
+  });
+}
+async function direct() {
+  const giftId = 'gift-round-pencil', trusted = selected === 'direct-trusted', matching = selected === 'direct-pending';
+  if (trusted) {
+    const device = await env.api(page, '/api/parent/device', 'POST', { enabled: true, credential: PIN });
+    assert.equal(device.status, 200); assert.equal(device.body.enabled, true);
+    await fixtureAction({ type: 'reward.save', reward: { id: 'gift-stickers', name: '贴纸', points: 2, category: 'daily', enabled: true } });
+    await fixtureAction({ type: 'redemption.request', rewardId: 'gift-stickers' }, false);
+  } else if (matching) await fixtureAction({ type: 'redemption.request', rewardId: giftId }, false);
+  await reloadHome(); await openCatalog(); await observeGiftFeedback();
+  const before = await sql(), marker = env.calls.length;
+  await Q.check('Parents redeem directly from the gift detail with the configured authorization', async () => {
+    await click(page, a('redeem', giftId));
+    assert.equal(await page.$eval('.sheet-footer .primary', node => node.innerText), '家长直接兑换');
+    assert.match(await page.$eval(SAVE, node => node.innerText), matching ? /已提交申请/ : /提交申请/);
+    await shot('01-direct-gift'); await click(page, a('gift-redeem-now'));
+    const parent = await page.waitForSelector('#parent-form', { visible: true });
+    assert.match(await parent.evaluate(node => node.innerText), /彩色铅笔/);
+    assert.match(await parent.evaluate(node => node.innerText), /兑换后剩\s*5\s*分/);
+    if (trusted) {
+      await page.waitForFunction(() => FamilyDemo.getUI().authPhase === 'confirm');
+      assert.equal(await page.$('#parent-form [name="answer"]'), null);
+      assert.match(await page.$eval(Q.parentSubmit, node => node.innerText), /确认兑换/);
+    } else {
+      const answer = '#parent-form [name="answer"]';
+      await page.waitForSelector(answer, { visible: true });
+      await B.fill(page, answer, '111111'); await click(page, Q.parentSubmit);
+      await page.waitForSelector('#parent-error:not([hidden])', { visible: true });
+      await B.fill(page, answer, PIN);
+    }
+    assert.deepEqual(await sql(), before, 'Opening and reviewing a direct gift has no ledger effects');
+    assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+    await shot('02-direct-authorization'); await B.click(page, Q.parentSubmit, { clickCount: 2 });
+    await page.waitForSelector('#toast.gift-receipt', { visible: true });
+    const after = await sql(), record = after.state.redemptions[0];
+    assert.equal(after.revision, before.revision + 1);
+    assert.deepEqual(M.totals(after.state), { earned: 13, spent: 8, available: 5 });
+    assert.equal(after.state.redemptions.length, 1); assert.equal(record.rewardId, giftId);
+    if (matching) {
+      assert.equal(after.state.requests.length, 1); assert.equal(after.state.requests[0].status, 'approved');
+      assert.equal(after.state.requests[0].redemptionId, record.id);
+    } else assert.deepEqual(after.state.requests, before.state.requests, 'Direct redemption preserves other pending gifts and creates no application');
+    const calls = env.calls.slice(marker);
+    assert.deepEqual(calls.filter(call => call.path === '/api/action').map(call => call.action.type), [matching ? 'redemption.approve' : 'reward.redeem']);
+    assert.equal(calls.some(call => call.path === '/api/parent/challenge'), !trusted);
+    report.receiptText = await page.$eval('#toast', node => node.innerText);
+    assert.match(report.receiptText, /彩色铅笔/); assert.match(report.receiptText, /扣\s*8\s*分，剩\s*5\s*分/);
+    assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 1);
+    await shot('03-direct-receipt'); await reloadHome();
+    assert.equal(await page.$('#toast.gift-receipt'), null); assert.deepEqual(await sql(), after);
+    assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), 5);
+    report.finalTotals = M.totals(after.state);
+    progress('One direct confirmation and one debit survived refresh; request states matched the chosen gift');
+  });
+}
+async function directRace() {
+  await Q.check('An approval settled by another parent cannot become a second direct debit', async () => {
+    await fixtureAction({ type: 'points.add', name: '额外积分', points: 8 });
+    await fixtureAction({ type: 'redemption.request', rewardId: 'gift-round-pencil' }, false);
+    await reloadHome(); await openCatalog(); await observeGiftFeedback();
+    await click(page, a('redeem', 'gift-round-pencil')); await click(page, a('gift-redeem-now'));
+    const answer = '#parent-form [name="answer"]';
+    await page.waitForSelector(answer, { visible: true });
+    const requestId = (await sql()).state.requests.find(row => row.status === 'pending').id;
+    await fixtureAction({ type: 'redemption.approve', requestId, expectedPoints: 8 });
+    const committed = await sql();
+    assert.equal(M.totals(committed.state).available, 13, 'A second purchase would still be affordable');
+    await B.fill(page, answer, PIN); await click(page, Q.parentSubmit);
+    await page.waitForFunction(() => !FamilyDemo.getUI().auth);
+    assert.match(await page.$eval('.sheet-body', node => node.innerText), /申请已更新/);
+    assert.equal(await page.$(a('gift-redeem-now')), null);
+    assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0);
+    assert.deepEqual(await sql(), committed); assert.equal(committed.state.redemptions.length, 1);
+  });
+}
 async function flow() {
-  await Q.check('One gift request and parent-approved debit survive a lost success response', async () => {
+  const dropResponse = selected === 'flow';
+  await Q.check(dropResponse ? 'One gift request and parent-approved debit survive a lost success response' : 'One approved gift produces an accessible receipt and a single celebration', async () => {
     await openCatalog();
+    if (stage === 'final') await observeGiftFeedback();
     const before = await sql(), marker = env.calls.length;
     await click(page, a('redeem', 'gift-round-pencil')); await click(page, SAVE); await Q.settled(page);
     const requested = await sql();
@@ -260,9 +386,16 @@ async function flow() {
     const requestId = requested.state.requests.find(row => row.status === 'pending').id;
     await click(page, a('redemption-approve', requestId)); await shot('06-parent-review');
     await click(page, SAVE); await page.waitForSelector('#parent-form [name="answer"]', { visible: true });
+    if (stage === 'final') {
+      await B.fill(page, '#parent-form [name="answer"]', '111111');
+      await click(page, Q.parentSubmit);
+      await page.waitForSelector('#parent-error:not([hidden])', { visible: true });
+      assert.deepEqual(M.totals((await sql()).state), M.totals(before.state));
+      assert.equal(await page.evaluate(() => window.__giftFeedback.appearances), 0, 'Request and unsuccessful verification show no celebration');
+    }
     await B.fill(page, '#parent-form [name="answer"]', PIN);
     await shot('07-parent-pin');
-    await page.evaluate(() => {
+    if (dropResponse) await page.evaluate(() => {
       const nativeSend = XMLHttpRequest.prototype.send; let armed = true;
       XMLHttpRequest.prototype.send = function () {
         if (armed && this.__qaPath === '/api/action') {
@@ -278,12 +411,12 @@ async function flow() {
     await B.click(page, Q.parentSubmit, { clickCount: 2 });
     await page.waitForFunction(() => { const s = window.FamilyDemo.getUI(); return !s.auth && !s.pending; });
     await Q.settled(page);
-    assert.equal(await page.evaluate(() => window.__giftLostResponse), true, 'Success response is genuinely discarded after server commit');
+    if (dropResponse) assert.equal(await page.evaluate(() => window.__giftLostResponse), true, 'Success response is genuinely discarded after server commit');
     const after = await sql();
     assert.deepEqual(M.totals(after.state), { earned: 13, spent: 8, available: 5 });
     assert.equal(after.state.redemptions.filter(row => row.rewardId === 'gift-round-pencil').length, 1);
     assert.equal(after.state.requests.find(row => row.id === requestId).status, 'approved');
-    assert.deepEqual(await Q.snapshot(page), after.state, 'Retry reconciliation loads the authoritative persisted state');
+    assert.deepEqual(await Q.snapshot(page), after.state, 'The family sees the committed ledger');
     const actions = env.calls.slice(marker).filter(call => call.path === '/api/action' && call.action);
     report.operations = actions.map(call => call.action);
     assert.equal(actions.filter(call => call.action.type === 'redemption.request').length, 1);
@@ -292,7 +425,28 @@ async function flow() {
     assert.match(report.receiptText, /彩色铅笔/);
     assert.match(report.receiptText, /扣\s*8\s*分/);
     assert.match(report.receiptText, /剩\s*5\s*分/);
+    if (stage === 'final') {
+      if (!reducedMotion) await page.waitForFunction(() => window.__giftFeedback.animations.length > 0);
+      const receipt = await page.$eval('#toast', node => ({ role: node.getAttribute('role'), pointer: getComputedStyle(node).pointerEvents,
+        finiteMotion: Array.from(node.querySelectorAll('svg')).every(mark => getComputedStyle(mark).animationIterationCount === '1' && parseFloat(getComputedStyle(mark).animationDuration) <= 1),
+        animations: Array.from(node.querySelectorAll('svg')).map(mark => getComputedStyle(mark).animationName) }));
+      assert.equal(receipt.role, 'status'); assert.equal(receipt.pointer, 'none'); assert.ok(receipt.finiteMotion);
+      assert.equal(receipt.animations.some(name => name !== 'none'), !reducedMotion);
+      report.receipt = receipt;
+    }
     await shot('08-final-receipt');
+    if (stage === 'final') {
+      const first = await page.evaluate(() => window.__giftFeedback);
+      assert.equal(first.appearances, 1);
+      const approval = actions.find(call => call.action.type === 'redemption.approve').action;
+      const replay = await env.api(page, '/api/action', 'POST', { revision: requested.revision,
+        action: { type: approval.type, id: approval.id, requestId, expectedPoints: 8, note: '' } });
+      assert.equal(replay.status, 200); assert.deepEqual(await sql(), after, 'An exact replay keeps the ledger unchanged');
+      await click(page, a('rewards-history'));
+      assert.equal((await Q.ui(page)).form, 'records', 'History opens while the gift is still on screen');
+      await Q.home(page); await openCatalog();
+      assert.deepEqual(await page.evaluate(() => window.__giftFeedback), first, 'Redraws, navigation and replay keep the same celebration');
+    }
     await page.waitForFunction(() => !document.getElementById('toast')?.textContent.trim(), { timeout: 6000 });
     await openCatalog(); await click(page, a('rewards-history'));
     const recordText = await page.$eval('.record-list', node => node.innerText);
@@ -303,13 +457,14 @@ async function flow() {
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), 5);
     await shot('10-home-after-debit');
     report.finalTotals = M.totals(after.state); report.finalState = after.state;
-    report.checks.push('Request keeps balance 13; parent double-submit approves and debits exactly 8 once; discarded success response reconciles without duplicate operation; one receipt in history; home keeps 13 earned / 5 available');
-    progress('Approval, one debit, lost-response reconciliation and receipt passed');
+    report.checks.push('Request keeps balance 13; parent double-submit approves and debits exactly 8 once; one receipt in history; home keeps 13 earned / 5 available');
+    if (dropResponse) report.checks.push('A discarded success response reconciles against the committed gift');
+    progress(dropResponse ? 'Recovered approval and one receipt confirmed' : 'Approved gift, one debit and one receipt confirmed');
   });
 }
 persist();
 Q.execute(async () => {
-  await setup(); await ({ catalog, cancel, flow })[selected]();
+  await setup(); await ({ catalog, cancel, flow, celebration: flow, direct, 'direct-trusted': direct, 'direct-pending': direct, 'direct-race': directRace })[selected]();
   assert.deepEqual(Q.report.pageErrors, []); report.checks.push('No uncaught browser errors');
   report.finalSourceHashes = hashes(); report.sourceStable = JSON.stringify(report.sourceHashes) === JSON.stringify(report.finalSourceHashes);
   report.finalLiveSourceHashes = hashes(ROOT);
