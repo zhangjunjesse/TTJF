@@ -623,7 +623,7 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
 }
 .home-gallery.gallery-focused .interaction-home { grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: "companion"; }
 .gallery-focused .credit-card, .gallery-focused .home-behaviors { display: none; }
-.interaction-home > .points-trend { grid-area: behaviors; min-width: 0; min-height: 0; overflow: auto; }
+.interaction-home > .companion-trend { grid-area: behaviors; align-self: start; min-width: 0; padding: 5px 12px; }
 .gallery-focused .interaction-home > .points-trend { display: none; }
 .gallery-landscape .pet-home-card { grid-template: auto minmax(0, 1fr) / minmax(0, 6fr) minmax(270px, 4fr); }
 .gallery-landscape .pet-home-heading, .gallery-landscape .pet-home-stage { grid-column: 1; }

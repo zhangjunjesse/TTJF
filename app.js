@@ -1416,13 +1416,16 @@
     }
     return ui.summary;
   }
+  function companionTrendLink(summary) {
+    return '<section class="points-trend companion-trend" aria-label="最近七天"><div class="trend-heading"><div><h2>近 7 天</h2><p>记了 ' + summary.count + ' 次加分，共 ' + summary.earned + ' 分</p></div>' + button('home-view', '查看趋势' + icon('chevron'), 'trend-more companion-trend-link', 'points', '查看积分首页的分类趋势') + '</div></section>';
+  }
   function pointsPage() {
     var t = M.totals(state), wide = homeWide(); ui.homeWide = wide;
     var homeOptions = { state: state, summary: homeSummary(), icon: icon, button: button };
     if (ui.homeMode === 'points') {
       return window.FamilyHomePoints.render(homeOptions);
     }
-    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + window.FamilyHomePoints.categoryTrend(homeOptions) + '</section>';
+    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + companionTrendLink(homeOptions.summary) + '</section>';
   }
   function pickerData() {
     var f = ui.form, query = (f.data.query || '').trim().toLowerCase(), all = rankedItems(), items = all.filter(function (p) { return !query || (p.name + ' ' + (p.reason || '')).toLowerCase().indexOf(query) >= 0; });
@@ -2368,7 +2371,9 @@
       if (ui.homeMode === id) return;
       var switchFocus = focusKey(element);
       ui.homeMode = id; render(true);
-      if (switchFocus) restorePlayFocus(switchFocus);
+      var trendHeading = element && element.classList.contains('companion-trend-link') && document.querySelector('.points-trend h2');
+      if (trendHeading) { trendHeading.tabIndex = -1; trendHeading.focus(); trendHeading.scrollIntoView({ block: 'center' }); }
+      else if (switchFocus) restorePlayFocus(switchFocus);
     }
     else if (action === 'home-default' && ui.form && ui.form.kind === 'preferences') {
       try { localStorage.setItem(homePreferenceKey, ui.homeMode); }
