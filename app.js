@@ -31,7 +31,7 @@
   }
   function initialHomeMode() {
     var compact = window.innerWidth < 700 || window.innerHeight < 520;
-    return savedHomeMode() || (compact ? 'points' : 'companion');
+    return savedHomeMode() || (saas || compact ? 'points' : 'companion');
   }
   function freshUI() { return { view: 'points', day: 0, reminderMode: 'near', filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
   var ui = freshUI();
@@ -1389,12 +1389,12 @@
     return ui.summary;
   }
   function pointsPage() {
-    var t = M.totals(state), wide = homeWide(), all = rankedItems(), items = all.slice(0, homeItemLimit()); ui.homeWide = wide; ui.homeItemLimit = homeItemLimit();
+    var t = M.totals(state), wide = homeWide(); ui.homeWide = wide;
+    var homeOptions = { state: state, summary: homeSummary(), icon: icon, button: button };
     if (ui.homeMode === 'points') {
-      return window.FamilyHomePoints.render({ state: state, summary: homeSummary(), items: items, allCount: all.length, icon: icon, button: button });
+      return window.FamilyHomePoints.render(homeOptions);
     }
-    var labels = window.FamilyHomePoints.templateCategoryLabels(state);
-    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + '<section class="frequent-behaviors home-behaviors"><div class="home-behavior-heading"><h2>棒棒哒</h2>' + button('all-behaviors', '全部行为 <small>' + all.length + '</small>' + icon('chevron'), 'text-button', '', '选择全部' + all.length + '个启用行为') + '</div><div class="home-behavior-buttons count-' + items.length + '">' + (items.length ? items.map(function (p, i) { return behaviorTile(p, i, 'home-behavior', labels[p.id]); }).join('') : button('all-behaviors', icon('edit') + '<span>设置常用行为</span>', 'empty-behaviors')) + '</div></section></section>';
+    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + window.FamilyHomePoints.categoryTrend(homeOptions) + '</section>';
   }
   function pickerData() {
     var f = ui.form, query = (f.data.query || '').trim().toLowerCase(), all = rankedItems(), items = all.filter(function (p) { return !query || (p.name + ' ' + (p.reason || '')).toLowerCase().indexOf(query) >= 0; });
@@ -1636,14 +1636,14 @@
   function preferencesBody() {
     var speech = !!(window.SpeechRecognition || window.webkitSpeechRecognition), wake = navigator.wakeLock && navigator.wakeLock.request;
     var existingCapabilities = document.querySelector('.sheet[data-form-kind="preferences"] .preferences-capabilities'), capabilitiesOpen = existingCapabilities && existingCapabilities.open;
-    var defaultMode = savedHomeMode(), defaultNote = defaultMode ? '当前默认：' + homeLabels[defaultMode] : '按窗口大小自动选择';
+    var defaultMode = savedHomeMode(), defaultNote = defaultMode ? '当前默认：' + homeLabels[defaultMode] : (saas ? '默认打开积分首页' : '按窗口大小自动选择');
     var parentNote = meta.parent.configured === false ? '未设置' : meta.parent.configured == null ? '待确认' : meta.parent.method === 'math' ? '算术题' : 'PIN';
     var displayNote = ui.wakePending ? (ui.display ? '正在关闭' : '申请中') : (!wake && !ui.display ? '不支持' : '');
     var family = (saas ? menuRow('saas-account', '账号与家庭', SaaS.identity().family.name, 'people') : '') +
       menuRow('family-settings', '家庭设置', state.childName, 'settings') +
       menuRow('parent-config', '家长验证', parentNote, 'lock', { inline: true });
     var device = menuRow('home-default', '默认首页', defaultNote, 'home', { value: '设为' + homeLabels[ui.homeMode], label: '将「' + homeLabels[ui.homeMode] + '」设为本机默认首页，' + defaultNote }) +
-      (defaultMode ? menuRow('home-auto', '恢复自动选择首页', '下次按窗口大小选择', 'repeat') : '') +
+      (defaultMode ? menuRow('home-auto', '恢复默认首页', saas ? '下次打开积分首页' : '下次按窗口大小选择', 'repeat') : '') +
       menuRow('sound', '提醒声音', '', 'sound', { checked: !!ui.sound, label: '提醒声音' }) +
       menuRow('display', '屏幕常亮', displayNote, 'screen', { inline: true, checked: wake || ui.display ? !!ui.display : undefined, busy: !!ui.wakePending, chevron: false, label: displayNote ? '屏幕常亮，' + displayNote : '屏幕常亮' });
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', meta.assistant.formOnly ? '新建常用行为已接入 AI' : assistantLabel('general')]], 'capability-values') + '</details>';
@@ -2308,7 +2308,7 @@
     else if (action === 'home-auto' && ui.form && ui.form.kind === 'preferences') {
       try { localStorage.removeItem(homePreferenceKey); }
       catch (e) { toast('浏览器无法更改本机首页'); return; }
-      render(false); toast('下次打开时按窗口大小选择首页');
+      render(false); toast(saas ? '下次打开积分首页' : '下次打开时按窗口大小选择首页');
     }
     else if (action === 'home-week') openForm('homeWeek', {});
     else if (action === 'home-inbox') openForm('homeInbox', {});
@@ -2514,7 +2514,7 @@
       gallery.classList.toggle('gallery-focused', width < 700 || height <= 620);
       gallery.classList.toggle('gallery-landscape', width >= 480 && width > height && height <= 620);
     }
-    if (state && ui.view === 'points' && (ui.homeWide !== homeWide() || ui.homeItemLimit !== homeItemLimit()) && !ui.form && !ui.auth) render(false);
+    if (state && ui.view === 'points' && ui.homeWide !== homeWide() && !ui.form && !ui.auth) render(false);
     if (ui.form && ui.form.kind === 'behaviorPicker') updatePicker();
   }
   function resizeViewport() {
