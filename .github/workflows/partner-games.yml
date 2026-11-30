@@ -1,0 +1,53 @@
+name: Partner game flows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  partner:
+    name: Operator and family browser flows
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Publish a game and keep playing past the readiness timeout
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: catalog
+      - name: Open a new family's yard for the first time
+        run: npm run test:partner-game:browser
+        env:
+          PARTNER_GAME_CASE: first-yard
+      - name: Recover from an unavailable game
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: unavailable-game
+      - name: Keep an expired preview from publishing
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: expired-preview
+      - name: Clear the operator session on a storage logout notification
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-storage
+      - name: Clear the operator session on a broadcast logout notification
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-broadcast
+      - name: Clear operator data while rechecking permissions
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-recheck
+      - name: Recheck a reactivated preview without interrupting ordinary play
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-preview-focus

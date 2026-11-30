@@ -98,8 +98,9 @@ async function setup() {
   page.setDefaultTimeout(7000);
   await page.evaluateOnNewDocument(() => { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; });
   progress('Creating isolated SaaS fixture');
-  await Q.registerAndVerify(page, EMAIL);
-  familyId = await Q.createFamily(page, '合成界面核对-' + CASE, CHILD);
+  const headers = await Q.signInFixture(page, EMAIL);
+  familyId = await Q.fixtureFamily(headers, '合成界面核对-' + CASE, CHILD);
+  await page.goto(env.origin, { waitUntil: 'domcontentloaded' }); await Q.ready(page, familyId);
   await fixtureAction({ type: 'parent.setup', method: 'pin', pin: PIN, confirmPin: PIN }, false);
   await fixtureAction({ type: 'pointItem.save', item: { id: 'ui-common', name: '合成常用行为', points: 5, reason: '主动整理桌面', enabled: true } });
   if (CASE === 'picker') {
@@ -127,7 +128,7 @@ async function setup() {
     return state && (state.ready || state.view === 'families');
   });
   if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-  await Q.ready(page, familyId); await Q.home(page);
+  await Q.ready(page, familyId); await Q.pointsHome(page);
   progress('Fixture ready');
 }
 async function openHomeAward() {
@@ -156,6 +157,9 @@ async function submitHomeAward(marker, before, options = {}) {
 }
 async function review(marker, before) {
   await click(page, save);
+  return assertReview(marker, before);
+}
+async function assertReview(marker, before) {
   assert.equal((await ui(page)).authPhase, 'confirm');
   assert.ok(await page.$('.points-confirm-dialog[role="dialog"][aria-modal="true"]'));
   assert.equal(await page.$('#parent-form [name="answer"]'), null);
@@ -217,10 +221,9 @@ async function award() {
     assert.deepEqual(recent(marker, '/api/parent/verify'), []); assert.deepEqual(await sql(), before);
     await Q.shot(page, 'award-draft-restored'); progress('Returned to the editable award after cancelling verification');
   });
-  await Q.check('The companion award keeps its review, requires a valid PIN and presents one wallet celebration after a double submit', async () => {
+  await Q.check('An edited home award requires a valid PIN and presents one wallet celebration after a double submit', async () => {
     const before = await sql(), marker = env.calls.length;
-    await Q.home(page); await B.homeView(page, 'companion');
-    await click(page, a('add-points')); await click(page, a('points-new'));
+    await Q.pointsHome(page); await openCustom({points:7});
     await page.evaluate(() => {
       const complete = window.FamilyFarmUI.complete;
       window.__uiCompletedActions = [];
@@ -229,25 +232,19 @@ async function award() {
         return complete.apply(this, arguments);
       };
     });
-    await B.fillForm(page, { points: 7 }); await review(marker, before); await confirm({ double: true });
+    await submitHomeAward(marker, before, { clickCount: 2 });
     assert.deepEqual(await sql(), before);
     await finish('000000');
     await page.waitForFunction(() => { const error = document.querySelector('#parent-error'); return error && !error.hidden; });
     assert.deepEqual(await sql(), before); assert.equal(recent(marker, '/api/action').length, 0);
     assert.deepEqual(await page.evaluate(() => window.__uiCompletedActions), [], 'wrong PIN triggers no success presentation');
     await click(page, '.sheet-footer ' + a('parent-cancel'));
-    await review(env.calls.length, before); await confirm(); await Q.shot(page, 'parent-pin'); await finish(PIN, true);
+    await submitHomeAward(env.calls.length, before); await Q.shot(page, 'parent-pin'); await finish(PIN, true);
     assert.equal(await page.evaluate(() => window.__uiCompletedActions.filter(action => action.type === 'points.add').length), 1);
-    await page.waitForFunction(() => {
-      const renderer = window.FamilyFarmUI.diagnostics().renderer;
-      return renderer && renderer.credit && renderer.credit.success === true;
-    }, { timeout: 7000, polling: 'raf' });
-    const success = await page.evaluate(() => {
-      const art = document.querySelector('[data-credit-scene]');
-      return { credit: window.FamilyFarmUI.diagnostics().renderer.credit, imageReady: !!art && !!art.src && art.naturalWidth > 0 };
-    });
-    assert.equal(success.imageReady, true, 'successful award has a real rendered wallet frame');
-    Q.report.creditSuccess = success; await Q.shot(page, 'award-success-credit');
+    await page.waitForSelector('#toast.points-receipt', { visible: true });
+    assert.match(await page.$eval('#toast.points-receipt', node => node.textContent), /合成核对行为.*\+7 分/);
+    assert.equal(await page.$eval('[data-testid="available-points"]', node => node.textContent), '7');
+    await Q.shot(page, 'award-success-receipt');
     const after = await sql();
     assert.equal(M.totals(after.state).earned, M.totals(before.state).earned + 7);
     assert.equal(after.state.points.filter(row => row.name === '合成核对行为' && row.points === 7).length, 1);
@@ -256,11 +253,11 @@ async function award() {
     assert.equal(recent(marker, '/api/parent/challenge').length, 2);
     assert.deepEqual(await snapshot(page), after.state); progress('PIN, cancellation and single committed write verified');
   });
-  await Q.check('Choosing a common behavior still requires the same non-writing review', async () => {
+  await Q.check('An edited common behavior shows its own name and reason before PIN verification', async () => {
     await Q.home(page); const before = await sql(), marker = env.calls.length;
     await click(page, a('add-points')); await click(page, a('choose-point', 'ui-common'));
-    const text = await review(marker, before); assert.match(text, /合成常用行为/); assert.match(text, /主动整理桌面/);
-    await confirm({ keyboard: true }); assert.deepEqual(await sql(), before);
+    const text = await submitHomeAward(marker, before); assert.match(text, /合成常用行为/); assert.match(text, /主动整理桌面/);
+    assert.deepEqual(await sql(), before);
     await click(page, '.sheet-footer ' + a('parent-cancel')); assert.deepEqual(await sql(), before);
   });
 }
@@ -287,43 +284,50 @@ async function picker() {
     assert.deepEqual(await sql(), before); assert.deepEqual(recent(marker, '/api/parent/challenge'), []);
     await Q.home(page);
   });
-  await Q.check('A dense phone picker restores its page capacity after a one-result search and keeps every behavior reachable', async () => {
-    const before = await sql(), marker = env.calls.length;
-    await B.homeView(page, 'companion'); await click(page, a('add-points')); await click(page, a('picker-search'));
-    const custom = '.behavior-picker-body ' + a('points-new');
-    const customTarget = await B.metrics(page, custom);
-    assert.ok(customTarget.length === 1 && customTarget[0].width >= 48 && customTarget[0].height >= 48 && customTarget[0].inViewport && customTarget[0].reachable,
-      'The labeled custom award remains a 48px target without scrolling');
-    const initial = (await ui(page)).picker;
-    assert.equal(initial.total, 32); assert.ok(initial.pages > 1 && initial.pageSize > 2);
-    const gridHeight = () => page.$eval('.picker-grid', node => node.getBoundingClientRect().height);
-    const denseHeight = await gridHeight();
-    await Q.shot(page, 'picker-dense');
-    await Q.type(page, '#behavior-search', '练习08');
-    await page.waitForFunction(() => window.FamilyDemo.getUI().picker.total === 1);
-    assert.equal((await ui(page)).picker.items[0].id, 'ui-picker-8');
-    const singleHeight = await gridHeight();
-    assert.ok(singleHeight < denseHeight, 'A one-result grid fits its actual content');
-    await Q.shot(page, 'picker-one-result');
-    await click(page, '.picker-search ' + a('picker-clear'));
-    const restored = (await ui(page)).picker;
-    assert.equal(restored.total, 32); assert.equal(restored.pageSize, initial.pageSize);
-    assert.equal(restored.pages, initial.pages); assert.equal(restored.page, 0);
-    const restoredHeight = await gridHeight();
-    assert.ok(Math.abs(restoredHeight - denseHeight) < 1, 'Clearing search restores the dense grid height');
-    await Q.shot(page, 'picker-cleared');
-    const seen = [];
-    for (let pageIndex = 0; pageIndex < restored.pages; pageIndex++) {
-      const current = (await ui(page)).picker;
-      assert.equal(current.page, pageIndex);
-      seen.push(...current.items.map(item => item.id));
-      if (pageIndex + 1 < restored.pages) await click(page, a('picker-next'), { scroll: false });
-    }
-    assert.equal(seen.length, 32); assert.equal(new Set(seen).size, 32);
-    assert.deepEqual(seen.slice().sort(), before.state.pointItems.map(item => item.id).sort());
-    assert.deepEqual(await sql(), before); assert.deepEqual(recent(marker, '/api/action'), []);
-    Q.report.pickerCapacity = { initial, restored, denseHeight, singleHeight, restoredHeight, seen };
-    progress('Dense search, clearing and all-page reachability verified without writes');
+  await Q.check('The legacy companion phone picker restores its page capacity after a one-result search and keeps every behavior reachable', async () => {
+    const seeded = await sql();
+    const legacy = await B.createEnvironment(page.browser(), { state:seeded.state });
+    try {
+      const page = await legacy.newPage({width:390, height:844});
+      await legacy.load(page);
+      const before = (await legacy.api('/api/state')).body;
+      await B.homeView(page, 'companion'); await click(page, a('add-points')); await click(page, a('picker-search'));
+      const custom = '.behavior-picker-body ' + a('points-new');
+      const customTarget = await B.metrics(page, custom);
+      assert.ok(customTarget.length === 1 && customTarget[0].width >= 48 && customTarget[0].height >= 48 && customTarget[0].inViewport && customTarget[0].reachable,
+        'The labeled custom award remains a 48px target without scrolling');
+      const initial = (await ui(page)).picker;
+      assert.equal(initial.total, 32); assert.ok(initial.pages > 1 && initial.pageSize > 2);
+      const gridHeight = () => page.$eval('.picker-grid', node => node.getBoundingClientRect().height);
+      const denseHeight = await gridHeight();
+      await Q.shot(page, 'picker-dense');
+      await Q.type(page, '#behavior-search', '练习08');
+      await page.waitForFunction(() => window.FamilyDemo.getUI().picker.total === 1);
+      assert.equal((await ui(page)).picker.items[0].id, 'ui-picker-8');
+      const singleHeight = await gridHeight();
+      assert.ok(singleHeight < denseHeight, 'A one-result grid fits its actual content');
+      await Q.shot(page, 'picker-one-result');
+      await click(page, '.picker-search ' + a('picker-clear'));
+      const restored = (await ui(page)).picker;
+      assert.equal(restored.total, 32); assert.equal(restored.pageSize, initial.pageSize);
+      assert.equal(restored.pages, initial.pages); assert.equal(restored.page, 0);
+      const restoredHeight = await gridHeight();
+      assert.ok(Math.abs(restoredHeight - denseHeight) < 1, 'Clearing search restores the dense grid height');
+      await Q.shot(page, 'picker-cleared');
+      const seen = [];
+      for (let pageIndex = 0; pageIndex < restored.pages; pageIndex++) {
+        const current = (await ui(page)).picker;
+        assert.equal(current.page, pageIndex);
+        seen.push(...current.items.map(item => item.id));
+        if (pageIndex + 1 < restored.pages) await click(page, a('picker-next'), { scroll: false });
+      }
+      assert.equal(seen.length, 32); assert.equal(new Set(seen).size, 32);
+      assert.deepEqual(seen.slice().sort(), before.state.pointItems.map(item => item.id).sort());
+      assert.deepEqual((await legacy.api('/api/state')).body.state, before.state);
+      assert.equal(legacy.requests.some(row => row.path === '/api/action'), false);
+      Q.report.pickerCapacity = { initial, restored, denseHeight, singleHeight, restoredHeight, seen };
+      progress('Dense search, clearing and all-page reachability verified without writes');
+    } finally { await legacy.close(); }
   });
 }
 async function template() {
@@ -413,7 +417,7 @@ async function templateDelete() {
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => { const s = window.FamilySaas.status(); return s.ready || s.view === 'families'; });
     if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-    await Q.ready(page, familyId); await Q.home(page); assert.deepEqual(await snapshot(page), after.state);
+    await Q.ready(page, familyId); await Q.pointsHome(page); assert.deepEqual(await snapshot(page), after.state);
     assert.equal(await page.$eval('[data-testid="earned-points"]', node => Number(node.textContent)), 5);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), 5);
     await openHomeAward(); assert.equal(await page.$(a('choose-point', 'ui-common')), null);
@@ -564,16 +568,14 @@ async function retry() {
 }
 async function balance() {
   async function wallet(earned, available) {
-    await Q.home(page);
-    await B.homeView(page, 'companion');
+    await Q.pointsHome(page);
     assert.equal(await page.$eval('[data-testid="earned-points"]', node => Number(node.textContent)), earned);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => Number(node.textContent)), available);
-    assert.match(await page.$eval('.credit-score', node => node.getAttribute('aria-label')), new RegExp('历史总积分' + earned + '，可兑换积分' + available));
-    assert.equal(await page.$eval(a('add-points'), node => node.textContent.trim()), '立即加分');
+    assert.match(await page.$eval('.points-wallet ' + a('records'), node => node.getAttribute('aria-label')), new RegExp('历史总积分' + earned + '，可兑换积分' + available));
+    assert.equal(await page.$eval(a('add-points'), node => node.textContent.trim()), '加分');
   }
   await Q.check('An optional blank reason saves once with a template, survives reload, and has an honest empty-history label', async () => {
     await wallet(0, 0);
-    await B.homeView(page, 'points');
     const before = await sql(), marker = env.calls.length;
     await openCustom({ name: '合成喂猫', points: 20, reason: '' });
     await click(page, '#editor-form [name="saveAsTemplate"]');
@@ -608,7 +610,7 @@ async function balance() {
     assert.match(row, /合成喂猫/); assert.match(row, /未填写原因/); assert.doesNotMatch(row, /礼品/);
     await Q.shot(page, 'empty-reason-ledger');
   });
-  await Q.check('Redeeming the full balance lowers only redeemable points; historical growth and the Three.js treasury remain', async () => {
+  await Q.check('Redeeming the full balance lowers only redeemable points and preserves the historical award', async () => {
     await wallet(20, 20);
     await click(page, a('jump-rewards')); await click(page, a('redeem', 'ui-gift')); await click(page, save); await Q.settled(page);
     await Q.home(page); await click(page, a('jump-rewards'));
@@ -617,7 +619,7 @@ async function balance() {
     await page.waitForSelector('#parent-form [name="answer"]'); await finish();
     await wallet(20, 0);
     assert.deepEqual(M.totals((await sql()).state), { earned: 20, spent: 20, available: 0 });
-    await page.waitForFunction(() => { const image = document.querySelector('[data-credit-scene]'); return image && image.complete && image.naturalWidth > 0; });
+    assert.match(await page.$eval('.points-recent-list', node => node.textContent), /合成喂猫/);
     await Q.shot(page, 'historical-total-after-full-redemption');
     await click(page, a('add-points')); await click(page, a('choose-point', 'ui-common')); await B.fillForm(page, { reason: '' });
     await review(env.calls.length, await sql()); await confirm(); await finish();

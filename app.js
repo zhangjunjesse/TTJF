@@ -5,6 +5,7 @@
   var DRAFT = 'little-steps-drafts-v03', PRIVATE = 'little-steps-parent-private-v03', SOUND = 'ttjf-saas-device-sound-v1';
   var saas = window.__TTJF_SAAS__ === true, SaaS = window.FamilySaas;
   var chat = saas ? window.FamilyAssistantPanel : null;
+  var PartnerGame = saas ? window.FamilyPartnerGame : null;
   var AwardPhotos = saas ? window.FamilyAwardPhotos : null, awardPhotoDrafts = {}, awardPhotoSelection = null;
   var local = !saas && (location.protocol === 'file:' || window.__FAMILY_OFFLINE__ === true), state = null, revision = 0, connected = false, serverReached = false;
   var syncBusy = false, pending = false, retryTx = null, submittedAwards = {}, setupTx = null, parentRevision = -1, recognition = null, toastTimer, wakeLock = null;
@@ -194,6 +195,7 @@
     if (wakeLock) { var oldLock = wakeLock; wakeLock = null; try { var release = oldLock.release(); if (release && release.catch) release.catch(function () {}); } catch (e) {} }
     ['complete', 'points', 'redeem'].forEach(function (name) { var audio = document.getElementById('sound-' + name); if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) {} } });
     if (Farm) Farm.dispose();
+    if (PartnerGame) PartnerGame.dispose();
     if (window.FamilyWorldUI) window.FamilyWorldUI.reset();
     state = null; revision = 0; parentRevision = -1; connected = false; serverReached = false;
     syncBusy = false; pending = false; retryTx = null; submittedAwards = {}; setupTx = null; privateConfig = null; drafts = {}; awardPhotoDrafts = {}; reminderSound = '';
@@ -503,8 +505,9 @@
   function play(name) { if (!scopeReady() || !ui.sound) return; var a = document.getElementById('sound-' + name); if (a) { a.currentTime = 0; var p = a.play(); if (p && p.catch) p.catch(function () {}); } }
   function syncLabel() { return local ? '本机' : connected ? '共享 · 已连接' : serverReached ? '共享 · 连接中断' : '共享 · 连接中'; }
   function farmIsVisible() {
-    return ui.view === 'points' && !ui.auth && (ui.form ? ui.form.kind === 'farm' : ui.homeMode === 'companion');
+    return !ui.auth && (ui.form ? ui.form.kind === 'farm' : !saas && ui.view === 'points' && ui.homeMode === 'companion');
   }
+  function partnerIsVisible() { return saas && ui.view === 'points' && ui.homeMode === 'companion' && !ui.form && !ui.auth; }
   function updateConnectionStatus() { var status = document.getElementById('sync-status'), badge = document.getElementById('connection-state'); if (status) status.textContent = syncLabel(); if (badge) badge.textContent = local || connected ? '' : serverReached ? '连接中断' : '连接中'; refreshPetControls(); refreshPetPurchase(); if (Farm && farmIsVisible()) Farm.tick(); }
   function acceptParent(parent, atRevision) {
     if (!parent || typeof parent.configured !== 'boolean' || typeof atRevision !== 'number' || atRevision < parentRevision) return false;
@@ -1568,11 +1571,13 @@
     return '<section class="points-trend companion-trend" aria-label="最近七天"><div class="trend-heading"><div><h2>近 7 天</h2><p>记了 ' + summary.count + ' 次加分，共 ' + summary.earned + ' 分</p></div>' + button('home-view', '查看趋势' + icon('chevron'), 'trend-more companion-trend-link', 'points', '查看积分首页的分类趋势') + '</div></section>';
   }
   function pointsPage() {
-    var t = M.totals(state), wide = homeWide(); ui.homeWide = wide;
+    var wide = homeWide(); ui.homeWide = wide;
+    if (saas && ui.homeMode === 'companion') return PartnerGame ? PartnerGame.page() : '<section class="partner-game-page" data-home-mode="companion" aria-label="伙伴游戏"><p role="status">游戏没有加载完成，请刷新页面重试。</p></section>';
     var homeOptions = { state: state, summary: homeSummary(), icon: icon, button: button };
     if (ui.homeMode === 'points') {
       return window.FamilyHomePoints.render(homeOptions);
     }
+    var t = M.totals(state);
     return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + companionTrendLink(homeOptions.summary) + '</section>';
   }
   function pickerData() {
@@ -1885,6 +1890,7 @@
     var displayNote = ui.wakePending ? (ui.display ? '正在关闭' : '申请中') : (!wake && !ui.display ? '不支持' : '');
     var family = (saas ? menuRow('saas-account', '账号与家庭', SaaS.identity().family.name, 'people') : '') +
       menuRow('family-settings', '家庭设置', state.childName, 'settings') +
+      (saas ? menuRow('pet-hub', '伙伴档案', currentPet().name + ' · 成长与设置', 'heart') : '') +
       menuRow('parent-config', '家长验证', parentNote, 'lock', { inline: true });
     var device = menuRow('home-default', '默认首页', defaultNote, 'home', { value: '设为' + homeLabels[ui.homeMode], label: '将「' + homeLabels[ui.homeMode] + '」设为本机默认首页，' + defaultNote }) +
       (defaultMode ? menuRow('home-auto', '恢复默认首页', saas ? '下次打开积分首页' : '下次按窗口大小选择', 'repeat') : '') +
@@ -2079,17 +2085,27 @@
     if (tab === 'explore') return tabs + note + '<div class="pet-scene-list">' + status.scenes.map(function (scene) { return '<div class="pet-scene-card ' + (scene.unlocked ? 'unlocked' : 'locked') + '"><span class="scene-badge">' + icon(scene.unlocked ? 'star' : 'lock') + '</span><div><h3>' + esc(scene.name) + '</h3><small>' + scene.threshold + '里程 · ' + (scene.unlocked ? '已收藏' : '未到达') + '</small></div></div>'; }).join('') + '</div>';
     return tabs + note + '<div class="pet-supplies">' + status.catalog.map(function (item) { return '<div class="pet-supply-card" data-item-id="' + item.id + '"><span class="pet-item-art" aria-hidden="true">' + itemArt(item.id) + '</span><div><h3>' + esc(item.name) + '</h3><p>库存 ' + status.inventory[item.id] + ' 件</p></div>' + (status.inventory[item.id] > 0 ? careButton(item, status, 'inventory', true) : '<small>已用完</small>') + '</div>'; }).join('') + '</div>';
   }
+  function petHubCare(status) {
+    if (!saas) return button('pet-home', '照料伙伴', 'btn primary full');
+    if (Farm && Farm.companionTools) return Farm.companionTools();
+    return button('pet-touch', '摸摸', 'btn outline') + '<div class="companion-interactions" aria-label="照料">' + careButtons(status) + '</div>';
+  }
   function petHubBody(f) {
     var status = playStatus(), tab = f.data.tab || 'bag'; ui.petTab = tab;
-    if (status && status.farmMode) return petArchiveBody(status, f);
-    var tabs = '<div class="pet-tabs" aria-label="伙伴">' + [['bag', '背包'], ['supply', '补给'], ['explore', '探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
+    var yard = saas && status ? '<div class="menu-group legacy-farm-entry">' + menuRow('farm-open',
+      status.farmMode ? '旧小院档案' : '我的小院', status.farmMode ? '田地、收成与布置' : '免费开启，领取第一块田', 'archive') + '</div>' : '';
+    if (status && status.farmMode) {
+      var archive = yard + petArchiveBody(status, f);
+      return archive + (saas && f.data.tab === 'bag' ? petHubCare(status) : '');
+    }
+    var tabs = yard + '<div class="pet-tabs" aria-label="伙伴">' + [['bag', '背包'], ['supply', '补给'], ['explore', '探索收藏']].map(function (o) { return button('pet-tab', o[1], 'mode-tab ' + (tab === o[0] ? 'active' : ''), o[0]); }).join('') + '</div>';
     if (!status) return tabs + empty('未连接');
     f.openedRevision = revision;
     var summary = '<div class="pet-resource-summary"><strong>今日共享免费 ' + status.freeRemaining + ' / ' + status.freeLimit + ' 次</strong><span>探索里程 ' + status.exploration + '</span><small>' + (local ? '本机日期 · ' : '家庭日 · ') + esc(status.familyDay) + '</small></div>' + (!local && !connected ? '<p class="availability-note">连接中断 · 未同步</p>' : '');
     if (tab === 'explore') {
       return tabs + summary + petDailyMarks(status) + (status.nextUnlock ? facts([['下一站', status.nextUnlock.name], ['所差里程', status.nextUnlock.remaining]], 'pet-next-goal') : '<p class="status-line">收藏完成 · 6 / 6</p>') + '<div class="pet-scene-list">' + status.scenes.map(function (scene, i) { return '<div class="pet-scene-card ' + (scene.unlocked ? 'unlocked' : 'locked') + '" data-scene-id="' + scene.id + '"><span class="scene-badge" aria-hidden="true">' + icon(scene.unlocked ? ['heart', 'leaf', 'spark', 'sun', 'star', 'mountain', 'star'][i] : 'lock') + '</span><div><h3>' + esc(scene.name) + '</h3><small>' + scene.threshold + '里程 · ' + (scene.unlocked ? (i ? '已收藏' : '已解锁') : '还差' + Math.max(0, scene.threshold - status.exploration)) + '</small></div><button type="button" class="btn outline" data-action="pet-scene" data-id="' + scene.id + '"' + (!scene.unlocked || scene.id === status.sceneId || (!local && !connected) ? ' disabled' : '') + '>' + (scene.id === status.sceneId ? '当前' : scene.unlocked ? '前往' : '未解锁') + '</button></div>'; }).join('') + '</div>';
     }
-    return tabs + summary + (tab === 'bag' ? petDailyMarks(status) : '') + '<div class="pet-supplies">' + status.catalog.map(function (item) { return '<div class="pet-supply-card" data-item-id="' + item.id + '"><span class="pet-item-art" aria-hidden="true">' + itemArt(item.id) + '</span><div><h3>' + esc(item.name) + '</h3><p>' + careName(item.care) + ' · 库存 ' + status.inventory[item.id] + ' 件</p>' + (tab === 'supply' ? '<small>' + item.points + '积分 / 件</small>' : '') + '</div>' + (tab === 'bag' && status.inventory[item.id] > 0 ? careButton(item, status, 'inventory', true) : button('pet-buy', tab === 'supply' ? '购买' : '补给', 'btn outline', item.id, '购买' + item.name)) + '</div>'; }).join('') + '</div>' + (tab === 'bag' ? button('pet-home', '照料伙伴', 'btn primary full') : '');
+    return tabs + summary + (tab === 'bag' ? petDailyMarks(status) : '') + '<div class="pet-supplies">' + status.catalog.map(function (item) { return '<div class="pet-supply-card" data-item-id="' + item.id + '"><span class="pet-item-art" aria-hidden="true">' + itemArt(item.id) + '</span><div><h3>' + esc(item.name) + '</h3><p>' + careName(item.care) + ' · 库存 ' + status.inventory[item.id] + ' 件</p>' + (tab === 'supply' ? '<small>' + item.points + '积分 / 件</small>' : '') + '</div>' + (tab === 'bag' && status.inventory[item.id] > 0 ? careButton(item, status, 'inventory', true) : button('pet-buy', tab === 'supply' ? '购买' : '补给', 'btn outline', item.id, '购买' + item.name)) + '</div>'; }).join('') + '</div>' + (tab === 'bag' ? petHubCare(status) : '');
   }
   function petPurchaseMath(f) {
     var status = playStatus(), item = status && find(status.catalog, f.data.itemId), quantity = Number(f.data.quantity), t = M.totals(state), valid = item && isFinite(quantity) && quantity >= 1 && quantity <= 10 && quantity === Math.floor(quantity), cost = valid ? quantity * item.points : 0;
@@ -2142,7 +2158,7 @@
     else if (f.kind === 'preferences') { title = '设置'; body = preferencesBody(); }
     else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = button('reward-list', icon('edit'), 'icon-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'petGrowth') { title = '成长足迹'; body = growthBody(); }
-    else if (f.kind === 'petHub') { title = '伙伴'; body = petHubBody(f); actions = button('pet-growth', icon('spark'), 'icon-button', '', '成长足迹') + button('pet-config', icon('settings'), 'icon-button', '', '伙伴设置'); }
+    else if (f.kind === 'petHub') { title = saas ? '伙伴档案' : '伙伴'; body = petHubBody(f); actions = button('pet-growth', icon('spark'), 'icon-button', '', '成长足迹') + button('pet-config', icon('settings'), 'icon-button', '', '伙伴设置'); }
     else if (f.kind === 'petBuy') {
       var supplyStatus = playStatus(), supplyItem = supplyStatus && find(supplyStatus.catalog, d.itemId);
       title = '购买补给'; submit = supplyItem ? '确认购买' : '';
@@ -2423,11 +2439,20 @@
     var optionsScroll = oldOptions && oldOptions.scrollTop;
     var homeRefresh = !reset && ui.view === 'points' && !oldSheet && !ui.form && !ui.auth && old && old.querySelector && old.querySelector('[data-home-mode="' + ui.homeMode + '"]'), homeKey = homeRefresh ? focusKey(document.activeElement) : null;
     var homeReturn = !reset && ui.view === 'points' && oldSheet && !ui.form && !ui.auth && ui.recordHomeReturn;
+    var showsGame = partnerIsVisible(), gameRefresh = showsGame && !oldSheet && old && old.querySelector && old.querySelector('[data-partner-game]');
     var selection = sameSheet && document.activeElement && typeof document.activeElement.selectionStart === 'number' ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     document.body.className = 'view-' + ui.view + (ui.form || ui.auth ? ' sheet-open' : '') + (ui.display ? ' display-mode' : '');
     if (Farm) Farm.beforeRender();
-    var shell = '<div class="app-shell"' + (ui.form || ui.auth ? ' aria-hidden="true"' : '') + '>' + header() + '<div id="reminder-slot">' + (ui.view === 'points' ? '' : reminderBanner()) + '</div><main id="main" class="app-main" tabindex="-1">' + (ui.view === 'points' ? pointsPage() : reminderPage()) + '</main>' + navigation() + '</div>';
-    renderApp(shell, ui.auth ? parentContent() : ui.form ? editorContent() : '', oldSheet);
+    if (PartnerGame) PartnerGame.beforeRender(showsGame);
+    if (gameRefresh) {
+      // Family updates can redraw the header and navigation without restarting the game.
+      ui.homeWide = homeWide();
+      document.querySelector('.app-header').outerHTML = header();
+      document.querySelector('.bottom-nav').outerHTML = navigation();
+    } else {
+      var shell = '<div class="app-shell"' + (ui.form || ui.auth ? ' aria-hidden="true"' : '') + '>' + header() + '<div id="reminder-slot">' + (ui.view === 'points' ? '' : reminderBanner()) + '</div><main id="main" class="app-main" tabindex="-1">' + (ui.view === 'points' ? pointsPage() : reminderPage()) + '</main>' + navigation() + '</div>';
+      renderApp(shell, ui.auth ? parentContent() : ui.form ? editorContent() : '', oldSheet);
+    }
     var main = document.getElementById('main');
     if (main) {
       var gallery = ui.view === 'points' && main.querySelector && main.querySelector('.pet-home-card.is-previewing');
@@ -2461,10 +2486,11 @@
     if (window.FamilyWorldUI) {
       var scenePet = currentPet();
       if (ui.form && ui.form.kind === 'petConfig') scenePet = { kind: ui.form.data.kind || scenePet.kind, name: scenePet.name };
-      window.FamilyWorldUI.business({ view: ui.view, kind: ui.form && ui.form.kind, auth: !!ui.auth, ledgerPage: (ui.view === 'reminders' || ui.homeMode === 'points') && isAppPage(), farm: Farm && Farm.status(), pet: scenePet, growth: growthInfo() });
+      window.FamilyWorldUI.business({ view: ui.view, kind: ui.form && ui.form.kind, auth: !!ui.auth, gamePage: showsGame, ledgerPage: (ui.view === 'reminders' || ui.homeMode === 'points') && isAppPage(), farm: Farm && Farm.status(), pet: scenePet, growth: growthInfo() });
       if (ui.form && ui.form.kind === 'behaviorPicker') updatePicker();
     }
     if (Farm && showsFarm) Farm.afterRender();
+    if (PartnerGame && showsGame) PartnerGame.afterRender();
     syncThemeColor();
   }
   function makeAction(f, v) {
@@ -2879,11 +2905,17 @@
       context: function () { if (!scopeReady()) return { ready: false, state: null, local: false, connected: false }; return { ready: true, state: state, earnedPoints: M.totals(state).earned, availablePoints: M.totals(state).available, now: farmClock(), familyDay: saas || local ? today() : familyDay || today(), pet: currentPet(), growth: growthInfo(), petMessage: ui.petMessage, reducedMotion: reducedMotion(), local: local, connected: connected, pending: pending, retry: retryTx, form: ui.form, auth: ui.auth, view: ui.view, feedback: ui.homeFeedback }; },
       icon: icon, render: function () { render(false); }, act: beginAction,
       open: function (data, replace) { openForm('farm', data, false, replace); },
-      home: function () { rememberDraft(); discardOpenAwardPhotos(); ui.form = null; ui.stack = []; ui.view = 'points'; render(false); restorePlayFocus({ tag: 'BUTTON', type: 'button', id: '', name: '', action: 'farm-open', dataId: '' }); },
+      home: function () {
+        rememberDraft(); discardOpenAwardPhotos(); ui.form = null; ui.stack = []; ui.view = 'points';
+        if (saas) ui.homeMode = 'points';
+        render(false);
+        restorePlayFocus({ tag: 'BUTTON', type: 'button', id: '', name: '', action: saas ? 'home-view' : 'farm-open', dataId: saas ? 'points' : '' });
+      },
       sheet: function (title, sub, body, actions) { return sheet(title, sub, body, false, actions); },
       toast: toast, petPlay: function (kind) { if (['feed', 'wash', 'train'].indexOf(kind) >= 0 && !pending && !ui.careBusy) reactPet(kind); }, touchPet: touchPet,
       retry: function () { if (retryTx && retryTx.uncertain && /^farm\./.test(retryTx.action.type) && !pending && (local || connected)) submitTransaction(retryTx); }
     });
+  if (PartnerGame) PartnerGame.setup({ active: partnerIsVisible, capture: scopeToken, current: scopeCurrent, request: request });
   if (saas) {
     fitViewport();
     if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, enter: function (result, saved) { if (!setSnapshot(result)) { SaaS.recheck(); return; } lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta(); if (saved) restoreFamily(saved); else { discardAvatar(); render(false); } } });

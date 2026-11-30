@@ -154,9 +154,9 @@ async function launcherFlow(page, env, device, open) {
   await Q.check(device + ': centered assistant and both navigation tabs remain reachable in points, companion and reminders', async () => {
     await B.homeView(page, 'points'); await launcherLayout(page, 'points-home');
     await Q.shot(page, device + '-points-entry');
-    await B.homeView(page, 'companion'); await launcherLayout(page, 'companion-home');
+    await B.homeView(page, 'companion'); await Q.emptyPartnerHome(page); await launcherLayout(page, 'companion-home');
     await Q.shot(page, device + '-companion-entry');
-    await click(page, action('nav', 'reminders'), {scroll:false});
+    await page.focus(action('nav', 'reminders')); await page.keyboard.press('Enter');
     await page.waitForFunction(() => FamilyDemo.getUI().view === 'reminders');
     await launcherLayout(page, 'reminders'); await Q.shot(page, device + '-reminders-entry');
     await click(page, action('nav', 'points'), {scroll:false});
@@ -846,16 +846,22 @@ async function run() {
     return;
   }
   if (device !== 'phone') {
-    await Q.check(device === 'tablet' ? 'iPad-sized home keeps the companion visible beside the assistant' : 'landscape keyboard leaves the chat composer and send button tappable', async () => {
-      if (device === 'tablet') await click(page, action('home-view', 'companion'));
+    await Q.check(device === 'tablet' ? 'iPad-sized home keeps the empty partner page visible beside the assistant' : 'landscape keyboard leaves the chat composer and send button tappable', async () => {
+      let before;
+      if (device === 'tablet') {
+        await B.homeView(page, 'companion'); await Q.emptyPartnerHome(page); before = await ledger();
+      }
       await open();
       if (device === 'tablet') {
         const bounds = await page.$eval('#family-assistant-panel', el => ({x:el.getBoundingClientRect().left,width:el.offsetWidth}));
         assert.ok(bounds.x >= size.width / 2 && bounds.width >= 320);
-        const pet = await page.$eval('#main .pet-home-stage, #main .companion-scene', node => {
+        const message = await page.$eval('#main [data-partner-message]', node => {
           const rect = node.getBoundingClientRect(); return {right:rect.right,width:rect.width};
         });
-        assert.ok(pet.width > 180 && pet.right <= bounds.x, 'the full companion stage remains beside the open drawer');
+        assert.ok(message.width > 0 && message.right <= bounds.x, 'the empty catalog message is visible beside the open drawer');
+        await page.focus('#assistant-chat-input'); await page.keyboard.type('看看积分');
+        assert.equal(await page.$eval('#assistant-chat-input', node => node.value), '看看积分');
+        await B.reachable(page, '#assistant-chat-input'); await B.reachable(page, '#assistant-chat-send');
       } else {
         await page.focus('#assistant-chat-input');
         await page.evaluate(() => {
@@ -870,6 +876,12 @@ async function run() {
         });
       }
       await Q.shot(page, device + '-assistant');
+      if (device === 'tablet') {
+        await click(page, 'button' + selector('close'));
+        await page.waitForFunction(() => !FamilyAssistantPanel.getState().open && document.activeElement.matches('.assistant-launcher'));
+        await Q.emptyPartnerHome(page);
+        assert.deepEqual(await ledger(), before, 'opening the assistant and typing a draft leave the ledger unchanged');
+      }
       assert.deepEqual(Q.report.pageErrors, []);
     });
     return;

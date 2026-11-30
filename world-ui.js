@@ -47,10 +47,11 @@
     'family-settings': 'family', 'rename-family': 'family', 'transfer-owner': 'family', 'leave-family': 'family',
     'delete-family': 'family', members: 'family', confirm: 'family', password: 'authorization', 'delete-account': 'authorization'
   };
-  function businessRoute(view, kind, auth) {
+  function businessRoute(view, kind, auth, gamePage) {
     if (auth) return 'authorization';
     if (kind === 'farm') return 'farm';
     if (kind) return formPlaces[kind] || 'settings';
+    if (gamePage) return 'game';
     return view === 'reminders' ? 'reminders' : 'farm';
   }
   // This is an anonymous illustration, never a fabricated family balance or saved state.
@@ -114,9 +115,9 @@
   function show(next, value, context) {
     route = next; document.body.setAttribute('data-world-route', route);
     document.body.setAttribute('data-world-context', context);
-    document.body.setAttribute('data-world-layout', value.ledgerPage ? 'page' : 'scene');
+    document.body.setAttribute('data-world-layout', value.ledgerPage || value.gamePage ? 'page' : 'scene');
     // Ledger sheets keep their real home behind them. The farm owns its own renderer.
-    if (route === 'farm' || value.ledgerPage) { reset(); return; }
+    if (route === 'farm' || route === 'game' || value.ledgerPage) { reset(); return; }
     ensureStage(); stage.hidden = false; projection = value;
     var copy = places[route];
     stage.querySelector('.world-eyebrow').textContent = copy[2];
@@ -130,7 +131,7 @@
     if (stage) { stage.hidden = true; surface.textContent = ''; }
   }
   root.FamilyWorldUI = {
-    business: function (options) { waitingForSession = false; show(businessRoute(options.view, options.kind, options.auth), options, 'business'); },
+    business: function (options) { waitingForSession = false; show(businessRoute(options.view, options.kind, options.auth, options.gamePage), options, 'business'); },
     account: function (view) { waitingForSession = view === 'checking' || view === 'loading-family'; show(accountPlaces[view] || 'welcome', publicProjection(), 'account'); },
     loadScene: loadScene,
     reset: reset,

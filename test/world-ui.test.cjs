@@ -117,6 +117,22 @@ test('in-place ledger authorization keeps the ledger visible without loading a s
   assert.equal(f.controllers.length, 0, 'a late editor scene cannot cover the review');
 });
 
+test('the dedicated partner game releases decorative WebGL and cannot be covered by a late station load', () => {
+  const f = fixture({ lazy: true });
+  f.api.business(business('petHub'));
+  assert.equal(f.scripts.length, 1);
+  f.api.business(business(null, { gamePage: true }));
+  assert.equal(f.api.diagnostics().route, 'game');
+  assert.equal(f.body.getAttribute('data-world-layout'), 'page');
+  assert.equal(f.api.diagnostics().visible, false);
+  f.window.FamilyFarmScene = f.scene; f.scripts[0].onload();
+  assert.equal(f.controllers.length, 0);
+  f.api.business(business('petHub')); const controller = f.controllers[0];
+  f.api.business(business(null, { gamePage: true }));
+  assert.equal(controller.disposed, true);
+  assert.equal(f.api.diagnostics().renderer, null);
+});
+
 test('app pages and their approvals open without a scenery download while the companion market still mounts', () => {
   const f = fixture({ lazy: true });
   for (const [kind, auth, route] of [['behaviorPicker', false, 'points'], ['pointItem', true, 'authorization'], ['preferences', false, 'settings'], ['homeInbox', false, 'reminders'], ['homeWeek', false, 'history'], ['rewards', false, 'rewards'], ['request', false, 'rewards'], ['approve', false, 'rewards'], ['approve', true, 'authorization'], ['records', false, 'history']]) {

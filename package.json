@@ -40,6 +40,10 @@
     "test:ui:keyboard": "node test/mobile-keyboard-browser.cjs",
     "test:ui:flows": "node test/ui-refinements-browser.cjs",
     "test:ui:credit": "node test/farm-credit-browser.cjs",
+    "posttest": "node --test test/partner-game-ui.test.cjs",
+    "test:partner-game:browser": "node test/partner-game-browser.cjs",
+    "posttest:saas": "node --test --test-concurrency=1 test/partner-games.test.cjs test/saas-partner-games.test.cjs test/saas-partner-operator.test.cjs",
+    "test:partner-game:operator": "node test/partner-operator-browser.cjs",
     "test:pet-home:browser": "node test/pet-home-browser.cjs"
   },
   "engines": {
