@@ -67,6 +67,49 @@ test('family chat uses the saved template choice and reads behavior and category
   assert.equal((await H.request(f.server,'GET','/api/state',undefined,owner)).body.revision,revision);
 });
 
+test('family chat recommends an existing category and creates a requested category with the confirmed award', async t => {
+  const local = createAssistantService({ apiKey: '', chatEnabled: false });
+  const f = await H.fixture(t, { assistantService: local });
+  const owner = await H.family(f, await H.register(f, 'meal-habits@example.test'));
+  await H.setup(f, owner, 'math');
+  const { generation } = (await read(f, owner)).body;
+  const state = async () => (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.state;
+  async function draft(text) {
+    const response = await turn(f, owner, generation, text);
+    assert.equal(response.status, 200);
+    assert.ok(response.body.draft, text + ' ' + JSON.stringify(response.body.messages.at(-1).result));
+    return response.body.draft;
+  }
+  async function confirm(proposal) {
+    const body = command(proposal);
+    const saved = await H.request(f.server, 'POST', '/api/action', { ...body, grant: await grant(f, owner, body) }, owner);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    return saved.body.state;
+  }
+  const meal = await draft('吃饭很快加5分');
+  assert.equal(meal.result.action.payload.categoryId, 'habits');
+  assert.equal((await state()).points.length, 0);
+  const first = await confirm(meal);
+  assert.deepEqual(first.points.map(row => [row.name, row.points, row.categoryId]), [['吃饭很快', 5, 'habits']]);
+  assert.equal((await read(f, owner)).body.messages.at(-1).result.receipt.record.categoryName, '生活习惯');
+
+  const requested = await draft('给收好餐具加5分，归到餐桌礼仪');
+  assert.equal(requested.result.suggestedCategoryName, '餐桌礼仪');
+  assert.equal(requested.result.action.payload.newCategoryName, undefined);
+  assert.deepEqual(await state(), first);
+  const both = await draft('新建这个分类');
+  assert.equal(both.result.action.payload.newCategoryName, '餐桌礼仪');
+  const second = await confirm(both);
+  const table = second.pointCategories.filter(row => row.name === '餐桌礼仪');
+  assert.equal(table.length, 1);
+  assert.ok(second.points.some(row => row.name === '收好餐具' && row.points === 5 && row.categoryId === table[0].id));
+  const separate = await draft('创建积分分类『亲子时光』');
+  assert.equal(separate.result.action.type, 'pointCategory.save');
+  const third = await confirm(separate);
+  assert.ok(third.pointCategories.some(row => row.name === '亲子时光'));
+  assert.deepEqual(third.points, second.points);
+});
+
 test('assistant context accepts omitted, legacy string and object values as JSON, with normalized retries scoped to the account and family', async t => {
   const calls = []; let fail = false;
   const f = await H.fixture(t, { assistantService: adapter(async (text, _state, _now, options) => {
