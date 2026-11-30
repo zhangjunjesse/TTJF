@@ -2268,7 +2268,9 @@
     var chatOpen = chat && chat.isOpen();
     if (!ui.homeMode) ui.homeMode = initialHomeMode();
     var old = document.getElementById('main'), scroll = old ? old.scrollTop : 0;
-    var oldSheet = document.querySelector('.sheet'), oldBody = document.querySelector('.sheet-body'), oldKind = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-form-kind') : '', oldAuthPhase = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-auth-phase') : '', nextKind = (ui.auth ? 'parent:' : '') + (ui.form ? ui.form.kind : ''), sameSheet = !!oldSheet && oldKind === nextKind, key = sameSheet ? focusKey(document.activeElement) : ui.form && ui.form.focusKey, sheetScroll = sameSheet && oldBody ? oldBody.scrollTop : ui.form && ui.form.scrollTop || 0;
+    var oldSheet = document.querySelector('.sheet'), oldBody = document.querySelector('.sheet-body'), oldKind = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-form-kind') : '', oldAuthPhase = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-auth-phase') : '', nextKind = (ui.auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '');
+    var sameSheet = !!oldSheet && oldKind === nextKind && (nextKind !== 'homeWeek' || oldSheet.getAttribute('data-week-depth') === String(ui.stack.length));
+    var key = sameSheet ? focusKey(document.activeElement) : ui.form && ui.form.focusKey, sheetScroll = sameSheet && oldBody ? oldBody.scrollTop : ui.form && ui.form.scrollTop || 0;
     var weekView = nextKind === 'homeWeek' ? sameSheet ? homeWeekView(oldSheet) : ui.form.weekView : null;
     var oldOptions = sameSheet && isHomeAwardEditor(ui.form) && document.getElementById('award-options');
     var optionsScroll = oldOptions && oldOptions.scrollTop;
@@ -2279,6 +2281,7 @@
     if (Farm) Farm.beforeRender();
     var shell = '<div class="app-shell"' + (ui.form || ui.auth ? ' aria-hidden="true"' : '') + '>' + header() + '<div id="reminder-slot">' + (ui.view === 'points' ? '' : reminderBanner()) + '</div><main id="main" class="app-main" tabindex="-1">' + (ui.view === 'points' ? pointsPage() : reminderPage()) + '</main>' + navigation() + '</div>';
     renderApp(shell, ui.auth ? parentContent() : ui.form ? editorContent() : '', oldSheet);
+    if (nextKind === 'homeWeek') document.querySelector('.sheet').setAttribute('data-week-depth', String(ui.stack.length));
     var main = document.getElementById('main');
     if (main) {
       var gallery = ui.view === 'points' && main.querySelector && main.querySelector('.pet-home-card.is-previewing');
@@ -2450,7 +2453,7 @@
       var weekScope = {};
       if (action === 'home-category') weekScope.categoryId = id;
       if (action === 'home-behavior') weekScope.behaviorKey = id;
-      openForm('homeWeek', weekScope, !!(ui.form && ui.form.kind === 'homeWeek'));
+      openForm('homeWeek', weekScope);
       ui.recordHomeReturn = true;
     }
     else if (action === 'home-inbox') openForm('homeInbox', {});
