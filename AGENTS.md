@@ -16,11 +16,14 @@
 - 一个家庭一个孩子、一套账本。所有者/家长是成员角色；家庭必须恰有一个 owner。权限校验、版本判断、业务状态、一次性授权和回执须原子提交，重试不能重复记账。
 - SaaS 不在浏览器持久化业务数据或凭据；上海家庭日期和作物实际生长时长属于不同时间规则。
 - 家长助手的会话按账号和家庭存入 SQLite。联网聊天由模型根据 `config/assistant/system.md` 选择自然回答或工具，工具协议在同目录的 `tools.json`。业务变更走原有表单和家长授权流程。通用模型聊天由 `AI_CHAT_ENABLED` 控制。
+- 家长助手的本地体验预览默认接入项目已配置的真实模型。凡改动助手意图识别、分类推荐、工具调用或草稿流程，本地验收必须使用隔离的测试家庭，从用户实际入口发送至少一条本次需求的代表性原话，同时核对真实模型请求、本轮回复来源及业务结果。模型配置缺失、请求失败或回落到本地时，将真实模型验收记为未通过或未运行，并说明原因。模拟模型继续用于可重复的回归测试，结果单列。
 - 当前需求与范围以 `docs/sqlite-migration.md`、`docs/saas-completion.md` 和各业务设计决定为准。后者中的 PG 运行方案与历史验收由 SQLite 决定覆盖。
 - `farm/` 是 3D 场景源，`farm-scene.js` 是生成产物。存储改动不重建无关视觉资源。旧 `export/` 与历史 `artifacts/` 不代表当前 SaaS 交付。
 - `world-ui.js` 按业务表单/账号视图切换 Three.js 功能地点，`farm/world-stations.js` 定义地点实物，`farm-world.css` 统一全站呈现。功能场景不写业务数据；账号只使用匿名投影。农场与功能地点同时最多保留一个 WebGL 实例，家庭边界清理时释放视图状态。
 
 ## 验证入口
+
+- `npm run test:assistant:live` 使用真实模型、手机尺寸的 Edge/Chrome 和临时家庭，验证「洗澡很快加5分」的回复来源、加分分类和确认前账本。工作树可用 `npm run test:assistant:live -- ../../.env.saas.local` 指定仓库根的私有配置。用 `TEST_ARTIFACT_DIR` 保存本轮报告和截图。其他助手改动还需覆盖本次涉及的原话和结果。
 
 - 积分分类通过既有家庭账本保存。更改分类只影响记录归类。用 `npm run test:point-categories:browser` 验证真实界面和 SQLite，`POINT_CATEGORY_CASE=history|assistant|template|matching` 覆盖补选与七日对比、助手建议与纠正、模板保留家长选择、新建分类后的建议及同名模板选择。`assistant-replace` 验证在同一表单更换加分行为，`template-edit` 验证旧模板的自动匹配与手选未分类。
 

@@ -32,6 +32,7 @@
     "pretest": "node --test test/point-categories.test.cjs test/assistant-query-scope.test.cjs",
     "test:point-categories:browser": "node test/point-categories-browser.cjs",
     "test:assistant:categories": "node test/assistant-category-panel-browser.cjs",
+    "test:assistant:live": "node test/assistant-live-browser.cjs",
     "test:home:visual": "node test/points-home-visual.cjs",
     "test:ui:layout": "node test/ui-refinements-layout.cjs",
     "test:award-photos:browser": "node test/award-photos-browser.cjs",
