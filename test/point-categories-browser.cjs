@@ -184,12 +184,18 @@ async function legacyTemplate() {
       await B.fillForm(page, {points:7});
       if (manual) await page.select(editCategory, '');
       const editor = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
+      const before = await stored(), marker = env.calls.length;
       await click(page, Q.save);
-      const pin = '#parent-form [name="answer"]';
-      await page.waitForSelector(pin, {visible:true});
+      await page.waitForFunction(() => ['confirm', 'verify'].includes(window.FamilyDemo.getUI().authPhase));
+      assert.equal((await Q.ui(page)).authPhase, 'confirm', 'this device is trusted to confirm template edits');
       const summary = await page.$eval('.authorization-summary', node => node.textContent);
-      await B.fill(page, pin, Q.PIN); await click(page, Q.parentSubmit);
+      assert.match(summary, manual ? /积分分类未分类/ : /积分分类按行为自动匹配/);
+      assert.deepEqual(await stored(), before, 'the template stays unchanged until the parent confirms');
+      await confirm();
       await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'point-list' && !window.FamilyDemo.getUI().pending);
+      const posts = env.calls.slice(marker).filter(call => call.method === 'POST');
+      assert.deepEqual(posts.map(call => [call.path, call.action?.type, call.action?.hasGrant]),
+        [['/api/action','pointItem.save',false]], 'the trusted edit sends one save without a challenge or grant');
       const saved = templateFrom(await stored());
       await Q.home(page); await click(page, action('add-points')); await click(page, action('choose-point', itemId));
       const review = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
@@ -199,7 +205,6 @@ async function legacyTemplate() {
         {editor:manual ? '未分类' : '按行为自动匹配', template:manual ? '' : undefined, review:manual ? '未分类' : '学习',
          recorded:manual ? '' : 'study', points:7, itemId});
       if (!manual) assert.match(list, /按行为自动匹配/);
-      assert.match(summary, manual ? /积分分类未分类/ : /积分分类按行为自动匹配/);
     });
   }
 }
