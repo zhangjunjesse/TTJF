@@ -325,8 +325,14 @@ function hide(h) { h.document.hidden = true; h.emitDocument('visibilitychange');
 function show(h) { h.document.hidden = false; h.emitDocument('visibilitychange'); }
 function completeResume(h, revision = 1, mutate) { h.session(); const value = snapshot('family-a', revision); if (mutate) mutate(value.state); h.pending('/api/state').respond(200, value); }
 function selectPointCategory(h, formId, value) {
-  const input = h.element(); input.name = 'categoryId'; input.value = value; input.form = { id: formId };
+  const input = h.element(), form = h.element(formId), confirm = h.element();
+  form.querySelector = selector => selector === '[data-action="points-confirm"]' ? confirm : null;
+  input.name = 'categoryId'; input.value = value; input.form = form;
   h.emitDocument('change', { type: 'change', target: input });
+  if (formId === 'parent-form') {
+    assert.ok(confirm.textContent, '分类变动后可以读到确认按钮名称');
+    assert.equal(confirm.disabled, false);
+  }
 }
 
 test('a later family refresh confirms an award sent before two visibility changes without submitting it again', () => {
