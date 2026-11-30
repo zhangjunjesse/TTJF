@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { createAssistantService } = require('../assistant-service.cjs');
 const Q = require('./saas-browser.cjs');
 const { B, PIN, action: a, click, snapshot, ui } = Q;
 const CASE = process.env.AWARD_PHOTO_CASE || 'custom';
@@ -16,6 +17,7 @@ const HEIGHT = Number(process.env.AWARD_PHOTO_HEIGHT || 844);
 const CHILD = '合成照片宝';
 const CUSTOM = '独立完成合成作业';
 const COMMON = '合成作业常用行为';
+const COMMON_OPTION = '#award-options ' + a('choose-point', 'photo-common');
 const PREVIEW = a('award-photo-preview');
 const HISTORY = a('award-photo-history');
 const VIEWER = '[data-award-photo-viewer]';
@@ -94,7 +96,8 @@ async function reload() {
 }
 async function setup() {
   Q.phase('award-photos-' + CASE); progress('Creating an isolated real SaaS fixture');
-  env = await Q.initialize(); env.clock(Date.parse('2026-11-25T04:30:00Z'));
+  env = await Q.initialize({ assistantService: createAssistantService({ apiKey: '' }) });
+  env.clock(Date.parse('2026-11-25T04:30:00Z'));
   page = await env.newPage({ controlledClock: true, width: WIDTH, height: HEIGHT }); Q.active(page);
   if (['controls', 'detail'].includes(CASE)) {
     // Changing touch/mobile emulation reloads the page. Give the shared storage
@@ -136,8 +139,12 @@ async function setup() {
   progress('Fixture and synthetic PNG/JPEG files ready');
 }
 async function openCustom(name = CUSTOM) {
-  await click(page, a('add-points')); await click(page, a('points-new'));
+  await click(page, a('add-points'));
   await B.fillForm(page, { name, points: 7, reason: '自己完成并核对两页练习' });
+}
+async function openPreset() {
+  await click(page, a('add-points')); await click(page, COMMON_OPTION);
+  assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), COMMON);
 }
 async function thumbnails(selector, count) {
   await page.waitForFunction((target, expected) => {
@@ -240,18 +247,21 @@ async function viewer(selector, multiple = false) {
   await Q.shot(page, 'photo-viewer-' + CASE + '-' + (++viewerSequence));
   await click(page, VIEWER + ' [data-photo-close]'); await page.waitForSelector(VIEWER, { hidden: true });
 }
-async function commit(before, ids, direct = false, trusted = false) {
-  if (!direct) await click(page, Q.save);
-  await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
+async function commit(before, ids, { trusted = false, submit = Q.save, changedLedger = false } = {}) {
   await thumbnails(PREVIEW, ids.length);
-  assert.deepEqual(await sql(), before, 'selecting photos and reviewing never commits a score');
+  assert.deepEqual(await sql(), before, 'selecting photos never commits a score');
   const marker = env.calls.length;
-  await click(page, a('points-confirm'));
+  await click(page, submit);
+  if (changedLedger && !(await ui(page)).auth) {
+    assert.match(await page.$eval('#form-error', node => node.textContent), /记录已更新 · 待确认/);
+    assert.deepEqual(await sql(), before); await click(page, submit);
+  }
   if (!trusted) {
-    await page.waitForSelector('#parent-form [name="answer"]');
+    await page.waitForSelector('#parent-form [name="answer"]', { visible: true });
+    assert.deepEqual(await sql(), before, 'requesting a PIN leaves the ledger unchanged');
     await B.fill(page, '#parent-form [name="answer"]', PIN); await click(page, Q.parentSubmit);
   }
-  await page.waitForFunction(() => { const current = window.FamilyDemo.getUI(); return !current.auth && !current.pending; });
+  await page.waitForFunction(() => { const current = window.FamilyDemo.getUI(); return !current.auth && !current.pending && !current.form; });
   const after = await sql(), row = after.state.points.at(-1);
   assert.equal(after.state.points.length, before.state.points.length + 1);
   assert.deepEqual(row.photoIds || [], ids);
@@ -303,15 +313,16 @@ async function custom() {
   });
 }
 async function preset() {
-  await check('A quick common-behavior review accepts a camera photo and leaves the template unchanged', async () => {
-    const before = await sql(); await click(page, a('choose-point', 'photo-common'));
-    assert.equal((await ui(page)).authPhase, 'confirm', 'the common behavior opens its direct review');
+  await check('A common behavior keeps its camera photo after returning from PIN entry and leaves the template unchanged', async () => {
+    const before = await sql(); await openPreset();
     const id = await pick('camera', files.jpeg, 1); await Q.shot(page, 'quick-preset-photo');
-    const row = await commit(before, [id], true);
+    await openAwardPin(); await click(page, '.sheet-footer ' + a('parent-cancel'));
+    await thumbnails(PREVIEW, 1); await storedPhotos([id]);
+    const row = await commit(before, [id]);
     assert.equal(row.itemId, 'photo-common'); assert.equal(row.name, COMMON); assert.equal(row.points, 5);
     assert.deepEqual((await sql()).state.pointItems, before.state.pointItems, 'record photos never become template photos');
-    await Q.home(page); await click(page, a('choose-point', 'photo-common'));
-    assert.equal(await page.$(PREVIEW), null, 'the next quick award has no photos from the previous award');
+    await Q.home(page); await openPreset();
+    assert.equal(await page.$(PREVIEW), null, 'the next award has no photos from the previous award');
     await Q.home(page); await history(1, COMMON); await viewer(HISTORY);
   });
 }
@@ -397,10 +408,9 @@ async function visibility(hidden) {
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 }
-async function parentReview() {
+async function openAwardPin(recovering = false) {
   await click(page, Q.save);
-  await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
-  await click(page, a('points-confirm'));
+  if (recovering) await click(page, a('points-confirm'));
   await page.waitForSelector('#parent-form [name="answer"]', { visible: true });
   assert.equal(await page.$eval('#parent-form [name="answer"]', node => node.value), '', 'each parent verification starts with an empty PIN');
 }
@@ -440,7 +450,7 @@ async function noStoredAward(actionId, photoId) {
 async function resumeCommitted() {
   await check('A committed photo award with a lost response resumes as success once and clears its old draft', async () => {
     const before = await sql(); await openCustom();
-    const id = await pick('album', files.png, 1); await parentReview();
+    const id = await pick('album', files.png, 1); await openAwardPin();
     await page.evaluate(() => window.__qaTransport.arm({ path: '/api/action', status: 200, method: 'POST' }));
     await B.fill(page, '#parent-form [name="answer"]', PIN); await click(page, Q.parentSubmit);
     await page.waitForFunction(() => window.__qaTransport.pending().length === 1);
@@ -466,7 +476,7 @@ async function resumeCommitted() {
     await page.evaluate(() => window.__qaTransport.release()); await B.delay(120);
     assert.deepEqual(await sql(), persisted, 'the late original response cannot repeat the commit');
     assert.equal((await ui(page)).form, null);
-    await click(page, a('add-points')); await click(page, a('points-new'));
+    await click(page, a('add-points'));
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '', 'the completed name is removed from the next new draft');
     assert.equal(await page.$eval('#editor-form [name="reason"]', node => node.value), '', 'the completed reason is removed from the next new draft');
     assert.equal(await page.$(PREVIEW), null, 'the next award has no old staged photo reference');
@@ -477,7 +487,7 @@ async function resumeCommitted() {
 async function resumeUncommitted() {
   await check('An uncommitted photo award keeps its action ID across repeated resumes and needs a fresh explicit authorization to retry', async () => {
     const before = await sql(); await openCustom();
-    const id = await pick('album', files.png, 1); await parentReview();
+    const id = await pick('album', files.png, 1); await openAwardPin();
     const original = await loseUncommittedAction(before), actionId = original.action.id;
     for (let round = 0; round < 2; round++) {
       if (round) await hideAward();
@@ -496,7 +506,7 @@ async function resumeUncommitted() {
       await noStoredAward(actionId, id);
     }
     await Q.shot(page, 'uncommitted-photo-draft-resumed');
-    await parentReview();
+    await openAwardPin(true);
     assert.equal(awardRequests.challenges.length, 2);
     assert.equal(awardRequests.challenges[1].action.id, actionId, 'explicit retry preserves the original operation identity');
     assert.deepEqual(awardRequests.challenges[1].action, original.action, 'retry authorizes the same award and photo references');
@@ -520,7 +530,7 @@ async function resumeUncommitted() {
 async function resumeLate() {
   await check('An original photo award arriving after an empty resume snapshot races a fresh authorized retry without duplicate scoring', async () => {
     const before = await sql(); await openCustom();
-    const id = await pick('album', files.png, 1); await parentReview();
+    const id = await pick('album', files.png, 1); await openAwardPin();
     const original = await loseUncommittedAction(before), actionId = original.action.id;
     await resumeAward(); await thumbnails(PREVIEW, 1);
     assert.equal((await ui(page)).auth, false); assert.equal(await Q.visible(page, '#toast.points-receipt'), false);
@@ -528,7 +538,7 @@ async function resumeLate() {
     const probe = await env.api(page, '/api/action', 'POST', { revision: original.revision, action: original.action });
     assert.equal(probe.status, 403); assert.equal(probe.body.code, 'PARENT_REQUIRED', 'an absent receipt requires fresh parent authority');
     assert.deepEqual(await sql(), before);
-    await parentReview();
+    await openAwardPin(true);
     assert.equal(awardRequests.challenges.length, 2);
     assert.equal(awardRequests.challenges[1].action.id, actionId, 'the retry keeps the in-flight operation identity before the original arrives');
     assert.deepEqual(awardRequests.challenges[1].action, original.action);
@@ -574,7 +584,7 @@ async function resumeMidnight() {
   await env.setClock(Date.parse('2026-11-25T15:58:00Z')); await reload();
   await check('An uncommitted photo award accepts a new-day time after midnight and retains that correction across another interrupted submit', async () => {
     const before = await sql(); await openCustom();
-    const id = await pick('album', files.png, 1); await parentReview();
+    const id = await pick('album', files.png, 1); await openAwardPin();
     const original = await loseUncommittedAction(before), actionId = original.action.id;
     assert.equal(original.action.at, '2026-11-25T15:58:00.000Z');
     await env.setClock(Date.parse('2026-11-25T16:02:00Z')); await resumeAward();
@@ -587,7 +597,7 @@ async function resumeMidnight() {
       node.value = '00:01'; node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true }));
     });
     assert.equal(await page.$eval(time, node => node.checkValidity()), true, 'the edited new-day time is valid for the visible form');
-    await parentReview();
+    await openAwardPin(true);
     assert.equal(awardRequests.challenges.length, 2, 'editing time requires a new explicit confirmation and challenge');
     const correctedAction = { ...original.action, at: correctedAt };
     assert.deepEqual(awardRequests.challenges[1].action, correctedAction, 'the review authorizes the chosen time and original operation identity');
@@ -600,7 +610,7 @@ async function resumeMidnight() {
     assert.equal(await page.$eval(time, node => node.value), '00:01', 'a second resume keeps the corrected time');
     assert.equal((await ui(page)).auth, false); assert.equal(await page.$('#parent-form [name="answer"]'), null);
     assert.equal(await Q.visible(page, '#toast.points-receipt'), false); assert.deepEqual(await sql(), before);
-    await parentReview();
+    await openAwardPin(true);
     assert.equal(awardRequests.challenges.length, 3);
     assert.deepEqual(awardRequests.challenges[2].action, correctedAction, 'the second resume never revives the rejected old-day payload');
     assert.equal(awardRequests.actions.length, 2, 'each retry still waits for an explicit fresh PIN');
@@ -631,7 +641,7 @@ async function resumeMidnight() {
 async function resumeChooser() {
   await check('A late old award receipt preserves a new photo selected in an edited draft and both awards commit exactly once', async () => {
     const oldName = '第一笔尚在途', newName = '第二笔正在选照片', before = await sql();
-    await openCustom(oldName); const oldPhoto = await pick('album', files.png, 1); await parentReview();
+    await openCustom(oldName); const oldPhoto = await pick('album', files.png, 1); await openAwardPin();
     const original = await loseUncommittedAction(before), actionId = original.action.id;
     await resumeAward(); await thumbnails(PREVIEW, 1);
     await B.fillForm(page, { name: newName, reason: '为第二笔单独选择的新照片' });
@@ -656,13 +666,7 @@ async function resumeChooser() {
     assert.equal(awardRequests.challenges.length, 1); assert.equal(awardRequests.verifications.length, 1);
     assert.deepEqual(await sql(), oldCommitted); assert.deepEqual(await snapshot(page), oldCommitted.state);
     await storedPhotos([newPhoto], [oldPhoto]); await Q.shot(page, 'late-receipt-new-photo-retained');
-    await click(page, Q.save);
-    if ((await ui(page)).authPhase !== 'confirm') {
-      assert.match(await page.$eval('#form-error', node => node.textContent), /记录已更新 · 待确认/, 'an older draft may first require reviewing the changed ledger');
-      assert.deepEqual(await sql(), oldCommitted); await click(page, Q.save);
-    }
-    await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
-    const newRow = await commit(oldCommitted, [newPhoto], true);
+    const newRow = await commit(oldCommitted, [newPhoto], { changedLedger: true });
     assert.equal(newRow.name, newName); assert.equal(newRow.reason, '为第二笔单独选择的新照片'); assert.equal(newRow.points, 7);
     assert.notEqual(newRow.id, oldRow.id, 'the edited award has its own operation identity');
     assert.equal(awardRequests.challenges.length, 2); assert.equal(awardRequests.verifications.length, 2); assert.equal(awardRequests.actions.length, 2);
@@ -715,7 +719,7 @@ async function resumeAvatar() {
     assert.deepEqual(await sql(), before);
   });
   await check('A late award receipt preserves the returned avatar until explicit profile save and keeps one award after reload', async () => {
-    const before = await sql(); await openCustom(); await parentReview();
+    const before = await sql(); await openCustom(); await openAwardPin();
     const original = await loseUncommittedAction(before), actionId = original.action.id;
     await resumeAward(); await Q.home(page); await click(page, a('profile-edit'));
     const selected = page.waitForFileChooser(); await click(page, a('avatar-choose')); const chooser = await selected;
@@ -788,33 +792,32 @@ async function pickerReturn() {
   });
 }
 async function presetReturn() {
-  await check('A direct preset camera returns to the same unwritten review and X cancels its photos before another explicit award', async () => {
+  await check('A preset camera returns to the selected behavior and closing the award discards the photo before the next award', async () => {
     const before = await sql(), marker = env.calls.length;
-    await click(page, a('choose-point', 'photo-common'));
-    assert.equal((await ui(page)).authPhase, 'confirm');
+    await openPreset();
     const chooser = await openChooser('camera');
     await visibility(true); await page.waitForFunction(() => !window.FamilySaas.status().ready);
     assert.equal(await snapshot(page), null);
     const uploadMarker = uploads.length, received = uploadResponse();
     await chooser.accept([files.jpeg]); await visibility(false); await Q.ready(page, familyId);
-    const discarded = await uploaded(received, uploadMarker, '.jpg across direct-review camera return');
-    await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
+    const discarded = await uploaded(received, uploadMarker, '.jpg across preset camera return');
     await thumbnails(PREVIEW, 1);
     assert.equal((await Q.status(page)).familyId, familyId);
     assert.deepEqual(await sql(), before, 'returning preserves the same family revision and does not write a score');
     assert.deepEqual(await snapshot(page), before.state);
-    assert.equal(await page.$('#parent-form [name="answer"]'), null, 'returning to review does not restore verification authority');
-    assert.match(await page.$eval('.ledger-award-dialog', node => node.textContent), new RegExp(COMMON));
+    assert.equal(await page.$('#parent-form'), null, 'returning to the editor never grants authority');
+    assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), COMMON);
+    assert.equal(await page.$eval(COMMON_OPTION, node => node.getAttribute('aria-pressed')), 'true');
     assert.deepEqual(env.calls.slice(marker).filter(call => ['/api/parent/challenge', '/api/action'].includes(call.path)), []);
-    await Q.shot(page, 'preset-camera-returned-to-review');
-    await click(page, '.ledger-award-dialog .sheet-header button[aria-label="取消本次加分"]');
+    await Q.shot(page, 'preset-camera-returned-to-editor');
+    await click(page, '.sheet-header ' + a('form-close'));
     await page.waitForFunction(() => { const current = window.FamilyDemo.getUI(); return !current.auth && current.form === null; });
     assert.deepEqual(await sql(), before, 'X cancels the photo draft without scoring');
     await storedPhotos([]);
-    await click(page, a('choose-point', 'photo-common')); assert.equal((await ui(page)).authPhase, 'confirm');
-    assert.equal(await page.$(PREVIEW), null, 'the cancelled photo never returns in the next direct review');
+    await openPreset();
+    assert.equal(await page.$(PREVIEW), null, 'the cancelled photo never returns in the next award');
     const id = await pick('camera', files.jpeg, 1); assert.notEqual(id, discarded);
-    const row = await commit(before, [id], true);
+    const row = await commit(before, [id]);
     assert.equal(row.itemId, 'photo-common'); assert.equal(row.points, 5);
     await storedPhotos([], [id]);
     await history(1, COMMON); await viewer(HISTORY);
@@ -822,6 +825,7 @@ async function presetReturn() {
 }
 async function overlap() {
   await check('Finishing one upload while a second native chooser is open keeps both photos in the same authorized award in order', async () => {
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     const before = await sql(); await openCustom();
     let held, released = false, first, second;
     const intercept = request => {
@@ -834,6 +838,10 @@ async function overlap() {
       const started = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/award-photos', { timeout: 6000 });
       await initial.accept([files.png]); await started;
       assert.ok(held, 'the first actual upload is held before the real service');
+      await page.waitForSelector('.award-photo-spinner', { visible: true });
+      assert.equal(await page.$eval('.award-photo-spinner', node => getComputedStyle(node).animationName), 'none');
+      assert.match(await page.$eval('.award-photo-state', node => node.textContent), /准备中/);
+      assert.equal(await page.$eval(Q.save, node => node.disabled), true, 'an unfinished photo blocks submission');
       const next = await openChooser('album');
       assert.equal(await page.evaluate(() => document.hidden), false, 'this overlap happens without suspending the page');
       const firstResponse = uploadResponse(); await held.continue(); released = true;
@@ -867,7 +875,6 @@ async function expired() {
     const before = await sql(); await openCustom();
     const firstMarker = uploads.length, initial = await pick('album', files.png, 1);
     const originalJpeg = uploads[firstMarker].dataUrl, identity = await Q.status(page);
-    await click(page, Q.save); await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
     let failed = 0, rejected;
     const intercept = request => {
       if (failed === 0 && request.method() === 'POST' && new URL(request.url()).pathname === '/api/parent/challenge') {
@@ -881,7 +888,7 @@ async function expired() {
     await page.setRequestInterception(true); page.on('request', intercept);
     try {
       const marker = env.calls.length;
-      await click(page, a('points-confirm')); await page.waitForSelector(a('award-photo-retry'), { visible: true });
+      await click(page, Q.save); await page.waitForSelector(a('award-photo-retry'), { visible: true });
       assert.equal(failed, 1); assert.deepEqual(rejected.action.photoIds, [initial]);
       assert.equal((await Q.status(page)).ready, true);
       assert.equal((await Q.status(page)).familyId, familyId);
@@ -895,7 +902,7 @@ async function expired() {
       assert.equal(uploads[retryMarker].dataUrl, originalJpeg, 'retry reuses the retained JPEG without another file selection');
       await thumbnails(PREVIEW, 1); await page.waitForSelector(a('award-photo-retry'), { hidden: true });
       report.expired = { initialPhotoId: initial, replacementPhotoId: replacement, retainedJpegReused: true };
-      await commit(before, [replacement], (await ui(page)).authPhase === 'confirm');
+      await commit(before, [replacement], { submit: a('points-confirm') });
     } finally { page.off('request', intercept); await page.setRequestInterception(false); }
     await history(1); await viewer(HISTORY);
   });
@@ -913,9 +920,8 @@ async function retake() {
     const before = await sql(); await openCustom();
     const initial = await pick('album', files.png, 1);
     await storedPhotos([...otherDrafts, initial]);
-    await click(page, Q.save);
-    await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
-    await click(page, '.sheet-footer ' + a('parent-cancel'));
+    await click(page, COMMON_OPTION); await thumbnails(PREVIEW, 1);
+    await click(page, a('points-new'));
     await thumbnails(PREVIEW, 1); await storedPhotos([...otherDrafts, initial]);
     const cancelled = page.waitForFileChooser();
     await click(page, a('award-photo-retake'));
@@ -929,7 +935,7 @@ async function retake() {
     const replacement = await uploaded(received, marker, 'replacement camera shot');
     assert.notEqual(replacement, initial);
     await storedPhotos([...otherDrafts, replacement]);
-    await commit(before, [replacement], false, true); await storedPhotos(otherDrafts, [replacement]);
+    await commit(before, [replacement], { trusted: true }); await storedPhotos(otherDrafts, [replacement]);
   });
 }
 async function discardRace() {
@@ -957,7 +963,7 @@ async function discardRace() {
   });
 }
 async function controls() {
-  await check('Mobile attachment controls explain zero and full selection and accept real camera/album taps without scoring', async () => {
+  await check('The home award accepts an album tap and releases its photo when closed', async () => {
     const before = await sql(), marker = env.calls.length; await openCustom();
     await selectedCount(0); await thumbnails(PREVIEW, 0);
     assert.ok(await Q.visible(page, a('award-photo-camera')));
@@ -965,6 +971,17 @@ async function controls() {
     assert.ok(await Q.visible(page, '.award-photo-heading ' + a('award-photo-album')), 'the optional album action remains visible beside the attachment heading');
     await page.$eval('.award-photo-editor', node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await mobileShot('editor-empty');
+    const id = await pick('album', files.png, 1, false, true); await selectedCount(1); await storedPhotos([id]);
+    await Q.home(page); await storedPhotos([]);
+    assert.deepEqual(await sql(), before);
+    assert.deepEqual(env.calls.slice(marker).filter(call => ['/api/parent/challenge', '/api/parent/verify', '/api/action'].includes(call.path)), []);
+  });
+  await check('An assistant award review accepts touch selection and retakes, and the edited photos return to the form without scoring', async () => {
+    const before = await sql(), marker = env.calls.length;
+    await click(page, '.bottom-nav ' + a('assistant-open'));
+    await B.fill(page, '#assistant-chat-input', '自己刷牙加一分'); await click(page, '#assistant-chat-send');
+    await click(page, '[data-assistant-action="apply"]');
+    assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '自己刷牙');
     await click(page, Q.save); await page.waitForFunction(() => window.FamilyDemo.getUI().authPhase === 'confirm');
     await selectedCount(0); await mobileShot('review-empty');
     const first = await pick('album', files.png, 1, false, true); await selectedCount(1);
