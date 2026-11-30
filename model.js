@@ -314,6 +314,14 @@
       archived: bool(field(input, previous, 'archived', false), '分类停用状态') };
     if (previous) { categories[categories.indexOf(previous)] = record; }
     else { categories.push(record); }
+    return record;
+  }
+  function awardCategoryByName(categories, action) {
+    if (own.call(action, 'categoryId')) { fail('请选择已有分类或新建一个分类'); }
+    var name = categoryName(action.newCategoryName), normalized = name.toLowerCase();
+    var existing = categories.find(function (row) { return row.name.toLowerCase() === normalized; });
+    if (existing && existing.archived) { fail('同名分类已归档，请先恢复或换个名称'); }
+    return existing || savePointCategory(categories, { id: action.id, type: 'pointCategory.save', category: { name: name } });
   }
   function farmInitialized(state) { return !!(state.farm && state.farm.initialized); }
   function farmBatchId(value) {
@@ -1076,7 +1084,8 @@
         reason: text(action.reason, '加分原因', false),
         at: at
       };
-      if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, record, action.categoryId); }
+      if (own.call(action, 'newCategoryName')) { record.categoryId = awardCategoryByName(next.pointCategories, action).id; }
+      else if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, record, action.categoryId); }
       else if (previous && own.call(previous, 'categoryId') && (!previous.categoryId || !find(next.pointCategories, previous.categoryId).archived)) {
         record.categoryId = previous.categoryId;
       }

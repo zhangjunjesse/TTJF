@@ -162,6 +162,43 @@ test('assistant edited award receipt reflects the actual ledger, rolls back with
   assert.equal(calls.at(-1).draft.action.payload.points, 7, 'future conversation context sees the committed effect');
 });
 
+test('an assistant award and its named category share authorization, rollback, replay and a durable receipt', async t => {
+  const createCard = { kind:'action', title:'新建积分分类', summary:'共同生活', action:{type:'pointCategory.save',payload:{category:{name:'共同生活'}}} };
+  const f = await H.fixture(t, { assistantService: adapter(async text => text === '独立分类' ? createCard : award(5)) });
+  const user = await H.family(f, await H.register(f, 'chat-category-commit@example.test'));
+  await H.setup(f, user, 'math');
+  const {generation} = (await read(f,user)).body;
+  const request = async (route, body) => H.request(f.server,'POST',route,body,user);
+  const initial = (await H.request(f.server,'GET','/api/state',undefined,user)).body;
+  const create = command((await turn(f,user,generation,'独立分类')).body.draft);
+  const rename = {...create, action:{...create.action, category:{id:'habits',name:'共同生活'}}};
+  assert.equal((await request('/api/parent/challenge', rename)).status, 400);
+  const separate = await request('/api/action', {...create,grant:await grant(f,user,create)});
+  assert.equal(separate.status, 200);
+  assert.equal(separate.body.state.points.length, 0);
+  assert.equal((await read(f,user)).body.messages.at(-1).result.action.payload.category.name, '共同生活');
+  const draft = command((await turn(f,user,generation,'餐后收拾加5分')).body.draft);
+  const body = {...draft, action:{...draft.action,name:'餐后收拾',newCategoryName:'饮食习惯'}};
+  const approval = await grant(f,user,body);
+  assert.equal((await request('/api/action', {...body, grant:approval, action:{...body.action,newCategoryName:'其他'}})).status, 403);
+  await f.database.exec("CREATE TRIGGER reject_chat_category BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'category rollback'); END");
+  assert.equal((await request('/api/action', {...body,grant:approval})).status, 503);
+  const beforeRetry = (await H.request(f.server,'GET','/api/state',undefined,user)).body;
+  assert.equal(beforeRetry.revision, separate.body.revision);
+  assert.deepEqual(beforeRetry.state.pointCategories, separate.body.state.pointCategories);
+  assert.deepEqual(beforeRetry.state.points, []);
+  await f.database.exec('DROP TRIGGER reject_chat_category');
+  const saved = await request('/api/action', {...body,grant:approval});
+  assert.equal(saved.status, 200);
+  const state = saved.body.state, category = state.pointCategories.find(row => row.name === '饮食习惯');
+  assert.equal(state.points.length, 1);
+  assert.equal(state.points[0].categoryId, category.id);
+  assert.equal(state.pointCategories.length, initial.state.pointCategories.length + 2);
+  assert.equal((await read(f,user)).body.messages.at(-1).result.receipt.record.categoryName, '饮食习惯');
+  const replay = await request('/api/action', body);
+  assert.equal(replay.status, 200); assert.deepEqual(replay.body.state, state);
+});
+
 test('assistant committed receipt snapshots every supported action from the submitted target and persisted values', async t => {
   let proposal;
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });

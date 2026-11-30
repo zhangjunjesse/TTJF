@@ -9,7 +9,7 @@ const MAX_RESULT_BYTES = 20000;
 // Model output stays at 20KB. A confirmed step may add up to 2000 characters
 // of parent-entered notes/reasons, whose JSON encoding can use six bytes each.
 const MAX_RECEIPT_BYTES = 16000;
-const ACTION_TYPES = new Set(['points.add', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.ack', 'task.snooze',
+const ACTION_TYPES = new Set(['points.add', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.ack', 'task.snooze',
   'reward.save', 'reward.redeem', 'redemption.request', 'redemption.cancel', 'redemption.approve', 'settings.update']);
 const response = (body, status = 200) => ({ status, body });
 const failure = (status, code, error, extra) => response({ code, error, ...extra }, status);
@@ -54,6 +54,10 @@ function ledgerReceipt(action, state, committing) {
   return null;
 }
 function configurationReceipt(action, state, before) {
+  if (action.type === 'pointCategory.save') {
+    const category = recordOf(M.pointCategories(state), 'category-' + action.id);
+    return { payload: { category: pick(category, ['id', 'name', 'archived']) }, title: '已创建积分分类', summary: category.name };
+  }
   const type = action.type, save = {
     'pointItem.save': ['pointItems', 'item', 'item-', '已保存常用行为'],
     'reward.save': ['rewards', 'reward', 'reward-', '已保存礼品'],
@@ -414,6 +418,10 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
     const entry = turn && turn.actions.find(item => item.actionId === body.action.id && item.type === body.action.type);
     if (!entry) return fail();
     if (replay && entry.status === 'committed') return { chat, turnId, entry };
+    if (entry.type === 'pointCategory.save') {
+      const category = body.action.category;
+      if (!plain(category) || category.id || category.archived) return { error: failure(400, 'VALIDATION_ERROR', '本次草稿只能新建积分分类') };
+    }
     if (!chat.draft || chat.draft.turnId !== turnId || entry.status !== 'pending' ||
         chat.draft.sourceRevision !== family.revision || body.revision !== family.revision || chat.draft.familyDay !== familyDay(at())) return fail();
     return { chat, turnId, entry, action: body.action, before: family.state };

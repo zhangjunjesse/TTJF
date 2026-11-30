@@ -12,6 +12,27 @@ const save = (state, category) => apply(state, 'pointCategory.save', { category 
 const award = (state, name, categoryId) => apply(state, 'points.add',
   { name, points: 5, ...(categoryId === undefined ? {} : { categoryId }) });
 
+test('booking with a new category creates or reuses it in the same award', () => {
+  const original = empty();
+  const input = { name: '一起吃早饭', points: 5, newCategoryName: ' 饮食习惯 ', saveAsTemplate: true };
+  const saved = apply(original, 'points.add', input);
+  const category = saved.pointCategories.find(row => row.name === '饮食习惯');
+  assert.ok(category);
+  assert.equal(saved.points[0].categoryId, category.id);
+  assert.equal(saved.pointItems[0].categoryId, category.id);
+  assert.equal(saved.appliedActions.length, original.appliedActions.length + 1);
+  const second = apply(saved, 'points.add', { ...input, saveAsTemplate: false });
+  assert.equal(second.pointCategories.length, saved.pointCategories.length);
+  assert.equal(second.points[1].categoryId, category.id);
+  const archived = save(second, { id: category.id, archived: true });
+  for (const extra of [{}, {newCategoryName:'未分类'}, {newCategoryName:'亲子阅读', categoryId:'study'}, {newCategoryName:'亲子阅读', points:0}]) {
+    assert.throws(() => apply(archived, 'points.add', { ...input, ...extra }));
+  }
+  assert.equal(archived.points.length, 2);
+  assert.ok(!archived.pointCategories.some(row => row.name === '亲子阅读'));
+  assert.deepEqual(original, empty());
+});
+
 test('old families see independent default categories without assigning old awards or templates', () => {
   const legacy = M.createSeed(now);
   delete legacy.pointCategories;
