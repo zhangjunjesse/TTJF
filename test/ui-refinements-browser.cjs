@@ -16,6 +16,7 @@ const FORM_LIVE = CASE === 'aiForm' && process.env.UI_FORM_LIVE === '1';
 const FORM_INPUT = '以后自己读书满二十分钟，奖励五分';
 const CHILD = '合成核对宝';
 const EMAIL = 'ui-' + CASE.toLowerCase() + '-' + Q.RUN + '@example.test';
+const defaultCategoryChoices = M.pointCategories({}).map(({ id, name }) => ({ id, name }));
 const modelChecks = [], assistantResults = [], formRequests = [];
 let env, page, familyId, sequence = 0;
 
@@ -53,14 +54,14 @@ function formAssistant() {
     assert.deepEqual(messages.map(message => message.role), ['system', 'user'], 'The provider gets a static system prompt and one synthetic instruction');
     const prompt = JSON.parse(messages[1].content);
     assert.ok(Object.keys(prompt).sort().join(',') === 'context,instruction', 'No account or state wrapper reaches the model');
-    assert.ok(Object.keys(prompt.context).join(',') === 'inputMode', 'New-template generation sends no family context');
-    assert.equal(prompt.context.inputMode, 'pointItemCreate');
+    assert.deepEqual(prompt.context, { inputMode: 'pointItemCreate', pointCategories: defaultCategoryChoices },
+      'The new-template provider receives only the form type and the enabled category IDs and names');
     assert.equal(prompt.instruction, CASE === 'aiFormPartial' ? '以后自己读书满二十分钟' : FORM_INPUT);
     for (const marker of [CHILD, familyId, PIN, Q.PASSWORD, EMAIL,
       'ui-common', '合成常用行为', '主动整理桌面', '合成手动预设原因', 'SYNTHETIC_LEGACY_MUST_NOT_RENDER', 'synthetic-ui-form-key']) {
       assert.ok(!options.body.includes(marker), 'Account, ledger, preset, manual-field and credential markers stay out of the provider body');
     }
-    modelChecks.push({ inputMode: prompt.context.inputMode, instruction: prompt.instruction, familyContextExcluded: true });
+    modelChecks.push({ inputMode: prompt.context.inputMode, instruction: prompt.instruction, categoryCount: prompt.context.pointCategories.length });
     if (FORM_LIVE) return global.fetch(url, options);
     const candidate = CASE === 'aiFormPartial'
       ? { kind: 'form', form: 'pointItem', fields: { name: '自己读书满20分钟' }, missing: ['points'], question: '默认奖励多少分？' }
@@ -441,7 +442,7 @@ async function openAIForm(text) {
   await click(page, '[data-assistant-action="apply"]');
   assert.equal(assistantResults.length, 1);
   assert.equal(assistantResults[0].mode, 'connected', 'The request traverses the configured model adapter');
-  assert.deepEqual(modelChecks, [{ inputMode: 'pointItemCreate', instruction: text, familyContextExcluded: true }]);
+  assert.deepEqual(modelChecks, [{ inputMode: 'pointItemCreate', instruction: text, categoryCount: defaultCategoryChoices.length }]);
   assert.deepEqual(formRequests, [{ keys: ['context', 'generation', 'text', 'turnId'], text, context: {view:'points',form:'pointItem',targetId:''} }]);
 }
 async function assertUnsavedForm(before, marker) {
