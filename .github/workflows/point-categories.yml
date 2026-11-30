@@ -9,6 +9,20 @@ permissions:
   contents: read
 
 jobs:
+  assistant-category:
+    name: Assistant category draft (${{ matrix.scenario }})
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        scenario: [existing, override, custom, new-pin, standalone, unmatched, archived, legacy]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:assistant:categories -- ${{ matrix.scenario }}
   categories:
     name: Category mobile flows
     runs-on: windows-2025

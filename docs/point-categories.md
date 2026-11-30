@@ -32,6 +32,8 @@
 
 ## 验证
 
+用 `npm run test:assistant:categories -- existing` 从真实浏览器发送「吃饭很快加5分」，再核对回执和账本。把最后一个参数换成 `override`、`custom`、`new-pin`、`standalone`、`unmatched`、`archived` 或 `legacy`，可分别验证改选、输入新名称、PIN 验证下建类并记分、单独建类、直接选未分类、归档分类和恢复旧草稿。
+
 真实浏览器使用临时家庭。运行 `npm run test:point-categories:browser`，用 `POINT_CATEGORY_CASE` 选择以下场景。
 
 | 场景 | 验收结果 |
