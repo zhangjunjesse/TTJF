@@ -713,10 +713,60 @@ async function redeemAfterPriceReply(page, env, family, open) {
   });
 }
 
+async function redeemFootball(page, env, family, open) {
+  const instruction = '兑换一个足球，扣10分';
+  const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
+  await open();
+  await Q.check('a ten-point football is confirmed and recorded alongside the existing eight-point book', async () => {
+    const before = await saved();
+    assert.deepEqual(before.state.rewards.map(row => [row.name, row.points]), [['书', 8]]);
+    assert.equal(before.state.redemptions.length, 0);
+    await B.fill(page, '#assistant-chat-input', instruction);
+    await click(page, '#assistant-chat-send');
+    const card = await page.waitForSelector('.assistant-draft-pending', {visible:true});
+    const summary = await card.evaluate(node => node.textContent);
+    assert.match(summary, /足球/);
+    assert.match(summary, /10\s*分/);
+    assert.doesNotMatch(summary, /书/);
+    await click(page, selector('apply'));
+    await page.waitForSelector('#parent-form', {visible:true});
+    const review = await page.$eval('.authorization-summary', node => node.textContent);
+    assert.match(review, /新增礼品足球.*单价10 分.*数量1.*本次扣分−10/);
+    assert.deepEqual(await saved(), before, 'checking the draft must not create a gift or spend points');
+    await Q.shot(page, 'football-review');
+    await click(page, Q.parentSubmit);
+    await page.waitForFunction(() => [...document.querySelectorAll('.assistant-draft-card')].some(card =>
+      card.textContent.includes('已办理') && card.textContent.includes('足球 · -10 分')));
+    await Q.settled(page);
+
+    const after = await saved();
+    assert.equal(after.revision, before.revision + 1);
+    const book = before.state.rewards[0];
+    assert.deepEqual(after.state.rewards.find(row => row.id === book.id), book);
+    const footballs = after.state.rewards.filter(row => row.name === '足球');
+    assert.equal(after.state.rewards.length, 2);
+    assert.equal(footballs.length, 1);
+    assert.equal(footballs[0].points, 10);
+    assert.deepEqual(after.state.redemptions.map(row => [row.rewardId, row.name, row.quantity || 1, row.points]),
+      [[footballs[0].id, '足球', 1, 10]]);
+    assert.deepEqual(Q.M.totals(after.state), {earned:20, spent:10, available:10});
+    const conversation = await env.api(page, '/api/assistant/chat/read', 'POST', {});
+    assert.equal(conversation.status, 200);
+    const [user, receipt] = conversation.body.messages;
+    assert.equal(user.text, instruction);
+    assert.equal(receipt.committed, true);
+    assert.equal(receipt.result.receipt.record.id, after.state.redemptions[0].id);
+    Q.report.footballRedemption = {instruction, review, responseSource:receipt.result.source, bookPoints:book.points,
+      footballPoints:footballs[0].points, balanceBefore:Q.M.totals(before.state).available, balanceAfter:Q.M.totals(after.state).available};
+    await Q.shot(page, 'football-receipt');
+    assert.deepEqual(Q.report.pageErrors, []);
+  });
+}
+
 async function run() {
   const device = process.env.ASSISTANT_FLOW_CASE || 'phone';
-  const redemptionCase = device === 'redeem-books' || device === 'redeem-price';
-  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'redeem-books', 'redeem-price', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
+  const redemptionCase = ['redeem-books', 'redeem-price', 'redeem-football'].includes(device);
+  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'redeem-books', 'redeem-price', 'redeem-football', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
     'first-pin', 'first-pin-retry', 'first-pin-conflict', 'first-pin-concurrent', 'cloud-voice', 'cloud-voice-cold', 'entry-gestures', 'standalone-canvas'].includes(device));
   if (device === 'standalone-canvas') { await standaloneCanvas.run(); return; }
   if (device.startsWith('launcher-')) {
@@ -769,8 +819,14 @@ async function run() {
   if (redemptionCase) {
     const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,credential:Q.PIN});
     assert.equal(enabled.status, 200);
-    const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points:5}});
+    const points = device === 'redeem-football' ? 20 : 5;
+    const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points}});
     assert.equal(credit.status, 200);
+    if (device === 'redeem-football') {
+      const book = await env.api(page, '/api/action', 'POST', {revision:credit.body.revision,
+        action:{id:'existing-book',type:'reward.save',reward:{name:'书',points:8}}});
+      assert.equal(book.status, 200);
+    }
   }
   if (device === 'template') {
     const rule = {id:'assistant-test-template',type:'pointItem.save',item:{id:'reading-rule',name:'独立阅读',points:8,reason:'上次的情况',enabled:true,categoryId:'exercise'}};
@@ -805,6 +861,7 @@ async function run() {
   if (provider) { await cloudVoice.verify(page, env, provider); return; }
   if (device === 'redeem-books') { Q.phase(device); await redeemBooks(page, env, family, open); return; }
   if (device === 'redeem-price') { Q.phase(device); await redeemAfterPriceReply(page, env, family, open); return; }
+  if (device === 'redeem-football') { Q.phase(device); await redeemFootball(page, env, family, open); return; }
   if (device === 'entry-gestures') { Q.phase(device); await entryGesturesFlow(page, env, family); return; }
   if (device === 'first-pin' || device === 'first-pin-retry') { await firstPinFlow(page, env, device, open); return; }
   if (device.startsWith('first-pin-')) { await firstPinConflictFlow(page, env, device, open); return; }

@@ -181,7 +181,7 @@ async function checkPageEdge(name, expectedForm) {
   assert.equal(edge.header[3], 255, name + ': home header is opaque');
   if (expectedForm) {
     assert.ok(edge.backdrop && edge.backdrop[3] > 0 && edge.backdrop[3] < 255, name + ': backdrop dims the home');
-    assert.ok(edge.sheet.top > edge.headerBottom, name + ': sheet keeps the upper home visible');
+    assert.ok(edge.sheet.height < edge.viewport.height * .8 && edge.sheet.top > edge.headerBottom, name + ': sheet keeps the upper home visible');
     assert.ok(Math.abs(edge.sheet.bottom - edge.viewport.height) <= 1, name + ': sheet stays flush with the bottom');
   } else {
     assert.equal(edge.sheet, null, name + ': final sheet is closed');

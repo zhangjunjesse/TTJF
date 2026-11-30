@@ -35,3 +35,7 @@ jobs:
         run: npm run test:assistant:flow
         env:
           ASSISTANT_FLOW_CASE: redeem-price
+      - name: Redeem a new 10-point football when the catalog contains an 8-point book
+        run: npm run test:assistant:flow
+        env:
+          ASSISTANT_FLOW_CASE: redeem-football
