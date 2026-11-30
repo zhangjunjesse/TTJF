@@ -141,7 +141,7 @@ body:has(.points-home) #toast.points-receipt {
 .trend-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .trend-heading h2 { margin: 0; color: var(--trend-ink); font-size: 19px; font-weight: 650; line-height: 26px; letter-spacing: -.025em; }
 .trend-heading p { margin: 1px 0 0; color: var(--trend-muted); font-size: 12px; line-height: 18px; }
-.trend-more, .trend-all { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 2px; min-height: 44px; padding: 4px; border: 0; color: #315d46; background: transparent; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.trend-more, .trend-all { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 2px; min-height: 48px; padding: 4px; border: 0; color: #315d46; background: transparent; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .trend-more .icon { width: 14px; height: 14px; margin: 0; }
 .points-trend-chart {
   display: grid; grid-template-columns: max-content minmax(0,1fr); grid-template-rows: clamp(68px,17vw,112px) 17px;
@@ -167,12 +167,13 @@ body:has(.points-home) #toast.points-receipt {
 .trend-legend-heading span:first-child { text-align: left; }
 .trend-legend { margin: 1px 0 0; padding: 0; list-style: none; }
 .trend-legend li + li { border-top: 1px solid #e0e7dc; }
-.trend-entry { width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 5px 0; border: 0; border-radius: 5px; color: var(--trend-ink); background: transparent; font: inherit; font-size: 13px; line-height: 19px; cursor: pointer; }
+.trend-entry { width: 100%; min-width: 0; min-height: 48px; margin: 0; padding: 5px 0; border: 0; border-radius: 5px; color: var(--trend-ink); background: transparent; font: inherit; font-size: 13px; line-height: 19px; cursor: pointer; }
 .trend-category { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 590; text-align: left; }
 .trend-category > span, .trend-entry > strong, .trend-change { min-width: 0; overflow-wrap: anywhere; }
 .trend-entry > strong { font-weight: 650; }
 .trend-change { color: var(--trend-muted); }
 .trend-entry > .icon { width: 11px; height: 11px; margin: 0; color: var(--trend-muted); }
+.trend-observation { margin: 4px 0 8px; color: var(--trend-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .trend-limit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 5px; margin: 0; border-top: 1px solid var(--trend-rule); color: var(--trend-muted); font-size: 12px; line-height: 17px; }
 .trend-all { padding-inline: 0; }
 .trend-empty { margin: 14px 0 6px; padding: 13px 0 4px; border-top: 1px solid var(--trend-rule); }

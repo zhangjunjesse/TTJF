@@ -236,7 +236,7 @@ em { font-style: normal; }
 .award-choices-heading .text-button { color: var(--action-secondary-ink); }
 #award-preset-search { width: 100%; min-height: 44px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid #bdcbbe; border-radius: 10px; background: white; font-size: 16px; }
 .award-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 6px; max-height: 154px; padding: 3px; overflow-y: auto; }
-.award-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid #bdcbbe; border-radius: 11px; background: white; color: var(--ink); text-align: left; font-size: 14px; line-height: 1.35; }
+.award-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 48px; padding: 8px 10px; border: 1px solid #bdcbbe; border-radius: 11px; background: white; color: var(--ink); text-align: left; font-size: 14px; line-height: 1.35; }
 .award-option span { min-width: 0; overflow-wrap: anywhere; }
 .award-option b { flex-shrink: 0; color: var(--action-primary); }
 .award-option small { display: block; color: var(--muted); }

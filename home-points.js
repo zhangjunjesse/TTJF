@@ -188,6 +188,8 @@
       }).slice(0, trendMarkers.length);
       body = lineChart(summary.days, shown) + '<div class="trend-legend-heading" aria-hidden="true"><span>分类</span><span>近 7 天</span><span>较前 7 天</span></div>' +
         '<ul class="trend-legend">' + shown.map(function (row, i) { return trendEntry(options, row, i); }).join('') + '</ul>';
+      var leading = shown[0];
+      if (leading.categoryId) body += '<p class="trend-observation">近 7 天记录了 ' + leading.count + ' 次「' + esc(leading.name) + '」，前 7 天记录了 ' + leading.previousCount + ' 次。</p>';
       if (rows.length > shown.length) body += '<p class="trend-limit">显示近 7 天积分最多的 ' + shown.length + ' 类。' +
         button(options, 'home-all-categories', '查看全部 ' + rows.length + ' 类', 'trend-all') + '</p>';
     } else {

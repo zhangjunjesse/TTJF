@@ -31,7 +31,7 @@ assert.ok(Number.isInteger(width) && width >= 280 && width <= 2000 && Number.isI
 const label = args.label || 'capture';
 assert.match(label, /^[a-zA-Z0-9_-]{1,50}$/, 'Label must contain 1–50 letters, digits, underscores or hyphens');
 const run = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 17) + '-' + process.pid;
-const out = path.join(ROOT, 'data', 'ui-home-visual', label + '-' + width + 'x' + height + '-' + run);
+const out = path.join(process.env.TEST_ARTIFACT_DIR || path.join(ROOT, 'data', 'ui-home-visual'), label + '-' + width + 'x' + height + '-' + run);
 fs.mkdirSync(out, { recursive: true });
 // Reuse the real SaaS/SQLite/browser fixture, including its safe temporary cleanup.
 process.env.TEST_ARTIFACT_DIR = path.join(out, 'fixture');

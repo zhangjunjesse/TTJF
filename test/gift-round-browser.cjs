@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const ROOT = path.resolve(__dirname, '..');
-const stage = process.env.GIFT_ROUND_STAGE || 'baseline';
+const stage = process.env.GIFT_ROUND_STAGE || 'final';
 const selected = process.env.GIFT_ROUND_CASE || 'catalog';
 const useSnapshot = process.env.GIFT_ROUND_SNAPSHOT === '1';
 const reducedMotion = process.env.GIFT_ROUND_REDUCED_MOTION === '1';
