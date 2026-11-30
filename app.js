@@ -1010,14 +1010,32 @@
     if (closed && parent && closed.kind === 'points' && parent.kind === 'behaviorPicker' && closed.pickerState) { parent.data.query = closed.pickerState.query || ''; parent.data.page = closed.pickerState.page || 0; }
     render(false);
   }
-  function pointsData(item) {
-    var d = item ? { itemId: item.id, name: item.name, points: item.points, reason: item.reason || '', recordTimeEdited: false } : { itemId: '', points: 5, saveAsTemplate: false, recordTimeEdited: false }, saved = drafts['points:' + (d.itemId || 'new')];
+  function pointsData(item, useDraft) {
+    var d = item ? { itemId: item.id, name: item.name, points: item.points, reason: item.reason || '', recordTimeEdited: false } : { itemId: '', points: 5, saveAsTemplate: false, recordTimeEdited: false }, saved = useDraft !== false && drafts['points:' + (d.itemId || 'new')];
     if (saved && (saved.itemId || '') === (d.itemId || '')) d = clone(saved);
     d.itemId = item ? item.id : ''; d.saveAsTemplate = !item && d.saveAsTemplate === true;
     if (!d.recordTime || d.recordDate !== today()) { d.recordTime = clock(); d.recordDate = today(); d.recordTimeEdited = false; }
     return d;
   }
   function isHomeAwardEditor(f) { return !!(f && f.homeAwardKey && !f.assistantDraft); }
+  function canBookPreset(f) {
+    if (!isHomeAwardEditor(f)) return false;
+    var d = f.data;
+    return !d.itemId && !d.name && !d.reason && Number(d.points) === 5 && !d.saveAsTemplate &&
+      !d.recordTimeEdited && !d.categorySource && !(f.awardPhotos && f.awardPhotos.items.length);
+  }
+  function bookPreset(id, trigger) {
+    var f = ui.form, item = find(state.pointItems, id);
+    if (pending || ui.auth || !canBookPreset(f)) return;
+    if (!item || !item.enabled || Number(trigger.getAttribute('data-revision')) !== revision) {
+      f.openedRevision = revision; render(false); showError('常用行为已更新，请按最新分值加分。'); return;
+    }
+    rememberDraft();
+    f.data = pointsData(item, false); f.openedRevision = revision;
+    render(false);
+    var action = makeAction(f, f.data);
+    beginAction(action, '已加 ' + action.points + ' 分。', 'confirmed');
+  }
   function openHomeAward() {
     openForm('points', pointsData(null), false, false, true);
     // The same award keeps its photos when a different preset fills the fields.
@@ -1055,6 +1073,11 @@
   function refreshTemplatePreview() {
     var f = ui.form; if (!f || f.kind !== 'points') return;
     var amount = document.querySelector('.entry-summary strong'); if (amount) amount.innerHTML = pointsAmount(f.data.points);
+    var options = document.getElementById('award-options');
+    if (options && options.getAttribute('data-quick') !== String(canBookPreset(f))) {
+      options.setAttribute('data-quick', String(canBookPreset(f)));
+      options.innerHTML = homeAwardOptions(f, rankedItems());
+    }
     var el = document.getElementById('template-save-preview'); if (el) el.innerHTML = templateSavePreview();
     var submit = document.querySelector('.sheet-save'); if (submit) { var label = awardSubmitLabel(f); submit.textContent = pending ? '保存中' : label; submit.setAttribute('data-label', label); submit.setAttribute('aria-label', label); submit.disabled = pending || !awardPhotosReady(f); }
   }
@@ -1388,8 +1411,14 @@
     var query = (f.awardSearch || '').trim().toLowerCase(), labels = window.FamilyHomePoints.templateCategoryLabels(state);
     var matches = items.filter(function (item) { return !query || (item.name + ' ' + (item.reason || '') + ' ' + (labels[item.id] || '')).toLowerCase().indexOf(query) !== -1; });
     if (!matches.length) return '<p class="award-options-empty" role="status">' + (query ? '没有找到匹配的常用行为' : '暂无常用行为，可直接填写下方的行为名称。') + '</p>';
+    var quick = canBookPreset(f);
     return matches.map(function (item) {
       var category = labels[item.id], label = item.name + (category ? '，' + category : '') + '，加' + item.points + '分';
+      if (quick) {
+        var name = '<span>' + esc(item.name) + (category ? '<small>' + esc(category) + '</small>' : '') + '</span>';
+        return '<div class="award-fast-row"><button type="button" class="award-option award-book" data-action="book-preset" data-id="' + esc(item.id) + '" data-revision="' + revision + '" aria-label="立即记录' + esc(label) + '">' + name + '<b>加 ' + item.points + ' 分</b></button>' +
+          button('choose-point', '修改', 'award-adjust', item.id, '修改' + label) + '</div>';
+      }
       return '<button type="button" class="award-option" data-action="choose-point" data-id="' + esc(item.id) + '" aria-pressed="' + (item.id === f.data.itemId) + '" aria-label="' + esc(label) + '">' +
         '<span>' + esc(item.name) + (category ? '<small>' + esc(category) + '</small>' : '') + '</span><b>+' + esc(item.points) + '</b></button>';
     }).join('');
@@ -1400,7 +1429,7 @@
     var search = items.length > 6 ? '<input id="award-preset-search" type="search" placeholder="搜索行为或原因" aria-label="搜索常用行为" value="' + esc(f.awardSearch || '') + '">' : '';
     return '<section class="award-choices" aria-labelledby="award-choices-title"><div class="award-choices-heading"><h3 id="award-choices-title">常用行为</h3>' +
       custom + button('point-list', '管理', 'text-button', '', '管理常用行为') + '</div>' + search +
-      '<div id="award-options" class="award-options">' + homeAwardOptions(f, items) + '</div></section>';
+      '<div id="award-options" class="award-options" data-quick="' + canBookPreset(f) + '">' + homeAwardOptions(f, items) + '</div></section>';
   }
   function behaviorTile(p, i, extra, category) {
     var picker = extra === 'picker-behavior', hint = category ? '<span class="behavior-category">' + esc(category) + '</span>' : '';
@@ -2423,6 +2452,7 @@
       else openForm('behaviorPicker', { query: '', page: 0 });
     }
     else if (action === 'points-new') choosePoints(null);
+    else if (action === 'book-preset') bookPreset(id, element);
     else if (action === 'choose-point') {
       item = find(state.pointItems, id);
       if (item && item.enabled) choosePoints(item);

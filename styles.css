@@ -242,6 +242,11 @@ em { font-style: normal; }
 .award-option small { display: block; color: var(--muted); }
 .award-option[aria-pressed="true"] { border-color: var(--action-primary); background: var(--tint); box-shadow: inset 0 0 0 1px var(--action-primary); }
 .award-options-empty { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 14px; }
+.award-options[data-quick="true"] { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.award-fast-row { display: flex; gap: 5px; min-width: 0; }
+.award-book { flex: 1; background: #edf5eb; border-color: #c2d4bc; }
+.award-book b { border-radius: 6px; padding: 3px 6px; color: #235233; background: #dcebd7; }
+.award-adjust { flex: 0 0 48px; min-height: 48px; border: 0; border-radius: 9px; background: transparent; color: var(--action-primary); font: inherit; font-size: 13px; }
 .ledger-sheet[data-form-kind="points"] .sheet-form > .sheet-footer { background: var(--paper); border-top: 1px solid var(--rule); }
 .task-edit-actions { display: flex; flex-wrap: wrap; margin-top: 12px; }
 .task-edit-actions > .btn { flex: 1; min-width: 125px; margin: 0 5px 8px 0; font-size: 14px; }

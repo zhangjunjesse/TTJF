@@ -233,7 +233,7 @@ async function matching() {
       for (const label of ['学习','运动']) assert.ok(choices.some(row => row.text.includes(label) && row.accessible.includes(label)), label);
     }
     assert.equal(await page.$('.points-home [data-action="choose-point"]'), null);
-    await click(page, action('add-points')); await checkChoices('#editor-form [data-action="choose-point"]');
+    await click(page, action('add-points')); await checkChoices('#editor-form [data-action="book-preset"]');
   });
 }
 

@@ -48,9 +48,13 @@ async function setup() {
       await saveFixture({id:'same-' + categoryId, type:'points.add', name:'五分钟挑战', points:3, categoryId, saveAsTemplate:true});
     }
   }
+  if (scenario === 'two-taps' || scenario === 'two-taps-pin') {
+    await saveFixture({id:'seed-quick', type:'points.add', name:'一起阅读', points:3, categoryId:'study', saveAsTemplate:true});
+    if (scenario === 'two-taps-pin') await trust(false);
+  }
   await page.reload({waitUntil:'load'}); await Q.ready(page, family);
   await B.homeView(page, 'points'); await Q.home(page);
-  if (!['pin','setup'].includes(scenario)) {
+  if (!['pin','setup','two-taps-pin'].includes(scenario)) {
     await page.waitForFunction(() => window.FamilyDemo.getUI().parentDeviceEnabled === true);
   }
 }
@@ -105,10 +109,10 @@ async function presets() {
   const old = before.pointItems.find(item => item.id === 'item-old-reading');
   assert.equal(Object.hasOwn(old, 'categoryId'), false);
   await openAward();
-  const visibleChoices = await page.$$eval('#award-options button', nodes => nodes.map(node => node.dataset.id));
+  const visibleChoices = await page.$$eval('#award-options [data-action="book-preset"]', nodes => nodes.map(node => node.dataset.id));
   assert.deepEqual(visibleChoices.toSorted(), before.pointItems.filter(item => item.enabled).map(item => item.id).toSorted());
   for (const [id, category] of [['study','学习'],['exercise','运动']]) {
-    const button = choice('item-same-' + id);
+    const button = action('book-preset', 'item-same-' + id);
     assert.match(await page.$eval(button, node => node.innerText), new RegExp(category));
     assert.match(await page.$eval(button, node => node.getAttribute('aria-label')), new RegExp(category));
   }
@@ -135,6 +139,32 @@ async function presets() {
   assert.equal(after.points.length, before.points.length + 1);
   assert.deepEqual([row.itemId, row.name, row.points, row.reason, row.categoryId], [old.id, old.name, 9, '给妹妹讲了结尾', 'category-creative']);
   assert.deepEqual(after.pointItems, before.pointItems);
+}
+
+async function twoTaps() {
+  const before = await stored(), marker = env.calls.length;
+  const selector = action('book-preset', 'item-seed-quick');
+  await page.evaluate(() => {
+    window.awardTaps = [];
+    document.addEventListener('click', event => {
+      const target = event.target.closest('[data-action]');
+      if (target && event.isTrusted) window.awardTaps.push(target.dataset.action);
+    }, true);
+  });
+  await openAward();
+  assert.match(await page.$eval(selector, n => n.innerText), /一起阅读[\s\S]*加 3 分/);
+  await click(page, selector);
+  assert.deepEqual(await page.evaluate(() => window.awardTaps), ['add-points','book-preset']);
+  if (scenario === 'two-taps-pin') {
+    await page.waitForSelector('#parent-form [name="answer"]', {visible:true});
+    assert.deepEqual(await stored(), before);
+    await enterPin();
+  } else await booked();
+  const after = await stored(), saved = after.points.at(-1);
+  assert.deepEqual([saved.name, saved.points, saved.categoryId, saved.itemId], ['一起阅读',3,'study','item-seed-quick']);
+  assert.equal(after.points.length, before.points.length + 1);
+  assert.equal(env.calls.slice(marker).filter(call => call.path === '/api/action').length, 1);
+  if (scenario !== 'two-taps-pin') assert.ok(!env.calls.slice(marker).some(call => call.path === '/api/parent/challenge'));
 }
 
 async function pin() {
@@ -207,6 +237,8 @@ async function retry() {
 
 Q.execute(async () => {
   const cases = {
+    'two-taps':['Two physical clicks from the home book one template award', twoTaps],
+    'two-taps-pin':['Two physical clicks from the home reach the required PIN with no intermediate confirmation', twoTaps],
     empty:['Trusted custom award and new template share one explicit submit', empty],
     presets:['All enabled presets fill the same editor and keep score, category, time and reason editable', presets],
     pin:['The submitted editor opens PIN verification directly and permits a return to editing', pin],

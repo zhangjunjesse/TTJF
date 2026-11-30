@@ -373,24 +373,24 @@ test('templates with the same name and score show their categories before select
   h.click('add-points', null, true);
   for (const id of ['book', 'uncategorized', 'ball']) {
     const label = { book: '学习', uncategorized: '未分类', ball: '运动' }[id];
-    const { spoken, visible } = card('data-action="choose-point"', id);
+    const { spoken, visible } = card('data-action="book-preset"', id);
     assert.ok(spoken.includes(label) && visible.includes(label), 'Both labels distinguish ' + id);
   }
-  const separate = card('data-action="choose-point"', 'longer');
+  const separate = card('data-action="book-preset"', 'longer');
   assert.ok(!separate.spoken.includes('学习') && !separate.visible.includes('学习'));
   const legacy = { id: 'old', name: '跳绳五分钟', enabled: true, points: 3, reason: '' };
   current.state.pointItems = [legacy, { ...legacy, id: 'manual-none', categoryId: '' }];
   h.click('form-close', null, true);
   h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 3 });
   h.click('add-points', null, true);
-  assert.match(card('data-action="choose-point"', 'old').visible, /运动/);
-  assert.match(card('data-action="choose-point"', 'manual-none').visible, /未分类/);
+  assert.match(card('data-action="book-preset"', 'old').visible, /运动/);
+  assert.match(card('data-action="book-preset"', 'manual-none').visible, /未分类/);
   current.state.pointItems = [legacy, { ...legacy, id: 'sport', categoryId: 'exercise' }, { ...legacy, id: 'disabled', enabled: false, categoryId: '' }];
   h.click('form-close', null, true);
   h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 4 });
   h.click('add-points', null, true);
-  assert.doesNotMatch(card('data-action="choose-point"', 'old').visible, /运动/);
-  assert.doesNotMatch(card('data-action="choose-point"', 'sport').visible, /运动/);
+  assert.doesNotMatch(card('data-action="book-preset"', 'old').visible, /运动/);
+  assert.doesNotMatch(card('data-action="book-preset"', 'sport').visible, /运动/);
 });
 
 test('editing template scores preserves missing, uncategorized and archived choices while a new award uses active categories', () => {
