@@ -625,9 +625,98 @@ async function entryGesturesFlow(page, env, family) {
   });
 }
 
+async function redeemBooks(page, env, family, open) {
+  const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
+  const marker = env.calls.length;
+  await open();
+  for (const [instruction, quantity] of [['兑换书扣1分', 1], ['兑换书两本，减2分。', 2]]) {
+    await Q.check(instruction, async () => {
+      const before = await saved();
+      await B.fill(page, '#assistant-chat-input', instruction);
+      await click(page, '#assistant-chat-send');
+      if (quantity === 2) {
+        await page.waitForSelector(selector('apply'), {visible:true});
+        await B.fill(page, '#assistant-chat-input', '申请');
+        await click(page, '#assistant-chat-send');
+        await page.waitForFunction(() => document.querySelectorAll('.assistant-message-user').length === 3 && !document.querySelector('#assistant-chat-input').disabled &&
+          document.querySelectorAll('[data-assistant-action="apply"]').length === 1);
+      }
+      await click(page, selector('apply'));
+      await page.waitForSelector('#parent-form', {visible:true});
+      const summary = await page.$eval('.authorization-summary', node => node.textContent);
+      assert.ok(summary.includes(quantity === 1 ? '新增礼品书' : '礼品书'));
+      assert.ok(summary.includes('数量' + quantity) && summary.includes('本次扣分−' + quantity));
+      assert.equal(await page.$('#parent-form [name="answer"]'), null);
+      assert.deepEqual(await saved(), before);
+      await click(page, Q.parentSubmit);
+      await page.waitForFunction(() => document.querySelector('#assistant-chat-input') && !document.querySelector('[data-assistant-action="apply"]') &&
+        document.querySelector('#family-assistant-panel').textContent.includes('已办理'));
+      await Q.settled(page);
+      const after = await saved();
+      assert.equal(after.revision, before.revision + 1);
+      assert.equal(after.state.redemptions.length, before.state.redemptions.length + 1);
+      const record = after.state.redemptions.at(-1), books = after.state.rewards.filter(row => row.name === '书');
+      assert.equal(books.length, 1);
+      assert.equal(books[0].points, 1);
+      assert.equal(record.rewardId, books[0].id);
+      assert.equal(record.points, quantity);
+      assert.equal(record.quantity || 1, quantity);
+      assert.equal(Q.M.totals(after.state).available, Q.M.totals(before.state).available - quantity);
+      if (quantity === 2) {
+        await page.waitForFunction(() => /书 × 2 · -2 分/.test(document.querySelector('#family-assistant-panel').textContent));
+        await Q.shot(page, 'two-books-receipt');
+      }
+    });
+  }
+  const confirmed = await saved();
+  await B.fill(page, '#assistant-chat-input', '申请');
+  await click(page, '#assistant-chat-send');
+  await page.waitForFunction(() => document.querySelectorAll('.assistant-message:not(.assistant-message-user)').length === 4 &&
+    !document.querySelector('[data-assistant-action="apply"]'));
+  assert.deepEqual(await saved(), confirmed);
+  assert.deepEqual(env.calls.slice(marker).filter(call => ['/api/parent/challenge','/api/parent/verify'].includes(call.path)), []);
+  await click(page, 'button' + selector('close'));
+  await click(page, action('jump-rewards'));
+  await click(page, action('rewards-history'));
+  await click(page, action('record-detail', 'redemption:' + confirmed.state.redemptions.at(-1).id));
+  assert.match(await page.$eval('.points-record-detail', node => node.textContent), /数量2单价1 分/);
+}
+
+async function redeemAfterPriceReply(page, env, family, open) {
+  const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
+  await open();
+  await Q.check('a price reply completes the pending book redemption', async () => {
+    const before = await saved();
+    await B.fill(page, '#assistant-chat-input', '兑换礼品书。');
+    await click(page, '#assistant-chat-send');
+    const reply = await page.waitForSelector('.assistant-message:not(.assistant-message-user) .assistant-message-content', {visible:true});
+    const question = await reply.evaluate(node => node.textContent);
+    assert.match(question, /书/);
+    assert.match(question, /多少分|几分|多少积分|价格|单价/);
+    assert.equal(await page.$(selector('apply')), null);
+    await B.fill(page, '#assistant-chat-input', '1积分一本');
+    await click(page, '#assistant-chat-send');
+    await click(page, selector('apply'));
+    await page.waitForSelector('#parent-form', {visible:true});
+    const review = await page.$eval('.authorization-summary', node => node.textContent);
+    assert.match(review, /新增礼品书/);
+    assert.match(review, /数量1.*本次扣分−1/);
+    assert.deepEqual(await saved(), before);
+    await click(page, Q.parentSubmit);
+    await page.waitForFunction(() => document.querySelector('#family-assistant-panel')?.textContent.includes('已办理'));
+    const after = await saved();
+    assert.equal(after.revision, before.revision + 1);
+    assert.deepEqual(after.state.rewards.map(row => [row.name,row.points]), [['书',1]]);
+    assert.deepEqual(after.state.redemptions.map(row => [row.rewardId,row.points]), [[after.state.rewards[0].id,1]]);
+    assert.equal(Q.M.totals(after.state).available, Q.M.totals(before.state).available - 1);
+    await Q.shot(page, 'book-price-reply-receipt');
+  });
+}
+
 async function run() {
   const device = process.env.ASSISTANT_FLOW_CASE || 'phone';
-  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
+  const redemptionCase = device === 'redeem-books' || device === 'redeem-price';
+  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'redeem-books', 'redeem-price', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
     'first-pin', 'first-pin-retry', 'first-pin-conflict', 'first-pin-concurrent', 'cloud-voice', 'cloud-voice-cold', 'entry-gestures', 'standalone-canvas'].includes(device));
   if (device === 'standalone-canvas') { await standaloneCanvas.run(); return; }
   if (device.startsWith('launcher-')) {
@@ -640,7 +729,11 @@ async function run() {
     '现在几点':null,
     '给我的纸飞机起个名字':'叫「折翼号」怎么样？'
   };
-  const assistant = createAssistantService(device === 'greeting' ? {
+  const assistant = createAssistantService(redemptionCase ? {
+    apiKey:'test-only', chatEnabled:true, fetch:async () => Response.json({choices:[{
+      finish_reason:'tool_calls', message:{role:'assistant',tool_calls:[{id:'eligibility',type:'function',function:{name:'read_rewards',arguments:'{}'}}]}
+    }]})
+  } : device === 'greeting' ? {
     apiKey:'test-only',chatEnabled:true,fetch:async (_url, options) => {
       const request = JSON.parse(options.body);
       const {instruction,context} = JSON.parse(request.messages.at(-1).content);
@@ -673,6 +766,12 @@ async function run() {
     revision:initial.body.revision, action:{id:'assistant-test-pin',type:'parent.setup',method:'pin',pin:Q.PIN,confirmPin:Q.PIN}
   });
   if (setup) assert.equal(setup.status, 200);
+  if (redemptionCase) {
+    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,credential:Q.PIN});
+    assert.equal(enabled.status, 200);
+    const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points:5}});
+    assert.equal(credit.status, 200);
+  }
   if (device === 'template') {
     const rule = {id:'assistant-test-template',type:'pointItem.save',item:{id:'reading-rule',name:'独立阅读',points:8,reason:'上次的情况',enabled:true,categoryId:'exercise'}};
     const revision = setup.body.revision;
@@ -704,6 +803,8 @@ async function run() {
     await page.waitForSelector('#assistant-chat-input', {visible:true});
   };
   if (provider) { await cloudVoice.verify(page, env, provider); return; }
+  if (device === 'redeem-books') { Q.phase(device); await redeemBooks(page, env, family, open); return; }
+  if (device === 'redeem-price') { Q.phase(device); await redeemAfterPriceReply(page, env, family, open); return; }
   if (device === 'entry-gestures') { Q.phase(device); await entryGesturesFlow(page, env, family); return; }
   if (device === 'first-pin' || device === 'first-pin-retry') { await firstPinFlow(page, env, device, open); return; }
   if (device.startsWith('first-pin-')) { await firstPinConflictFlow(page, env, device, open); return; }

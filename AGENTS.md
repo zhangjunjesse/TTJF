@@ -3,7 +3,7 @@
 ## 工作方式
 
 - 默认维护模式。修改保持在当前任务范围；公开接口、持久化和业务行为的变化需有明确任务依据。
-- 子 agent 使用 `gpt-6.1-sol` / `max`，`fork_turns="none"` 或必要的正整数；新建独立会话使用 `gpt-6-astra` / `xhigh`。没有用户请求不新建独立会话。
+- 子 agent 显式使用 `gpt-6.2-astra` / `max` 和 `fork_turns="none"`。研发独立会话默认 `gpt-6.2-astra` / `max`，其他新建独立会话默认 `gpt-6-astra` / `xhigh`。没有用户请求不新建独立会话。
 - 长任务遵循用户全局规范。进度与结果写入文件；不得起依赖当前会话存活的裸后台任务。可按文件或场景拆分短验证，分别保存输出，不将未跑项目记为通过。
 - 家长助手的输入区遵循[自解释界面约定](docs/self-explanatory-ui.md)。底部不设常驻说明行或教学气泡。语音厂商和技术细节写在文档，手势说明供读屏使用。录音时显示转写和当前状态；按需显示字数、权限或错误反馈。
 
@@ -31,7 +31,7 @@
 - `npm run test:saas`：真实临时 SQLite 文件、账号/家庭/业务/生命周期/清理及备份恢复。
 - `test/saas-package.test.cjs` 已纳入 `test:saas`：验证 Docker 显式 COPY 和默认拒绝清单包含 HTML 资源，并通过真实 SaaS HTTP 检查临时打包静态根；不等于实际镜像构建。
 - `npm run test:browser`、`npm run test:browser:full`：真实 SaaS 浏览器消费链；需要 Edge/Chrome，可通过 `BROWSER_PATH` 指定。
-- `npm run test:parent-device:browser` 使用独立的 SaaS 和 SQLite 验证本机日常免验证。用 `PARENT_DEVICE_CASE=pin|math|award|redeem|scope|stale` 分别检查开启方式、加分、兑换、会话隔离和撤销后仍打开的确认页。
+- `npm run test:parent-device:browser` 使用独立的 SaaS 和 SQLite 验证本机日常免验证。用 `PARENT_DEVICE_CASE=pin|math|award|redeem|gift|management|scope|stale` 选择开启方式、加分、兑换、编辑礼品、常用行为与提醒管理、会话隔离或撤销后仍打开的确认页。`management` 还覆盖已打开的页面收到当前登录的新设置。
 - `npm run build:farm`、`npm run test:farm-renderer`：场景源码实质变化时使用；不要把旧 renderer 的检查结果冒充当前 SaaS 验证。
 - `npm run test:world`：场景宿主路由、匿名投影、生命周期与降级回归；已纳入 `npm test`。`npm run test:world:browser` 默认运行 points 组，通过 `WORLD_TEST_CASE` 选择各独立短组，范围见 `docs/threejs-farm-world.md`。组件 renderer 支持 `TEST_CASE_PATTERN` 分组及 `TEST_ARTIFACT_DIR`，未选择项明确报告，不覆盖历史图像。
 - `npm run test:world:contrast`：真实控件渐变、交互状态和禁用状态；`npm run test:farm-context:browser`：真实 WebGL 丢失/恢复，`FARM_CONTEXT_CASE` 分别选 `switching`（默认）、`loading-first`、`restoring-first`、`dispose`。各组独立执行并落盘。
@@ -43,6 +43,9 @@
 - `AWARD_PHOTO_CASE=controls` 验证触屏添加照片、选满三张和重拍。`AWARD_PHOTO_CASE=detail` 验证从首页、积分记录和七日小结进入详情，从指定缩略图看大图，再返回原位置。用 `AWARD_PHOTO_WIDTH` 设置手机视口宽度。
 - `npm run test:ui:keyboard` 在真实 SaaS 表单上模拟手机键盘压缩、移动可见区域。用 `MOBILE_KEYBOARD_CASE=award|template|reminder|pin|pin-landscape` 分别检查立即加分（默认）、常用行为、提醒和竖屏/横屏家长 PIN。系统输入法和 Safari 真机需单独验收。
 - `npm run test:assistant:flow` 使用真实 SaaS 和临时 SQLite，按 `ASSISTANT_FLOW_CASE=phone|template|tablet|landscape|greeting` 验证助手交接、记账、清空、布局和问候回复来源。`launcher-phone` 和 `launcher-tablet` 检查底栏居中、导航触控、减少动态效果和焦点恢复。`voice-award` 使用模拟识别结果验证长按发消息、核对分数、家长授权到最终入账。
+- `ASSISTANT_FLOW_CASE=redeem-books` 用手机尺寸浏览器验证「兑换书扣1分」、复用礼品兑换两本、追问「申请」和本机免 PIN 确认，并核对 SQLite 余额和兑换记录。
+- 同一入口设 `ASSISTANT_FLOW_CASE=redeem-price`，验证礼品缺价时追问、补价后确认，以及实际账本只扣一笔。
+- `npm run test:assistant:redemption` 使用合成家庭检查兑换意图、多轮追问和 SQLite 回执。在修改模型、提示词、工具和账本时使用相同的测试。发现新的误识别时，把原句和必要的前一轮改写成去标识的测试数据，并断言礼品、数量、扣分或需要追问的字段。
 - `npm run test:assistant:panel` 按 `ASSISTANT_PANEL_CASE=layout|lifecycle|drafts|voice|hold|hold-touch|history` 独立验证面板交互。`hold` 测松手发送和听不清时留稿，`hold-touch` 测触屏滑动取消与转文字。面板和集成测试均支持 `TEST_ARTIFACT_DIR`。嘈杂环境的转写准确率需用真机录音另测。
 - 助手草稿进入首次家长验证时，用 `ASSISTANT_FLOW_CASE=first-pin|first-pin-retry|first-pin-conflict|first-pin-concurrent` 分别验证正常续办、响应丢失后重试、并发设置 PIN 和独立记账导致草稿过期。
 - `ASSISTANT_PANEL_CASE=receipts|mixed-notes` 分别验证历史卡片的逐项办理状态，以及含办理步骤的历史消息能显示当时的查询答复和追问。
@@ -53,10 +56,24 @@
 - `TEST_ARTIFACT_DIR` 可把本轮证据写到独立目录；避免覆盖历史验收。详细范围和本次已知失败基线见 `docs/sqlite-verification.md`。
 - `npm run test:pet-home:browser` 通过隔离的 SaaS/SQLite 测试伙伴首页。`PET_HOME_CASE=home|preview|rotation|scope|touch|portraits` 选择场景，`PET_HOME_WIDTH`、`PET_HOME_HEIGHT` 选择手机或平板视口。`portraits` 检查 WebGL 不可用时的十套形态、成长足迹和伙伴设置。实体 iPad/Safari 需单独验收。
 - `farm/forest-bud/` 提供晶叶龙的模型、动作和成长装扮。改动形象后运行 `npm run build:farm` 和 `node tools/render-dragon-portraits.cjs`，同步实时模型与 `assets/farm/portraits/` 的静态图。
-- 截至接手检查，远端未配置 GitHub Actions。具体 PR 的检查状态需另外核实，不能把本地通过称作 CI 通过。
+- `.github/workflows/assistant-redemption.yml` 在 PR 和推送到 main 时运行兑换对话、SQLite 和 Edge 场景。远端执行结果及是否被设为合并必需检查，以对应 PR 和分支规则为准。
 
 ## 边界与遗留热点
 
 - `app.js`、`model.js` 和历史浏览器测试较大；只整理与当前行为有关的职责，不借本次任务做全仓重构。
 - `sqlite.cjs` 只负责本项目 SQLite 连接、值转换、事务和文件生命周期，不添加 PG 语法模拟或通用多数据库框架。
 - 原生 iPad/Safari、外部 SMTP/HTTPS、生产恢复和长期负载需对应环境验收；桌面自动化不替代这些检查。
+
+## Agent skills
+
+### Issue tracker
+
+需求、问题和规格记录在 [zhangjunjesse/TTJF 的 GitHub Issues](https://github.com/zhangjunjesse/TTJF/issues)。具体规则见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+
+### Triage labels
+
+使用五个默认分流角色：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`。含义见 [docs/agents/triage-labels.md](docs/agents/triage-labels.md)。
+
+### Domain docs
+
+采用单一上下文：根目录 `GLOSSARY.md` 和 `docs/adr/` 按需创建。读取规则见 [docs/agents/domain.md](docs/agents/domain.md)；已有项目事实、验证依据和历史决定继续沿用本文件上文的指引。

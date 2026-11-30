@@ -1,7 +1,7 @@
 'use strict';
 
 // One bounded case per process, with a real SaaS, synthetic account and fresh SQLite.
-// PARENT_DEVICE_CASE=pin|math|award|redeem|scope|stale node test/parent-device-browser.cjs
+// PARENT_DEVICE_CASE=pin|math|award|redeem|gift|management|scope|stale node test/parent-device-browser.cjs
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const Q = require('./saas-browser.cjs');
 const { B, M, PIN, PASSWORD, action: a, click, save, parentSubmit } = Q;
 const CASE = process.env.PARENT_DEVICE_CASE || 'pin';
-assert.ok(['pin', 'math', 'award', 'redeem', 'scope', 'stale'].includes(CASE), 'Unknown PARENT_DEVICE_CASE');
+assert.ok(['pin', 'math', 'award', 'redeem', 'gift', 'management', 'scope', 'stale'].includes(CASE), 'Unknown PARENT_DEVICE_CASE');
 const TOGGLE = a('parent-device-toggle');
 const CREDENTIAL = '#editor-form [name="credential"]';
 const EMAIL = 'parent-device-' + CASE + '-' + Q.RUN + '@example.test';
@@ -90,9 +90,11 @@ async function setup() {
   await Q.registerAndVerify(page, EMAIL);
   familyId = await Q.createFamily(page, '合成本机授权家庭', CHILD);
   await fixtureAction(CASE === 'math' ? { type: 'parent.setup', method: 'math' } : { type: 'parent.setup', method: 'pin', pin: PIN, confirmPin: PIN }, false);
+  if (CASE === 'redeem' || CASE === 'gift') {
+    await fixtureAction({ type: 'reward.save', reward: { id: GIFT, name: '合成彩色铅笔', points: 8, category: 'daily', enabled: true, icon: 'pencil' } });
+  }
   if (CASE === 'redeem') {
     await fixtureAction({ type: 'points.add', name: '合成兑换积分', points: 20, reason: '' });
-    await fixtureAction({ type: 'reward.save', reward: { id: GIFT, name: '合成彩色铅笔', points: 8, category: 'daily', enabled: true, icon: 'pencil' } });
     await fixtureAction({ type: 'redemption.request', rewardId: GIFT }, false);
   }
   await reload();
@@ -192,6 +194,60 @@ async function redeem() {
     assert.equal(await page.$('#parent-form [name="answer"]'), null); progress('One explicit gift confirmation debited 8 points once without a PIN prompt');
   });
 }
+async function confirmEdit(trigger, type, title, expected, options = {}) {
+  const before = await stored(), marker = env.calls.length;
+  await click(page, trigger);
+  await page.waitForFunction(() => ['confirm', 'verify'].includes(window.FamilyDemo.getUI().authPhase));
+  assert.equal((await Q.ui(page)).authPhase, 'confirm', type + ' should show the change without asking for PIN');
+  assert.equal(await page.$eval('#sheet-title', node => node.textContent), title);
+  await assertReviewUncommitted(before, marker, expected);
+  if (options.cancel) {
+    await click(page, '.sheet-footer ' + a('parent-cancel')); assert.deepEqual(await stored(), before);
+    await click(page, trigger); await assertReviewUncommitted(before, marker, expected);
+  }
+  if (options.shot) await Q.shot(page, options.shot);
+  await B.click(page, parentSubmit, { clickCount: 2 }); await waitNoAuth();
+  const after = await stored();
+  assert.equal(after.revision, before.revision + 1);
+  const writes = recent(marker, '/api/action');
+  assert.equal(writes.length, 1); assert.equal(writes[0].action.type, type); assert.equal(writes[0].action.hasGrant, false);
+  assert.deepEqual(recent(marker, '/api/parent/challenge'), []);
+  assert.deepEqual(recent(marker, '/api/parent/verify'), []);
+  return after.state;
+}
+async function gift() {
+  await setDevice(true); await reload();
+  await page.waitForFunction(() => window.FamilyDemo.getUI().parentDeviceEnabled === true);
+  await Q.check('Editing an existing gift on a trusted device confirms the changed name and price without a PIN or a debit', async () => {
+    await click(page, a('jump-rewards')); await click(page, a('reward-list')); await click(page, a('reward-edit', GIFT));
+    await B.fillForm(page, { name: '周末滑冰鞋', points: 150 });
+    const state = await confirmEdit(save, 'reward.save', '保存礼品', /周末滑冰鞋[\s\S]*150/, { cancel: true, shot: 'edit-gift-review' });
+    assert.deepEqual(state.rewards.filter(row => row.id === GIFT).map(row => [row.name, row.points]), [['周末滑冰鞋', 150]]);
+    assert.deepEqual(M.totals(state), { earned: 0, spent: 0, available: 0 });
+  });
+}
+async function management() {
+  await page.waitForFunction(() => window.FamilyDemo.getUI().parentDeviceEnabled === false);
+  await setDevice(true);
+  await Q.check('An already open tab picks up this login’s approved device setting when saving its first template', async () => {
+    await click(page, a('all-behaviors')); await click(page, a('point-list')); await click(page, a('point-item-new'));
+    await B.fillForm(page, { name: '自己收书包', points: 4 });
+    const state = await confirmEdit(save, 'pointItem.save', '保存常用行为', /自己收书包[\s\S]*4/);
+    const item = state.pointItems.find(row => row.name === '自己收书包'); assert.ok(item);
+    await Q.home(page); await click(page, a('all-behaviors')); await click(page, a('point-list')); await click(page, a('point-item-edit', item.id));
+    const after = await confirmEdit(a('point-item-delete', item.id), 'pointItem.delete', '确认删除常用行为', /自己收书包/);
+    assert.equal(after.pointItems.some(row => row.id === item.id), false);
+  });
+  await Q.check('Saving and cancelling a reminder uses the reminder review on a trusted device', async () => {
+    await Q.home(page); await B.navigate(page, 'reminders'); await click(page, a('task-new'));
+    await B.fillForm(page, { title: '带好水杯' });
+    const state = await confirmEdit(save, 'task.save', '保存提醒', /带好水杯/);
+    const task = state.tasks.find(row => row.title === '带好水杯'); assert.ok(task);
+    await click(page, a('task-edit', task.id));
+    const after = await confirmEdit(a('task-delete', task.id), 'task.delete', '取消提醒', /带好水杯/);
+    assert.equal(after.tasks.find(row => row.id === task.id).deleted, true);
+  });
+}
 async function scope() {
   await setDevice(true); await reload();
   await Q.check('Refresh keeps the same session trusted; a second login stays protected; revocation restores the PIN requirement', async () => {
@@ -237,6 +293,6 @@ async function stale() {
   });
 }
 Q.execute(async () => {
-  await setup(); await ({ pin, math, award, redeem, scope, stale })[CASE]();
+  await setup(); await ({ pin, math, award, redeem, gift, management, scope, stale })[CASE]();
   assert.deepEqual(Q.report.pageErrors, []); progress('Selected browser case passed');
 });

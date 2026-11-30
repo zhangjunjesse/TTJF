@@ -585,7 +585,7 @@
       "type": "function",
       "function": {
         "name": "draft_direct_redemption",
-        "description": "整理真实礼品的直接兑换候选，应用取最新价格并要求家长确认验证。一般先申请；只查不兑时禁止调用。",
+        "description": "家长要当场兑换礼品并扣分时，准备一张按数量合计扣分的确认卡。rewardId 和 rewardName 二选一。已有礼品按现价核对；新礼品需要完整名称和家长指定的合计分数。确认时才创建缺少的礼品并兑换。只查资格用 read_rewards。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -593,11 +593,27 @@
               "type": "string",
               "maxLength": 200,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$"
+            },
+            "rewardName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "家长说的完整礼品名，不含数量、量词和价格"
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "兑换件数，默认为 1"
+            },
+            "totalPoints": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "家长指定的本笔总扣分。若已有礼品且未指定，按目录单价乘以件数"
             }
           },
-          "required": [
-            "rewardId"
-          ],
+          "required": [],
           "additionalProperties": false
         }
       }

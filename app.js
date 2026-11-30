@@ -558,9 +558,12 @@
     if (saas) loadParentDevice();
     request('GET', '/api/meta', null, function (status, result) { if (status === 200) { if (result.assistant) meta.assistant = result.assistant; acceptParent(result.parent, result.revision); refreshParentEditor(); if (!ui.form && !ui.auth) render(false); } });
   }
-  function loadParentDevice() {
-    if (!saas || !scopeReady() || parentDevice.busy) return;
-    var device = parentDevice, sequence = ++device.sequence;
+  function loadParentDevice(whenReady) {
+    if (!saas || !scopeReady()) return;
+    var device = parentDevice;
+    if (whenReady) device.whenReady = whenReady;
+    if (device.busy || device.loading) return;
+    var sequence = ++device.sequence;
     device.loading = true;
     request('GET', '/api/parent/device', null, function (status, result) {
       if (parentDevice !== device || sequence !== device.sequence) return;
@@ -571,6 +574,8 @@
         var control = document.getElementById('parent-device-settings');
         if (control) control.innerHTML = parentDeviceControl();
       } else if (ui.auth && ui.auth.phase === 'confirm') render(false);
+      var ready = device.whenReady; device.whenReady = null;
+      if (ready) ready();
     });
   }
   function saveParentDevice(enabled, credential) {
@@ -590,6 +595,7 @@
         render(false);
         if (ui.form === f) showError(status === 0 ? '本机设置结果待确认' : errorText(result));
       }
+      if (device.whenReady) loadParentDevice();
     });
     credential = ''; delete body.credential;
   }
@@ -763,8 +769,22 @@
     ui.auth = { tx: tx, recoveryAward: !!recoveringAward, rebasedAwardTime: rebasedAwardTime, phase: tx.action.type === 'points.add' || canSkipParent(tx.action) ? 'confirm' : meta.parent.configured === false ? 'setup' : 'loading', busy: false, challengeId: null, method: 'pin', question: '', expiresAt: null, autoPin: null };
     if (tx.uncertain && (tx.grant || tx.deviceAttempt)) { submitTransaction(tx); return; }
     if (awardReview === 'confirmed' && !recoveringAward && !tx.uncertain) { authorizeConfirmedAction(ui.auth); return; }
-    if (ui.auth.phase === 'confirm' && isGiftDebit(tx.action) && tx.form && !tx.form.assistantDraft && ['rewards', 'request', 'approve'].indexOf(tx.form.kind) >= 0) { authorizeConfirmedAction(ui.auth); return; }
-    render(false); if (ui.auth.phase === 'loading') issueChallenge(ui.auth);
+    if (isGiftDebit(tx.action) && tx.form && !tx.form.assistantDraft && ['rewards', 'request', 'approve'].indexOf(tx.form.kind) >= 0) { authorizeConfirmedAction(ui.auth); return; }
+    if (ui.auth.phase === 'loading') checkBeforeChallenge(ui.auth, false); else render(false);
+  }
+  function checkBeforeChallenge(auth, reviewed) {
+    if (!saas || meta.parent.configured !== true || !M.allowsParentDevice(auth.tx.action.type)) { issueChallenge(auth); return; }
+    auth.phase = 'loading'; auth.busy = true; render(false);
+    loadParentDevice(function () {
+      if (auth !== ui.auth) return;
+      auth.busy = false;
+      if (parentDevice.enabled == null) {
+        ui.auth = null; render(false); showError('暂时无法读取本机免验证设置，请重试。'); return;
+      }
+      if (!canSkipParent(auth.tx.action)) { issueChallenge(auth); return; }
+      if (reviewed) { auth.tx.deviceAttempt = true; submitTransaction(auth.tx); }
+      else { auth.phase = 'confirm'; render(false); }
+    });
   }
   function issueChallenge(auth) {
     if (auth !== ui.auth) return;
@@ -855,7 +875,7 @@
     if (auth.tx.revision !== revision) { conflict(auth.tx, { revision: revision, state: state }); return; }
     if (canSkipParent(auth.tx.action)) { auth.tx.deviceAttempt = true; submitTransaction(auth.tx); return; }
     if (meta.parent.configured === false) { auth.phase = 'setup'; render(false); }
-    else issueChallenge(auth);
+    else checkBeforeChallenge(auth, true);
   }
   function submitParent(form) {
     var auth = ui.auth; if (!auth || auth.busy || pending) return;
@@ -1420,7 +1440,7 @@
         var action = makeAction(ui.form, ui.form.data);
         beginAction(action, action.type === 'points.add' ? '已加 ' + action.points + ' 分。' : '分类已保存', mode === 'confirm' ? 'confirmed' : null);
       } catch (e) { showError(errorText(e)); }
-    }
+    } else if (binding.type === 'reward.redeem') beginAction(clone(ui.form.data.command), '已兑换');
     return true;
   }
   function assistantEditor(result) {
@@ -1452,10 +1472,8 @@
   function assistantReviewBody(command) {
     if (!command) return empty('请重新打开助手核对');
     var target, rows = [];
-    if (command.type === 'reward.redeem') {
-      target = find(state.rewards, command.rewardId);
-      rows = [['直接兑换', target && target.name], ['本次扣分', (target && target.points) + ' 分'], ['可兑换积分', M.totals(state).available + ' 分']];
-    } else if (command.type === 'redemption.cancel') {
+    if (command.type === 'reward.redeem') return actionSummary(command);
+    if (command.type === 'redemption.cancel') {
       target = find(state.requests, command.requestId);
       rows = [['取消待审批申请', target && target.name], ['本次扣分', '0 分']];
     } else if (command.type === 'pointItem.delete') {
@@ -1674,8 +1692,9 @@
     if (!scopeReady()) return;
     clearToast();
     var notice = document.getElementById('toast');
+    var quantity = record.quantity > 1 ? ' × ' + esc(record.quantity) : '';
     notice.innerHTML = '<span class="gift-receipt-mark" aria-hidden="true">' + icon('gift') + icon('spark') + '</span>' +
-      '<span class="gift-receipt-copy"><strong>换到「' + esc(record.name) + '」啦！</strong><span>扣 ' + record.points + ' 分，剩 ' + M.totals(state).available + ' 分</span></span>';
+      '<span class="gift-receipt-copy"><strong>换到「' + esc(record.name) + '」' + quantity + '啦！</strong><span>扣 ' + record.points + ' 分，剩 ' + M.totals(state).available + ' 分</span></span>';
     notice.className = 'toast visible gift-receipt'; notice.style.display = '';
     expireToastAfter(4200);
   }
@@ -1802,7 +1821,7 @@
     var positive = kind === 'points', detail = '', meta = '';
     if (kind === 'purchases') meta = record.quantity + ' 件 × ' + record.unitPoints + ' 分/件';
     else if (positive) { detail = record.reason || ''; meta = pointCategoryName(record.categoryId, categories) + (detail.trim() ? '' : ' · 未填写原因'); }
-    else { detail = record.note || ''; meta = category(record.category) + '礼品'; }
+    else { detail = record.note || ''; meta = category(record.category) + '礼品' + (record.quantity > 1 ? ' × ' + record.quantity : ''); }
     var repeated = detail.trim() === String(record.name).trim();
     var photos = positive && record.photoIds && record.photoIds.length ? '<span class="points-record-photo-count">' + record.photoIds.length + ' 张照片</span>' : '';
     var content = '<span class="points-ledger-copy"><strong>' + esc(record.name) + '</strong><span class="points-ledger-meta"><time datetime="' + esc(record.at) + '">' + esc(niceTime(record.at)) + '</time>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</span></span><b class="record-number ' + (positive ? 'is-earned' : 'is-spent') + (String(record.points).length > 6 ? ' points-ledger-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></b>' + (detail.trim() && !repeated ? '<span class="points-ledger-note">' + esc(detail) + '</span>' : '') + photos + icon('chevron');
@@ -1838,8 +1857,10 @@
     var date = parts.year + '年' + parts.month + '月' + parts.day + '日';
     var metadata = '<div><dt>日期</dt><dd><time datetime="' + esc(parts.date) + '">' + esc(date) + '</time></dd></div><div><dt>时间</dt><dd><time datetime="' + esc(record.at) + '">' + esc(parts.time) + '</time></dd></div>';
     if (purchase) metadata += '<div><dt>数量</dt><dd>' + record.quantity + ' 件</dd></div><div><dt>单价</dt><dd>' + record.unitPoints + ' 分 / 件</dd></div>';
-    else if (!positive) metadata += '<div><dt>类别</dt><dd>' + esc(category(record.category)) + '礼品</dd></div>';
-    else {
+    else if (!positive) {
+      metadata += '<div><dt>类别</dt><dd>' + esc(category(record.category)) + '礼品</dd></div>';
+      if (record.quantity > 1) metadata += '<div><dt>数量</dt><dd>' + esc(record.quantity) + '</dd></div><div><dt>单价</dt><dd>' + esc(record.points / record.quantity) + ' 分</dd></div>';
+    } else {
       var name = pointCategoryName(record.categoryId);
       metadata += '<div class="record-category"><dt>积分分类</dt><dd>' + button('edit-award-category', '<span>' + esc(name) + '</span><span class="record-category-edit">修改</span>', 'text-button record-category-button', record.id, '修改积分分类，当前为' + name) + '</dd></div>';
     }
@@ -1874,7 +1895,7 @@
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;
-    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' : '仅当前账号和家庭，加分、兑换和积分分类仍需确认';
+    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' : '日常操作核对后即可保存';
     var row = menuRow('parent-device-toggle', '本机日常免验证', note, 'lock', { checked: parentDevice.enabled === true, busy: busy, label: '本机日常免验证，' + note });
     return row.replace('<button ', '<button' + (busy || !configured ? ' disabled' : '') + ' ');
   }
@@ -2195,7 +2216,7 @@
     } else if (f.kind === 'parentDevice') {
       var pinCredential = meta.parent.method === 'pin';
       title = '开启本机日常免验证'; submit = '验证并开启';
-      body = '<p class="status-line">仅此账号在当前家庭使用这台浏览器时生效。加分、兑换和积分分类修改仍需逐笔确认。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
+      body = '<p class="status-line">仅对当前登录和家庭生效。加分、兑换、修改积分分类、管理礼品、常用行为和提醒等日常操作，核对后即可保存。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
     } else if (f.kind === 'assistantReview') {
       title = d.title; submit = '确认办理'; body = assistantReviewBody(d.command);
     } else if (f.kind === 'voice') {
@@ -2223,7 +2244,11 @@
     var rows = [], req, r, target, t = M.totals(state);
     if (action.type === 'points.add') { rows = [['孩子', state.childName], ['行为', action.name], ['本次加分', '+' + action.points + ' 分'], ['记录时间', action.at ? niceTime(action.at) : '确认完成时'], ['原因', action.reason || '未填写']]; if (!editingAwardCategory) rows.push(['积分分类', awardCategoryName(action.categoryId, action.newCategoryName)]); if (action.saveAsTemplate) rows.push(['新增常用', action.name]); }
     else if (action.type === 'redemption.approve') { req = find(state.requests, action.requestId); r = req && find(state.rewards, req.rewardId); rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + action.expectedPoints], ['兑换后余额', t.available - action.expectedPoints]]; if (action.note) rows.push(['备注', action.note]); }
-    else if (action.type === 'reward.redeem') { r = find(state.rewards, action.rewardId); var cost = action.expectedPoints == null && r ? r.points : action.expectedPoints; rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + cost], ['兑换后余额', t.available - cost]]; }
+    else if (action.type === 'reward.redeem') {
+      r = action.rewardId ? find(state.rewards, action.rewardId) : state.rewards.find(function (reward) { return reward.name === action.rewardName; });
+      var quantity = action.quantity || 1, cost = action.expectedPoints == null && r ? r.points * quantity : action.expectedPoints;
+      rows = [[r ? '礼品' : '新增礼品', r ? r.name : action.rewardName], ['单价', cost / quantity + ' 分'], ['数量', quantity], ['本次扣分', '−' + cost], ['兑换后余额', t.available - cost]];
+    }
     else if (action.type === 'pet.buy') { var status = playStatus(); target = status && find(status.catalog, action.itemId); rows = [['道具', target ? target.name : action.itemId], ['单价', (target ? target.points : 3) + ' 分 / 件'], ['数量', action.quantity], ['本次扣分', '−' + action.expectedPoints], ['购买后余额', t.available - action.expectedPoints]]; }
     else if (action.type === 'reward.save') rows = [['礼品', action.reward.name], ['所需积分', action.reward.points], ['兑换日期', category(action.reward.category)], ['状态', action.reward.enabled ? '启用' : '停用']];
     else if (action.type === 'pointItem.save') { rows = [['常用加分项', action.item.name], ['默认分值', action.item.points], ['积分分类', templateCategoryName(action.item)], ['状态', action.item.enabled ? '启用' : '停用']]; if (action.item.reason) rows.push(['预设原因', action.item.reason]); }
@@ -2238,7 +2263,7 @@
     }
     else if (action.type === 'pointItem.delete') { target = find(state.pointItems, action.itemId); rows = [['要删除的行为', target ? target.name : '已更新']]; }
     else if (action.type === 'task.save') { rows = [['提醒', action.task.title], ['日期', action.task.date], ['时间', action.task.time || '全天']]; if (action.task.note) rows.push(['备注', action.task.note]); }
-    else if (action.type === 'task.delete') { target = find(state.tasks, action.taskId); rows = [['取消提醒', target ? target.title : '已更新']]; }
+    else if (action.type === 'task.delete' || action.type === 'task.restore') { target = find(state.tasks, action.taskId); rows = [[action.type === 'task.delete' ? '取消提醒' : '恢复提醒', target ? target.title : '已更新']]; }
     else if (action.type === 'profile.update') rows = [['孩子', action.childName], ['头像', action.childAvatar ? '照片' : '文字']];
     else if (action.type === 'parent.configure') rows = [['验证方式', action.method === 'math' ? '算术题' : 'PIN']];
     else rows = [['孩子', action.childName || state.childName], ['月底兑换天数', action.settings ? action.settings.monthEndDays : state.settings.monthEndDays]];
@@ -2256,14 +2281,34 @@
     var classification = editingAwardCategory ? '' : '<p class="ledger-award-category">积分分类 · ' + esc(awardCategoryName(action.categoryId, action.newCategoryName)) + '</p>';
     return '<div class="ledger-award-summary"><div class="ledger-award-child"><span class="ledger-award-avatar">' + avatarImage(state.childAvatar, state.childName) + '</span><span>' + esc(state.childName) + '</span></div><h3 class="ledger-award-name">' + esc(action.name) + '</h3><strong class="ledger-award-amount">+' + esc(action.points) + '<small>分</small></strong><div class="ledger-award-meta"><span>记录时间</span><time' + (action.at ? ' datetime="' + esc(action.at) + '"' : '') + '>' + esc(action.at ? niceTime(action.at) : '确认完成时') + '</time></div>' + classification + (action.reason ? '<p class="ledger-award-reason">' + esc(action.reason) + '</p>' : '') + (action.saveAsTemplate ? '<p class="ledger-award-template">同时存为常用行为</p>' : '') + '</div>';
   }
+  function parentReviewCopy(auth) {
+    var action = auth.tx.action, skipParent = canSkipParent(action);
+    if (action.type === 'points.add') {
+      var ledgerAward = isLedgerAward(auth);
+      return { title: ledgerAward ? '核对加分' : '确认本次加分', subtitle: '核对孩子、行为、分值与时间',
+        prompt: skipParent ? '请核对本次加分，确认后记入积分。' : ledgerAward ? '下一步由家长验证' : '请核对本次加分，确认后由家长验证。',
+        submit: awardConfirmationLabel(auth) };
+    }
+    if (isCategoryAction(action.type)) {
+      return { title: '核对积分分类', subtitle: '', prompt: skipParent ? '确认后保存本次分类修改。' : '确认后由家长验证本次分类修改。', submit: skipParent ? '确认保存' : '去家长验证' };
+    }
+    if (action.type === 'redemption.approve' || action.type === 'reward.redeem') {
+      return { title: '确认兑换', subtitle: '核对礼品与扣分', prompt: '请核对礼品和本次扣分。', submit: skipParent ? '确认兑换' : '去家长验证' };
+    }
+    var label = { 'reward.save': '保存礼品', 'pointItem.save': '保存常用行为', 'pointItem.delete': '删除常用行为',
+      'task.save': '保存提醒', 'task.delete': '取消提醒', 'task.restore': '恢复提醒', 'pet.buy': '购买道具' }[action.type];
+    return { title: label || '确认本次操作', subtitle: '', prompt: '请核对下方内容。', submit: '确认' + (label || '') };
+  }
   function parentContent() {
     var a = ui.auth, confirming = a.phase === 'confirm', setup = a.phase === 'setup' || a.phase === 'setup-saving' || a.phase === 'setup-retry';
-    var deletingItem = a.tx.action.type === 'pointItem.delete', ledgerAward = isLedgerAward(a), skipParent = canSkipParent(a.tx.action), redeeming = ['redemption.approve', 'reward.redeem'].indexOf(a.tx.action.type) >= 0;
-    var categoryChange = isCategoryAction(a.tx.action.type);
+    var deletingItem = a.tx.action.type === 'pointItem.delete', ledgerAward = isLedgerAward(a);
     var editingAwardCategory = confirming && !a.recoveryAward && a.tx.action.type === 'points.add' && a.tx.form && a.tx.form.kind === 'points';
-    var prompt = confirming ? ledgerAward ? '下一步由家长验证' : '请核对本次加分，确认后由家长验证。' : setup ? '请家长设置 6 位 PIN，保护每一次加分和兑换。' : a.method === 'math' ? '请家长完成算术验证后继续。' : '请家长输入 PIN，验证后完成本次操作。';
-    if (confirming && skipParent) prompt = redeeming ? '请核对礼品和本次扣分，确认后完成兑换。' : '请核对本次加分，确认后记入积分。';
-    if (confirming && categoryChange) prompt = skipParent ? '确认后保存本次分类修改。' : '确认后由家长验证本次分类修改。';
+    var review = confirming || a.tx.deviceAttempt ? parentReviewCopy(a) : null, prompt = '';
+    if (confirming) prompt = review.prompt;
+    else if (setup) prompt = '请家长设置 6 位 PIN，保护每一次加分和兑换。';
+    else if (a.phase === 'verify') prompt = a.method === 'math' ? '请家长完成算术验证后继续。' : '请家长输入 PIN，验证后完成本次操作。';
+    else if (a.phase === 'loading') prompt = '正在准备本次操作。';
+    else if (a.phase === 'saving') prompt = '正在保存本次操作。';
     if (a.recoveryAward) prompt = '上次加分结果待确认，下面是原操作。请先核对并完成原操作，你的修改已保留。';
     if (a.rebasedAwardTime) prompt = '上次加分结果待确认，记录时间已改为今天。请核对后继续完成本次加分，其他修改已保留。';
     if (deletingItem) prompt = (setup ? '请先设置家长 PIN。' : '') + '删除后，这个行为会从常用列表中移除。过去的加分记录和积分都会保留。';
@@ -2278,10 +2323,7 @@
     if (editingAwardCategory) summaryContent += pointCategoryField(a.tx.form);
     var summary = '<div class="authorization-summary">' + summaryContent + '</div>';
     var body = (ledgerReview ? summary : '') + '<p id="parent-dialog-prompt" class="parent-dialog-prompt">' + prompt + '</p>', submit = '验证并完成';
-    if (confirming) {
-      if (categoryChange || redeeming) submit = !skipParent ? '去家长验证' : categoryChange ? '确认保存' : '确认兑换';
-      else submit = awardConfirmationLabel(a);
-    }
+    if (confirming) submit = review.submit;
     else if (a.phase === 'setup') { body += field('设置PIN', 'setupPin', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password') + field('确认PIN', 'setupConfirm', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password'); submit = '设置并完成'; }
     else if (a.phase === 'verify') { body += (a.method === 'math' ? '<p class="math-question">' + esc(a.question) + '</p>' : '') + field(a.method === 'math' ? '答案' : a.tx.action.type === 'parent.configure' ? '当前PIN' : '家长PIN', 'answer', '', 'required inputmode="numeric" autocomplete="off"' + (a.method === 'pin' ? ' minlength="6" maxlength="12" pattern="[0-9]{6,12}"' : ''), a.method === 'pin' ? 'password' : 'text'); }
     else if (a.phase === 'loading') submit = '准备中';
@@ -2303,8 +2345,9 @@
       else if (a.phase === 'saving') submit = verb + '中';
       else if (a.phase === 'retry') submit = '重试' + verb;
     }
-    var title = deletingItem ? '确认删除常用行为' : confirming ? categoryChange ? '核对积分分类' : redeeming ? '确认兑换' : ledgerAward ? '核对加分' : '确认本次加分' : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
-    return sheet(title, ledgerReview || categoryChange ? '' : confirming ? redeeming ? '核对礼品与扣分' : '核对孩子、行为、分值与时间' : local ? '本机' : '共享', '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || reviewBlocked ? ' disabled' : '') + '>' + esc(submit) + '</button></div></form>', true);
+    var title = deletingItem ? '确认删除常用行为' : review ? review.title : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
+    var subtitle = ledgerReview || isCategoryAction(a.tx.action.type) ? '' : review ? review.subtitle : local ? '本机' : '共享';
+    return sheet(title, subtitle, '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || reviewBlocked ? ' disabled' : '') + '>' + esc(submit) + '</button></div></form>', true);
   }
   function isAppPage() {
     if (!ui.form) return ui.view === 'reminders';
