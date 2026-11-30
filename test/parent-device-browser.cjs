@@ -120,6 +120,12 @@ async function assertUnsubmitted(before, marker) {
     assert.deepEqual(recent(marker, route), [], route + ' is never called before submission');
   }
 }
+async function assertReviewUncommitted(before, marker, expected) {
+  assert.equal((await Q.ui(page)).authPhase, 'confirm');
+  assert.equal(await page.$('#parent-form [name="answer"]'), null, 'The final review asks for no PIN');
+  assert.match(await page.$eval('#parent-form', node => node.textContent), expected);
+  await assertUnsubmitted(before, marker);
+}
 async function pin() {
   await Q.check('Local daily bypass starts off; cancelling or entering a wrong PIN cannot enable it; one correct PIN enables it', async () => {
     const before = await stored();
@@ -230,11 +236,11 @@ async function management() {
   await page.waitForFunction(() => window.FamilyDemo.getUI().parentDeviceEnabled === false);
   await setDevice(true);
   await Q.check('An already open tab picks up this login’s approved device setting when saving its first template', async () => {
-    await click(page, a('all-behaviors')); await click(page, a('point-list')); await click(page, a('point-item-new'));
+    await click(page, a('add-points')); await click(page, a('point-list')); await click(page, a('point-item-new'));
     await B.fillForm(page, { name: '自己收书包', points: 4 });
     const state = await confirmEdit(save, 'pointItem.save', '保存常用行为', /自己收书包[\s\S]*4/);
     const item = state.pointItems.find(row => row.name === '自己收书包'); assert.ok(item);
-    await Q.home(page); await click(page, a('all-behaviors')); await click(page, a('point-list')); await click(page, a('point-item-edit', item.id));
+    await Q.home(page); await click(page, a('add-points')); await click(page, a('point-list')); await click(page, a('point-item-edit', item.id));
     const after = await confirmEdit(a('point-item-delete', item.id), 'pointItem.delete', '确认删除常用行为', /自己收书包/);
     assert.equal(after.pointItems.some(row => row.id === item.id), false);
   });
