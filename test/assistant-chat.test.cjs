@@ -1290,3 +1290,32 @@ test('model: truncated provider replies fail without a candidate and allow the s
     assert.equal(JSON.stringify(state),before); assert.equal(JSON.stringify(draft),snapshot);
   }
 });
+
+test('each explicitly selected template category survives a compound model turn',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'},
+    {id:'walking',name:'散步',points:2,enabled:true,categoryId:'exercise'});
+  for (const [text,calls,expected] of [
+    ['按阅读模板加分，这次归为运动，然后查看余额',[['draft_award',{itemId:'reading'}],['read_balance',{}]],['exercise']],
+    ['按阅读模板加分，这次归为未分类，然后按散步模板加分，这次归为学习',
+      [['draft_award',{itemId:'reading'}],['draft_award',{itemId:'walking'}]],['','study']]
+  ]) {
+    const result=await tools(calls).chat(text,state,now);
+    assert.equal(result.source,'model');
+    assert.deepEqual(result.steps.filter(step=>step.kind==='action').map(step=>step.action.payload.categoryId),expected);
+  }
+});
+
+test('explicit template use recovers the template ID from the instruction',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:''});
+  const result=await tools([['draft_award',{name:'阅读',points:3,categoryId:'study'}]]).chat('按阅读模板加分',state,now);
+  assert.deepEqual([result.action.payload.itemId,result.action.payload.categoryId],['reading','']);
+});
+
+test('换成 requests a category change on an existing template',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const result=await tools([['draft_rule',{id:'reading',categoryId:'exercise'}]]).chat('把阅读模板的分类换成运动',state,now);
+  assert.equal(result.action?.payload.item.categoryId,'exercise');
+});

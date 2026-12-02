@@ -182,3 +182,23 @@ test('家庭创建了近似名称后，以完整分类名查询和对比', async
     assert.deepEqual(result.data?.rows.map(row => [row.name,row.points]),expected,text);
   }
 });
+
+test('分类总积分、并列比较和跨周比较都按家庭分类统计', async () => {
+  const state = family();
+  state.points = state.points.filter(row => row.name !== '运动');
+  for (const [text,expected] of [
+    ['本周学习总积分是多少？',[15]], ['本周学习的总积分有多少？',[15]],
+    ['本周学习类和运动类谁的积分多？',[15,19]], ['这周学习类的积分和上周相比是多还是少？',[15]]
+  ]) {
+    const result = await wrongTool.chat(text,state,now);
+    assert.deepEqual(result.data?.rows.map(row => row.points),expected,text);
+  }
+});
+
+test('行为最近一笔保留完整合计并限制显示条数', async () => {
+  const state = family();
+  state.points.push({...state.points[3],id:'recent',points:3,at:now.toISOString()});
+  const result = await wrongTool.chat('列出本周跳绳这项行为最近一笔加分记录',state,now);
+  assert.equal(result.data.earned,22);
+  assert.deepEqual(result.data.rows.map(row => row.points),[3]);
+});

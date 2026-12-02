@@ -136,6 +136,8 @@ async function template() {
 }
 
 async function assistantReplacement() {
+  await fixtureAction({id:'reading-template',type:'points.add',name:'阅读',points:3,saveAsTemplate:true,categoryId:'study'});
+  await page.reload({waitUntil:'load'}); await Q.ready(page, family);
   async function applyInstruction(text, expectedDraft) {
     await click(page, '.sheet ' + action('assistant-open'));
     await B.fill(page, '#assistant-chat-input', text);
@@ -147,7 +149,7 @@ async function assistantReplacement() {
   for (const manual of [false, true]) {
     await Q.check(manual ? 'Replacing a draft keeps the category the parent chose' : 'Replacing a reading draft with stargazing removes the reading suggestion', async () => {
       await click(page, action('add-points')); await click(page, action('points-new'));
-      await applyInstruction('读书加3分', '学习');
+      await applyInstruction('按阅读模板加分', '学习');
       assert.equal(await page.$eval(editCategory, node => node.value), 'study');
       if (manual) await page.select(editCategory, 'exercise');
       await applyInstruction('观星加2分', '观星');
@@ -156,9 +158,10 @@ async function assistantReplacement() {
       const review = await page.$eval(reviewCategory, node => node.selectedOptions[0].textContent);
       await confirm();
       const rows = (await stored()).points, row = rows.at(-1);
+      assert.ok(!row.itemId, 'new behavior must detach the template');
       assert.deepEqual({editor, review, name:row.name, points:row.points, category:row.categoryId, count:rows.length},
         {editor:manual ? '运动' : '未分类（暂无建议）', review:manual ? '运动' : '未分类（暂无建议）',
-         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:manual ? 2 : 1});
+         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:manual ? 3 : 2});
       await click(page, 'button[data-assistant-action="close"]');
     });
   }
