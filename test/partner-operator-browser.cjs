@@ -10,7 +10,7 @@ const CASE = process.env.PARTNER_OPERATOR_CASE || 'empty';
 const operator = 'partner-operator@example.test';
 const route = '/operator/partner-games';
 const api = '/api/operator/partner-games';
-const sample = { id: 'fixture-page', title: '目录测试页', entry: '/games/fixture-page/index.html' };
+const sample = { id: 'fixture-page', readyOnLoad: true, title: '目录测试页', entry: '/games/fixture-page/index.html' };
 
 async function accountPage(env, email, createFamily = false) {
   const page = await env.newPage({ width: 390, height: 844 });
@@ -141,6 +141,30 @@ async function catalog(env) {
     Q.report.publishedGame = { gameId: sample.id, refreshTimesMs, score };
     assert.equal(await Q.visible(family, '[data-partner-game] .partner-game-status'), false);
     await Q.shot(family, 'family-playing-published-game');
+  });
+}
+
+async function startupFailure(env) {
+  const page = await accountPage(env, operator);
+  await Q.check('An asynchronous startup error prevents preview and direct publication', async () => {
+    const before = await openOperator(page, env);
+    for (const button of ['#preview-game', '#save-game']) {
+      await Q.click(page, 'input[name="game"]');
+      await Q.click(page, button);
+      await page.waitForFunction(() => document.getElementById('operator-status').textContent.includes('游戏暂时打不开') ||
+        document.getElementById('current-game').textContent !== '暂无');
+      assert.equal(await page.$eval('#current-game', node => node.textContent), '暂无');
+      assert.match(await page.$eval('#operator-status', node => node.textContent), /游戏暂时打不开/);
+      assert.equal(await page.$('#preview-frame iframe'), null);
+    }
+    assert.deepEqual(env.calls.filter(call => call.path === api && call.method === 'POST'), []);
+    const after = await openOperator(page, env);
+    assert.equal(after.revision, before.revision);
+    assert.equal(after.game, null);
+    const family = await familyHome(env);
+    await Q.B.homeView(family, 'companion');
+    await Q.emptyPartnerHome(family);
+    assert.equal((await env.api(family, '/api/partner-game')).body.game, null);
   });
 }
 
@@ -352,7 +376,7 @@ async function sessionPreviewFocus(env) {
 }
 
 async function run() {
-  const cases = { empty, catalog, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
+  const cases = { empty, catalog, 'startup-failure': startupFailure, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
     'session-storage': sessionLogout, 'session-broadcast': sessionLogout, 'session-recheck': sessionRecheck,
     'session-preview-focus': sessionPreviewFocus };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
@@ -363,7 +387,16 @@ async function run() {
     if (CASE !== 'empty') {
       staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-operator-catalog-'));
       writeSampleRoot(staticRoot);
-      Object.assign(options, { staticRoot, partnerGameCatalog: [sample] });
+      const game = { ...sample };
+      if (CASE === 'startup-failure') {
+        delete game.readyOnLoad;
+        fs.writeFileSync(path.join(staticRoot, game.entry.slice(1)), `<!doctype html><canvas></canvas><script>
+          addEventListener('load', () => setTimeout(() => parent.postMessage({
+            channel: 'ttjf-partner-game-v1', type: 'error'
+          }, location.origin), 450));
+        </script>`);
+      }
+      Object.assign(options, { staticRoot, partnerGameCatalog: [game] });
     }
     const env = await Q.initialize(options);
     await cases[CASE](env);

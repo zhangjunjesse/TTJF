@@ -43,6 +43,48 @@ async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   }
   if ((await database.query('PRAGMA foreign_key_check')).rowCount) throw new Error('SQLite database contains broken foreign key relationships. Restore a consistent private backup.');
 }
+function migrationSql(name) {
+  return fs.readFileSync(path.join(__dirname, 'migrations', name), 'utf8');
+}
+
+// A local prototype used the official numbers 4–6 for three different tables.
+// Only translate the known layouts. The current schema and all user rows stay
+// inside the same transaction, including recovery after the old failed startup.
+async function realignLocalMigrations(client, tables, version) {
+  if (version < 4) return version;
+  const names = new Set(tables.map(row => row.name));
+  const garden = names.has('saas_partner_gardens');
+  const settings = names.has('saas_partner_game_settings');
+  const policies = names.has('saas_partner_seed_policies');
+  const devices = names.has('saas_parent_devices');
+  const photos = names.has('saas_award_photos');
+  if (names.has('saas_partner_garden_actions') !== garden || names.has('saas_award_photo_discards') !== photos) {
+    throw new Error('SQLite schema is missing or incomplete.');
+  }
+  if (garden && !devices && !photos && settings === (version >= 5) && policies === (version >= 6)) {
+    // Keep all existing garden tables and the identical game selection table.
+    // Finish the historical seed upgrade for old local families on version 5.
+    if (version === 5) await client.exec(migrationSql('legacy-garden/006-partner-seed-policies.sql'));
+    await client.query('DELETE FROM saas_schema_migrations WHERE version >= 4');
+    await client.exec(migrationSql(MIGRATIONS[3]));
+    await client.exec(migrationSql(MIGRATIONS[4]));
+    if (settings) await client.query('INSERT INTO saas_schema_migrations(version) VALUES (6)');
+    return settings ? 6 : 5;
+  }
+  if (version === 6 && !garden && devices && policies && photos !== settings) {
+    // The previous loader committed the prototype suffix before checking the
+    // schema. A public v4 already has devices, and a public v5 also has photos.
+    if (!photos) {
+      await client.query('DELETE FROM saas_schema_migrations WHERE version >= 5');
+      await client.exec(migrationSql(MIGRATIONS[4]));
+      await client.query('INSERT INTO saas_schema_migrations(version) VALUES (6)');
+      return 6;
+    }
+    await client.query('DELETE FROM saas_schema_migrations WHERE version = 6');
+    return 5;
+  }
+  return version;
+}
 async function migrate(database) {
   await database.transaction(async client => {
     const tables = (await client.query("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")).rows;
@@ -57,11 +99,12 @@ async function migrate(database) {
     if (versions.some((version, index) => version !== index + 1 || version > MIGRATIONS.length)) {
       throw new Error('SQLite schema version is unsupported. Use the application version that created this database.');
     }
-    for (let index = versions.length; index < MIGRATIONS.length; index++) {
-      await client.exec(fs.readFileSync(path.join(__dirname, 'migrations', MIGRATIONS[index]), 'utf8'));
+    const current = await realignLocalMigrations(client, tables, versions.length);
+    for (let index = current; index < MIGRATIONS.length; index++) {
+      await client.exec(migrationSql(MIGRATIONS[index]));
     }
+    await assertDatabaseSchema(client);
   });
-  await assertDatabaseSchema(database);
 }
 async function createStore(options = {}) {
   const ownsDatabase = !options.database;

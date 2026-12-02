@@ -167,7 +167,7 @@ async function createSaasServer(options = {}) {
     } catch (_) { S.fail(404, 'NOT_FOUND', '未找到资源'); }
   }
   function readGameHtml(game, pathname) {
-    return gameHtml(readHtmlFile(publicGameAsset(pathname, game)));
+    return gameHtml(readHtmlFile(publicGameAsset(pathname, game)), game);
   }
   function serveHtml(request, response, bytes, headers) {
     response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME['.html'], 'Content-Length': bytes.length, ...headers });

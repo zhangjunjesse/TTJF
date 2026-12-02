@@ -15,13 +15,18 @@ function validatedCatalog(games) {
   return Object.freeze(Array.from(games, game => {
     if (!entry.validGame(game) || ids.has(game.id)) throw new Error('partnerGameCatalog requires unique canonical game IDs, titles and entry paths');
     ids.add(game.id);
-    return Object.freeze({ id: game.id, title: game.title, entry: game.entry });
+    const item = { id: game.id, title: game.title, entry: game.entry };
+    if (game.readyOnLoad !== undefined) {
+      if (typeof game.readyOnLoad !== 'boolean') throw new Error('readyOnLoad must be a boolean');
+      item.readyOnLoad = game.readyOnLoad;
+    }
+    return Object.freeze(item);
   }));
 }
 
-function gameHtml(bytes) {
+function gameHtml(bytes, game) {
   if (!bytes.toString('utf8').trim()) S.fail(404, 'NOT_FOUND', '游戏文件没有内容');
-  return Buffer.concat([bytes, readyScript]);
+  return game.readyOnLoad ? Buffer.concat([bytes, readyScript]) : bytes;
 }
 
 function selectedPartnerGame(value, games = GAMES) {
