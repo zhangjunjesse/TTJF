@@ -10,7 +10,7 @@ const CASE = process.env.PARTNER_OPERATOR_CASE || 'empty';
 const operator = 'partner-operator@example.test';
 const route = '/operator/partner-games';
 const api = '/api/operator/partner-games';
-const sample = { id: 'fixture-page', readyOnLoad: true, title: '目录测试页', entry: '/games/fixture-page/index.html' };
+const sample = { id: 'fixture-page', readyOnLoad: CASE !== 'async-catalog', title: '目录测试页', entry: '/games/fixture-page/index.html' };
 
 async function accountPage(env, email, createFamily = false) {
   const page = await env.newPage({ width: 390, height: 844 });
@@ -78,9 +78,18 @@ function writeSampleRoot(directory) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>目录测试页</title>
     <button id="play">接一颗星星</button><output id="score">0</output>
-    <script>let score = 0; document.getElementById('play').onclick = () => {
-      document.getElementById('score').textContent = ++score;
-    };</script></html>`);
+    <script>
+    function startGame() {
+      let score = 0;
+      document.getElementById('play').onclick = () => {
+        document.getElementById('score').textContent = ++score;
+      };
+    }
+    ${CASE === 'async-catalog' ? `addEventListener('load', () => setTimeout(() => {
+      startGame();
+      parent.postMessage({ channel: 'ttjf-partner-game-v1', type: 'ready' }, location.origin);
+    }, 400));` : 'startGame();'}
+    </script></html>`);
 }
 
 async function catalog(env) {
@@ -92,6 +101,7 @@ async function catalog(env) {
     await Q.click(page, '#preview-game');
     const iframe = await page.waitForSelector('#preview-frame iframe');
     const preview = await iframe.contentFrame();
+    await page.waitForFunction(() => document.getElementById('operator-status').textContent.includes('可以试玩'));
     await preview.waitForSelector('#play', { visible: true });
     await preview.click('#play');
     assert.equal(await preview.$eval('#score', node => node.textContent), '1');
@@ -146,13 +156,14 @@ async function catalog(env) {
 
 async function startupFailure(env) {
   const page = await accountPage(env, operator);
-  await Q.check('An asynchronous startup error prevents preview and direct publication', async () => {
+  await Q.check('A startup error prevents preview and direct publication', async () => {
     const before = await openOperator(page, env);
     for (const button of ['#preview-game', '#save-game']) {
       await Q.click(page, 'input[name="game"]');
       await Q.click(page, button);
       await page.waitForFunction(() => document.getElementById('operator-status').textContent.includes('游戏暂时打不开') ||
-        document.getElementById('current-game').textContent !== '暂无');
+        document.getElementById('current-game').textContent !== '暂无' ||
+        document.getElementById('operator-status').textContent.includes('可以试玩'));
       assert.equal(await page.$eval('#current-game', node => node.textContent), '暂无');
       assert.match(await page.$eval('#operator-status', node => node.textContent), /游戏暂时打不开/);
       assert.equal(await page.$('#preview-frame iframe'), null);
@@ -376,7 +387,8 @@ async function sessionPreviewFocus(env) {
 }
 
 async function run() {
-  const cases = { empty, catalog, 'startup-failure': startupFailure, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
+  const cases = { empty, catalog, 'async-catalog': catalog, 'sync-failure': startupFailure,
+    'load-failure': startupFailure, 'startup-failure': startupFailure, 'expired-preview': expiredPreview, 'unavailable-game': unavailableGame,
     'session-storage': sessionLogout, 'session-broadcast': sessionLogout, 'session-recheck': sessionRecheck,
     'session-preview-focus': sessionPreviewFocus };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
@@ -388,7 +400,12 @@ async function run() {
       staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-operator-catalog-'));
       writeSampleRoot(staticRoot);
       const game = { ...sample };
-      if (CASE === 'startup-failure') {
+      if (CASE === 'sync-failure' || CASE === 'load-failure') {
+        const throwing = "throw new Error('fixture startup failure')";
+        const script = CASE === 'load-failure' ? "addEventListener('load', () => { " + throwing + " })" : throwing;
+        fs.writeFileSync(path.join(staticRoot, game.entry.slice(1)),
+          '<!doctype html><button>Play</button><script>' + script + '</script>');
+      } else if (CASE === 'startup-failure') {
         delete game.readyOnLoad;
         fs.writeFileSync(path.join(staticRoot, game.entry.slice(1)), `<!doctype html><canvas></canvas><script>
           addEventListener('load', () => setTimeout(() => parent.postMessage({
@@ -400,7 +417,9 @@ async function run() {
     }
     const env = await Q.initialize(options);
     await cases[CASE](env);
-    assert.deepEqual(Q.report.pageErrors, []);
+    const expectedErrors = CASE === 'sync-failure' || CASE === 'load-failure' ?
+      Array(2).fill('fixture startup failure') : [];
+    assert.deepEqual(Q.report.pageErrors.map(error => error.message), expectedErrors);
   } finally {
     if (staticRoot) {
       assert.equal(path.dirname(staticRoot), path.resolve(os.tmpdir()));

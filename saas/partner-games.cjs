@@ -6,8 +6,28 @@ const entry = require('../partner-game-entry.js');
 // Its HTML file is packaged at the same relative path under the static root.
 const GAMES = Object.freeze([]);
 const GAME_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
-const readyMessage = JSON.stringify({ channel: entry.channel, type: 'ready' });
-const readyScript = Buffer.from('\n<script>window.addEventListener("load", function () { window.parent.postMessage(' + readyMessage + ', window.location.origin); });</script>');
+// Runs in the sandbox before game scripts, including handlers registered for load.
+function observeStartup(channel) {
+  let failed = false;
+  function notify(type) {
+    window.parent.postMessage({ channel, type }, window.location.origin);
+  }
+  function fail() {
+    if (!failed) notify('error');
+    failed = true;
+  }
+  window.addEventListener('error', fail);
+  window.addEventListener('unhandledrejection', fail);
+  window.addEventListener('load', () => setTimeout(() => {
+    window.removeEventListener('error', fail);
+    window.removeEventListener('unhandledrejection', fail);
+    if (!failed) notify('ready');
+  }, 0), { once: true });
+}
+const startupScript = '<script>(' + observeStartup.toString() + ')(' + JSON.stringify(entry.channel) + ')</script>';
+
+// Keep the original document mode and attributes on an explicit html/head.
+const leadingMarkup = /^(?:\uFEFF|[\t\n\f\r ]|<!--[\s\S]*?-->|<!doctype\s+(?:"[^"]*"|'[^']*'|[^"'>])*>|<(?:html|head)(?=[\s>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*/i;
 
 function validatedCatalog(games) {
   if (!Array.isArray(games)) throw new Error('partnerGameCatalog must be an array');
@@ -25,8 +45,11 @@ function validatedCatalog(games) {
 }
 
 function gameHtml(bytes, game) {
-  if (!bytes.toString('utf8').trim()) S.fail(404, 'NOT_FOUND', '游戏文件没有内容');
-  return game.readyOnLoad ? Buffer.concat([bytes, readyScript]) : bytes;
+  const html = bytes.toString('utf8');
+  if (!html.trim()) S.fail(404, 'NOT_FOUND', '游戏文件没有内容');
+  if (!game.readyOnLoad) return bytes;
+  const offset = html.match(leadingMarkup)[0].length;
+  return Buffer.from(html.slice(0, offset) + startupScript + html.slice(offset));
 }
 
 function selectedPartnerGame(value, games = GAMES) {
