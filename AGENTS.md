@@ -24,6 +24,7 @@
 ## 验证入口
 
 - `npm run test:assistant:live` 使用真实模型、手机尺寸的 Edge/Chrome 和临时家庭，验证「洗澡很快加5分」的回复来源、加分分类和确认前账本。工作树可用 `npm run test:assistant:live -- ../../.env.saas.local` 指定仓库根的私有配置。用 `TEST_ARTIFACT_DIR` 保存本轮报告和截图。其他助手改动还需覆盖本次涉及的原话和结果。
+- 同一入口设 `ASSISTANT_LIVE_CASE=book-balance`，验证真实模型从页面收到两本书的资格问题，回复总价 4 分、还差 2 分，且家庭账本和待审申请保持原状。
 
 - 积分分类通过既有家庭账本保存。更改分类只影响记录归类。用 `npm run test:point-categories:browser` 验证真实界面和 SQLite，`POINT_CATEGORY_CASE=history|assistant|template|matching` 覆盖补选与七日对比、助手建议与纠正、模板保留家长选择、新建分类后的建议及同名模板选择。`assistant-replace` 验证在同一表单更换加分行为，`template-edit` 验证旧模板的自动匹配与手选未分类。
 
