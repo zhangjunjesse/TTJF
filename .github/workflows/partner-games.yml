@@ -23,6 +23,14 @@ jobs:
         run: npm run test:partner-game:operator
         env:
           PARTNER_OPERATOR_CASE: catalog
+      - name: Keep a game with a delayed startup failure unpublished
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: startup-failure
+      - name: Check yard isolation across two families and a fresh login
+        run: npm run test:pet-home:browser
+        env:
+          PET_HOME_CASE: scope
       - name: Open a new family's yard for the first time
         run: npm run test:partner-game:browser
         env:

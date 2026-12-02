@@ -393,6 +393,27 @@ for (const legacyVersion of [4, 6]) {
   });
 }
 
+test('restoring historical garden snapshots upgrades only the private output', async t => {
+  const directory = fixture(t);
+  for (const version of [4, 5, 6]) {
+    const name = 'legacy-' + version + '.sqlite', database = await directory.open(name);
+    for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', 'legacy-garden/004-partner-garden.sql',
+      'legacy-garden/005-partner-game-settings.sql', 'legacy-garden/006-partner-seed-policies.sql'].slice(0, version)) {
+      await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+    }
+    await family(database);
+    const before = (await database.query('SELECT * FROM saas_families')).rows;
+    await database.close();
+    const source = directory.file(name), output = directory.file('restored-' + version + '.sqlite');
+    const bytes = fs.readFileSync(source);
+    await require('../tools/saas-db.cjs').restoreDatabase({ source, output, appStopped: true });
+    assert.deepEqual(fs.readFileSync(source), bytes);
+    const restored = await directory.open(path.basename(output), { mustExist: true });
+    await assertDatabaseSchema(restored);
+    assert.deepEqual((await restored.query('SELECT * FROM saas_families')).rows, before);
+  }
+});
+
 for (const startingVersion of [4, 5]) {
   test('repairs a public v' + startingVersion + ' with the local prototype suffix already committed', async t => {
     const database = await fixture(t).open();
