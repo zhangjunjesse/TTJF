@@ -23,6 +23,18 @@ jobs:
         run: npm run test:partner-game:operator
         env:
           PARTNER_OPERATOR_CASE: catalog
+      - name: Reject a game whose load handler throws
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: load-failure
+      - name: Reject a game whose first script throws
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: sync-failure
+      - name: Publish and play an asynchronously initialized game
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: async-catalog
       - name: Keep a game with a delayed startup failure unpublished
         run: npm run test:partner-game:operator
         env:
