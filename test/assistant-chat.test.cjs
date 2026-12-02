@@ -1665,3 +1665,54 @@ test('model: truncated provider replies fail without a candidate and allow the s
     assert.equal(JSON.stringify(state),before); assert.equal(JSON.stringify(draft),snapshot);
   }
 });
+
+test('each explicitly selected template category survives a compound model turn',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'},
+    {id:'walking',name:'散步',points:2,enabled:true,categoryId:'exercise'});
+  for (const [text,calls,expected] of [
+    ['按阅读模板加分，这次归为运动，然后查看余额',[['draft_award',{itemId:'reading'}],['read_balance',{}]],['exercise']],
+    ['按阅读模板加分，这次归为未分类，然后按散步模板加分，这次归为学习',
+      [['draft_award',{itemId:'reading'}],['draft_award',{itemId:'walking'}]],['','study']]
+  ]) {
+    const result=await tools(calls).chat(text,state,now);
+    assert.equal(result.source,'model');
+    assert.deepEqual(result.steps.filter(step=>step.kind==='action').map(step=>step.action.payload.categoryId),expected);
+  }
+});
+
+test('explicit template use recovers the template ID from the instruction',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:''});
+  const fields={name:'阅读',points:3,categoryId:'study'};
+  for (const result of [
+    await tools([['draft_award',fields]]).chat('按阅读模板加分',state,now),
+    await jsonText({kind:'action',action:{type:'points.add',payload:fields}}).interpret('按阅读模板加分',state,now,{context:'points'})
+  ]) assert.deepEqual([result.action.payload.itemId,result.action.payload.categoryId],['reading','']);
+});
+
+test('换成 requests a category change on an existing template',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const item={id:'reading',categoryId:'exercise'}, text='把阅读模板的分类换成运动';
+  for (const result of [
+    await tools([['draft_rule',item]]).chat(text,state,now),
+    await jsonText({kind:'action',action:{type:'pointItem.save',payload:{item}}}).interpret(text,state,now,{context:'pointItems'})
+  ]) assert.equal(result.action?.payload.item.categoryId,'exercise');
+});
+
+test('an explicit balance follow-up is computed after the award even if the provider omits it',async()=>{
+  const state=seed(), template={id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'};
+  state.pointItems.push(template);
+  const first=['draft_award',{itemId:'reading'}];
+  for (const calls of [[first],[first,['read_balance',{}]],[first,['read_balance',{after:[0]}]]]) {
+    const result=await tools(calls).chat('按阅读模板加分，这次归为运动，然后查看余额',state,now);
+    assert.equal(result.steps?.length,2);
+    assert.deepEqual(result.steps[1].after,[0]);
+    assert.equal(result.steps[1].deferred,true);
+    assert.equal(result.steps[1].data,undefined);
+    const booked=M.apply(state,{id:'confirmed',type:'points.add',...result.steps[0].action.payload},now);
+    const resolved=T.resolveFollowup(result,booked,now,{committedIndexes:[0]});
+    assert.equal(resolved.steps[1].data.available,M.totals(booked).available);
+  }
+});

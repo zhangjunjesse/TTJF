@@ -113,7 +113,7 @@ function createAssistantService(options = {}) {
       if (typeof content !== 'string' || content.length > 12000) { throw new Error('INVALID_MODEL_OUTPUT'); }
       content = content.trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
       const candidate = JSON.parse(content);
-      const result = FamilyAssistant.normalize(candidate, state, now, {...inputOptions,requestedCategory,...(creatingPointItem?{sourceText:text}:{})});
+      const result = FamilyAssistant.normalize(candidate, state, now, {...inputOptions,requestedCategory,templateAward:FamilyAssistant.requestedTemplateAward(requestedCategory?.text || text,state),...(creatingPointItem?{sourceText:text}:{})});
       result.mode = 'connected'; result.label = 'AI 已整理';
       return result;
     } catch (_) {

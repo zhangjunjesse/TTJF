@@ -113,7 +113,7 @@
     var sections = text.split(/([，,])/), instruction = '', found = false;
     var selected = [], excluded = [], standalone = false, noCreation = false;
     var acceptsLabel = /常用|模板|每次|奖励|加分|[零〇一二两三四五六七八九十百\d]\s*分/.test(text);
-    var assignment = /(?:(不要|不想|不必|不用|无需|不能|暂不|别|勿|不)(?:再)?|(?:但要|而要|请|要))?\s*(?:分类(?:改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|归在|分到|分在)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?\s*[。！!]?$|(?:暂不分类|不要分类|不分类)\s*[。！!]?$/;
+    var assignment = /(?:(不要|不想|不必|不用|无需|不能|暂不|别|勿|不)(?:再)?|(?:但要|而要|请|要))?\s*(?:分类(?:换成|换为|改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|归在|分到|分在)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?\s*[。！!]?$|(?:暂不分类|不要分类|不分类)\s*[。！!]?$/;
     for (var i = 0; i < sections.length; i += 2) {
       var part = sections[i], match = assignment.exec(part);
       var label = !match && i && acceptsLabel && /^\s*([^，,]{1,24}类)\s*$/.exec(part);
@@ -382,6 +382,11 @@
     }
     if (type === 'points.add') {
       payload = copyFields(p, ['itemId','name','points','reason','at','categoryId','newCategoryName']); title = '确认加分';
+      var requested = options && options.templateAward;
+      if (requested) {
+        if (requested.kind !== 'action') { return requested; }
+        payload.itemId = requested.action.payload.itemId;
+      }
       row = payload.itemId ? find(state.pointItems, payload.itemId) : null;
       if (row && payload.name === undefined) { payload.name = row.name; }
       if (row && payload.points === undefined) { payload.points = row.points; }

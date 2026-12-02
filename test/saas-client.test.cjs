@@ -797,3 +797,20 @@ test('adding a reason to the same template keeps the category already selected i
   const item=h.api.makeAction(form,form.data).item;
   assert.deepEqual([item.name,item.points,item.categoryId,item.reason],['观星',3,'exercise','第一次找到北斗星']);
 });
+
+test('form instructions detach a prior template when the parent describes another behavior',async()=>{
+  const h=harness(), service=createAssistantService({apiKey:''});
+  h.login();
+  h.api.get().state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  h.api.open('points',{name:'',points:''});
+  for (const text of ['按阅读模板加分','观星加2分']) {
+    h.api.get().ui.form.data.aiText=text;
+    h.api.ai('points');
+    const request=h.pending('/api/assistant');
+    const result=await service.interpret(text,h.state(),NOW,{context:'points'});
+    request.respond(200,{familyId:'family-a',userId:'user-one',result});
+  }
+  const form=h.api.get().ui.form, action=h.api.makeAction(form,form.data);
+  assert.equal(action.name,'观星'); assert.equal(action.points,2);
+  assert.ok(!action.itemId); assert.equal(action.categoryId,undefined);
+});

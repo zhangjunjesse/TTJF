@@ -1430,7 +1430,16 @@
       // A partially filled form can contain a reason or time the parent didn't ask to replace.
       applyAssistantFields(ui.form, editor.patch);
       ui.form.openedRevision = revision;
-    } else openForm(editor.kind, editor.data, false, false, true);
+    } else {
+      if (ui.form && ui.form.kind === 'points' && editor.kind === 'points' && ui.form.data.categorySource === 'manual') {
+        ['categoryId', 'newCategoryName', 'suggestedCategoryName'].forEach(function (key) {
+          if (ui.form.data[key] === undefined) delete editor.data[key];
+          else editor.data[key] = ui.form.data[key];
+        });
+        editor.data.categorySource = 'manual';
+      }
+      openForm(editor.kind, editor.data, false, false, true);
+    }
     if (result.kind === 'form' && (result.missing || []).indexOf('points') >= 0 && !ui.form.data.templatePointsChosen && Number(ui.form.data.points) === 5) ui.form.data.points = '';
     ui.form.assistantDraft = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
     if (mode === 'category') ui.form.assistantDraft.categoryReview = true;
@@ -2015,8 +2024,9 @@
       var a = result.action, p = a.payload || {}, data, previous;
       if (context === 'pointItemCreate' && a.type === 'pointItem.save') { fillNewPointItem(f, p.item); return; }
       if (context === 'points' && a.type === 'points.add') {
-        applyAssistantFields(f, assistantCategoryPatch(p, result.suggestedCategoryName), ['name', 'points', 'reason', 'categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName']);
-        if (p.itemId !== undefined) f.data.itemId = p.itemId || ''; if (f.data.itemId) f.data.saveAsTemplate = false;
+        if (p.itemId === undefined && p.name !== undefined && p.name !== f.data.name) p = Object.assign({itemId:''}, p);
+        applyAssistantFields(f, assistantCategoryPatch(p, result.suggestedCategoryName), ['itemId', 'name', 'points', 'reason', 'categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName']);
+        if (f.data.itemId) f.data.saveAsTemplate = false;
         f.aiStatus = '草稿已填写'; render(false); return;
       }
       if (context === 'pointItems' && a.type === 'pointItem.save' && p.item) {
