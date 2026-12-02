@@ -9,6 +9,21 @@ const reviewCategory = '#parent-form select[name="categoryId"]';
 const chatApply = '[data-assistant-action="apply"]';
 const now = Date.parse('2026-11-29T06:00:00Z');
 let env, page, family;
+const compoundInstruction = '按阅读模板加分，这次归为运动，然后查看余额';
+
+function liveService() {
+  const settings = require('node:util').parseEnv(require('node:fs').readFileSync(process.argv[2] || '.env.saas.local','utf8'));
+  assert.ok(settings.AI_API_KEY && settings.AI_BASE_URL && settings.AI_MODEL && settings.AI_CHAT_ENABLED === '1','Live model configuration is required');
+  Q.report.providerStatus = [];
+  return createAssistantService({apiKey:settings.AI_API_KEY,baseUrl:settings.AI_BASE_URL,model:settings.AI_MODEL,
+    chatEnabled:true,formOnly:false,fetch:async (url,request) => {
+      const body = JSON.parse(request.body);
+      assert.equal(JSON.parse(body.messages.at(-1).content).instruction, compoundInstruction);
+      const response = await fetch(url,request);
+      Q.report.providerStatus.push(response.status);
+      return response;
+    }});
+}
 
 async function stored() {
   return (await env.database.query('SELECT state FROM saas_families WHERE id=$1', [family])).rows[0].state;
@@ -21,7 +36,7 @@ async function fixtureAction(input) {
 async function setup() {
   Q.phase('point-category-' + scenario);
   Q.report.command = 'POINT_CATEGORY_CASE=' + scenario + ' node test/point-categories-browser.cjs';
-  env = await Q.initialize({assistantService:createAssistantService({apiKey:''})});
+  env = await Q.initialize({assistantService:scenario === 'live-compound' ? liveService() : createAssistantService({apiKey:''})});
   const earlier = Date.parse('2026-11-20T03:00:00Z');
   env.clock(scenario === 'history' ? earlier : now);
   page = await env.newPage({width:390, height:844, controlledClock:true});
@@ -146,10 +161,11 @@ async function assistantReplacement() {
     await click(page, chatApply);
     await page.waitForSelector(editCategory, {visible:true});
   }
-  for (const manual of [false, true]) {
+  for (const [first,manual] of [['读书加3分',false],['按阅读模板加分',false],['按阅读模板加分',true]]) {
     await Q.check(manual ? 'Replacing a draft keeps the category the parent chose' : 'Replacing a reading draft with stargazing removes the reading suggestion', async () => {
       await click(page, action('add-points')); await click(page, action('points-new'));
-      await applyInstruction('按阅读模板加分', '学习');
+      const before = (await stored()).points.length;
+      await applyInstruction(first, '学习');
       assert.equal(await page.$eval(editCategory, node => node.value), 'study');
       if (manual) await page.select(editCategory, 'exercise');
       await applyInstruction('观星加2分', '观星');
@@ -161,10 +177,46 @@ async function assistantReplacement() {
       assert.ok(!row.itemId, 'new behavior must detach the template');
       assert.deepEqual({editor, review, name:row.name, points:row.points, category:row.categoryId, count:rows.length},
         {editor:manual ? '运动' : '未分类（暂无建议）', review:manual ? '运动' : '未分类（暂无建议）',
-         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:manual ? 3 : 2});
+         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:before + 1});
       await click(page, 'button[data-assistant-action="close"]');
     });
   }
+}
+
+async function liveCompound() {
+  await fixtureAction({id:'fixture-reading',type:'points.add',name:'阅读',points:3,saveAsTemplate:true,categoryId:'study'});
+  await page.reload({waitUntil:'load'}); await Q.ready(page,family);
+  const before = await stored();
+  const template = before.pointItems.find(item => item.name === '阅读');
+  await Q.check('The live chat books exercise and then reads the committed balance', async () => {
+    await click(page, action('assistant-open'));
+    await B.fill(page, '#assistant-chat-input',compoundInstruction);
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
+      click(page,'#assistant-chat-send')
+    ]);
+    assert.equal(response.status(),200);
+    assert.deepEqual(Q.report.providerStatus,[200]);
+    const {draft} = await response.json();
+    assert.equal(draft.result.source,'model');
+    const steps = draft.result.steps;
+    assert.deepEqual([steps[0].action.payload.itemId,steps[0].action.payload.categoryId],[template.id,'exercise']);
+    assert.deepEqual([steps[1].query.type,steps[1].deferred,steps[1].after],['balance',true,[0]]);
+    await page.waitForSelector(chatApply,{visible:true});
+    assert.match(await page.$eval('.assistant-message-current',node => node.textContent),/运动/);
+    assert.deepEqual((await stored()).points,before.points);
+    await click(page,chatApply);
+    await page.waitForSelector(editCategory + ', ' + reviewCategory,{visible:true});
+    if (await Q.visible(page,editCategory)) await click(page,Q.save);
+    await confirm();
+    await page.waitForFunction(() => document.querySelector('#family-assistant-panel')?.textContent.includes('现在可用'));
+    const after = await stored(), row = after.points.at(-1);
+    assert.deepEqual([after.points.length,row.itemId,row.categoryId,row.points],[before.points.length+1,template.id,'exercise',3]);
+    const balance = M.totals(after).available;
+    assert.ok((await page.$eval('#family-assistant-panel',node=>node.textContent)).includes('现在可用 '+balance+' 分'));
+    Q.report.liveCompound = {source:draft.result.source,categoryId:row.categoryId,points:row.points,balance};
+    await Q.shot(page,'live-compound-confirmed');
+  });
 }
 
 async function legacyTemplate() {
@@ -236,7 +288,7 @@ async function matching() {
 }
 
 Q.execute(async () => {
-  const cases = {history, assistant, template, matching, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
   assert.ok(Object.hasOwn(cases, scenario));
   await setup();
   await cases[scenario]();

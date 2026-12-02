@@ -337,12 +337,37 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       let result;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
+        const awardParts=parts.map((part,index)=>({
+          template:A.requestedTemplateAward(choices[index]?.text || part.replace(/[，,]$/,''),state),
+          category:choices[index]
+        }));
         const steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          return T.executeTool(call.function.name,args,state,now,{requestedCategory:message.tool_calls.length===1?categoryEdit:null});
+          let requestedCategory=categoryEdit;
+          if (call.function.name==='draft_award') {
+            const templates=awardParts.filter(part=>part.template);
+            const matches=templates.filter(({template})=>{
+              const id=template.action?.payload.itemId;
+              return id && (args.itemId===id || !args.itemId && state.pointItems.some(row=>row.id===id && row.name===args.name));
+            });
+            const part=matches.length===1?matches[0]:parts.length===1?templates[0]:null;
+            if (part) {
+              if (part.template.kind!=='action') return part.template;
+              args.itemId=part.template.action.payload.itemId;
+              requestedCategory=part.category;
+            } else if (matches.length>1 && matches.some(match=>match.category?.categoryId!==matches[0].category?.categoryId)) {
+              return T.clarify('同一模板有多笔不同分类的加分，请分别描述。');
+            }
+          }
+          return T.executeTool(call.function.name,args,state,now,{requestedCategory});
         });
+        const balanceAfterAward=parts.length===2 && /(?:然后|再|加完(?:后)?|加分后|记完(?:后)?)\s*(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\s]*$/.test(text);
+        if (balanceAfterAward && steps[0]?.action?.type==='points.add' &&
+            (steps.length===1 || steps.length===2 && steps[1].query?.type==='balance')) {
+          steps[1]=T.executeTool('read_balance',{after:[0]},state,now);
+        }
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
           if (typeof message.content!=='string' || message.content.length>18000) throw new Error('INVALID_MODEL_OUTPUT');
