@@ -13,7 +13,8 @@ const CASES = ['phone', 'phone-award', 'phone-award-draft', 'phone-scrim', 'phon
 assert.ok(CASES.includes(CASE), 'Unknown DEVICE_HOME_CASE');
 const KEY = 'ttjf-device-home-v1';
 const SOURCES = ['test/device-home-browser.cjs', 'test/browser.cjs', 'test/saas-browser.cjs',
-  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-ui.js', 'world-ui.js', 'farm-world.css', 'styles.css', 'index.html'];
+  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-ui.js', 'world-ui.js', 'farm-world.css', 'styles.css', 'index.html',
+  'partner-game.js', 'partner-game.css', 'saas/partner-games.cjs'];
 const hashes = () => Object.fromEntries(SOURCES.map(file => [file,
   crypto.createHash('sha256').update(fs.readFileSync(path.join(Q.ROOT, file))).digest('hex')]));
 const email = 'device-home-' + CASE + '-' + Q.RUN + '@example.test';
@@ -62,18 +63,24 @@ async function noPetRenderer(target = page) {
   }, { timeout: 7000 });
   assert.equal(await target.$('#main .pet-home-stage, #main canvas.family-farm-canvas'), null,
     'points home has no hidden pet scene or WebGL canvas');
+  assert.equal(await target.$('.partner-game-frame'), null, 'points home releases the game frame');
   const d = await target.evaluate(() => ({ farm: window.FamilyFarmUI.diagnostics(), scene: window.FamilyFarmScene?.diagnostics() || null,
     viewport: { width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height } }));
   report.diagnostics.push({ mode: 'points', ...d });
 }
-async function companionRenderer(target = page) {
-  await target.waitForFunction(() => {
-    const r = window.FamilyFarmUI?.diagnostics().renderer;
-    return r && r.ready && r.webgl && r.drawCalls > 0;
-  }, { timeout: 10000 });
-  const d = await target.evaluate(() => ({ farm: window.FamilyFarmUI.diagnostics(), scene: window.FamilyFarmScene.diagnostics() }));
-  assert.equal(d.scene.instances.length, 1, 'companion home has exactly one actual renderer');
-  assert.ok(d.scene.activeCount <= 1);
+async function companionHome(target = page) {
+  await Q.emptyPartnerHome(target);
+  const d = await target.evaluate(() => ({
+    farm: window.FamilyFarmUI.diagnostics(), world: window.FamilyWorldUI.diagnostics(),
+    scene: window.FamilyFarmScene?.diagnostics() || null,
+    bounds: document.querySelector('[data-partner-message]').getBoundingClientRect().toJSON(),
+    viewport: { width: innerWidth, height: innerHeight }, horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1
+  }));
+  assert.equal(d.world.route, 'game'); assert.equal(d.world.renderer, null); assert.equal(d.farm.renderer, null);
+  assert.equal(d.scene?.instances.length || 0, 0);
+  assert.ok(d.bounds.width > 0 && d.bounds.height > 0 && d.bounds.left >= 0 && d.bounds.top >= 0 &&
+    d.bounds.right <= d.viewport.width + 1 && d.bounds.bottom <= d.viewport.height + 1, 'the empty catalog message stays inside the viewport');
+  assert.equal(d.horizontalOverflow, false);
   report.diagnostics.push({ mode: 'companion', ...d });
 }
 async function unchanged(before, marker, label, target = page) {
@@ -167,9 +174,9 @@ async function phone() {
   });
   await check('A temporary companion choice survives rotation and resize but does not become a refresh default', async () => {
     const before = await sql(), marker = env.calls.length;
-    await B.homeView(page, 'companion'); await mode('companion'); await companionRenderer();
-    await metrics(page, 844, 390, 844, 390); await mode('companion');
-    await metrics(page, 768, 1024, 390, 844); await mode('companion');
+    await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
+    await metrics(page, 844, 390, 844, 390); await mode('companion'); await companionHome();
+    await metrics(page, 768, 1024, 390, 844); await mode('companion'); await companionHome();
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 390, 844, 390, 844); await reload();
     await mode('points'); await noPetRenderer(); assert.equal(await preference(page), null);
@@ -685,9 +692,9 @@ async function landscape() {
   });
 }
 async function tablet() {
-  await check('An iPad starts with its actual companion and a temporary points choice survives rotation', async () => {
+  await check('An iPad-sized viewport starts with the empty partner page and a temporary points choice survives rotation', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('companion'); await companionRenderer();
+    await mode('companion'); await companionHome();
     assert.equal(await preference(page), null);
     await Q.shot(page, 'ipad-companion-default');
     await B.homeView(page, 'points'); await mode('points'); await noPetRenderer();
@@ -695,7 +702,7 @@ async function tablet() {
     await metrics(page, 390, 844, 768, 1024); await mode('points');
     assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 768, 1024, 768, 1024); await reload();
-    await mode('companion'); await companionRenderer();
+    await mode('companion'); await companionHome();
     await unchanged(before, marker, 'iPad default and temporary choice');
   });
 }
@@ -706,7 +713,7 @@ async function preferences() {
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
     await saveDefault(); assert.equal(await preference(page), 'companion');
     assert.ok((await preferenceWrites(page)).length >= 1);
-    await reload(); await mode('companion'); await companionRenderer();
+    await reload(); await mode('companion'); await companionHome();
     await unchanged(before, marker, 'explicit local default');
   });
   const other = await env.newPage({ width: 768, height: 1024, controlledClock: true });

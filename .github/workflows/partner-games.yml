@@ -1,0 +1,73 @@
+name: Partner game flows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  partner:
+    name: Operator and family browser flows
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Publish a game and keep playing past the readiness timeout
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: catalog
+      - name: Reject a game whose load handler throws
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: load-failure
+      - name: Reject a game whose first script throws
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: sync-failure
+      - name: Publish and play an asynchronously initialized game
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: async-catalog
+      - name: Keep a game with a delayed startup failure unpublished
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: startup-failure
+      - name: Check yard isolation across two families and a fresh login
+        run: npm run test:pet-home:browser
+        env:
+          PET_HOME_CASE: scope
+      - name: Open a new family's yard for the first time
+        run: npm run test:partner-game:browser
+        env:
+          PARTNER_GAME_CASE: first-yard
+      - name: Recover from an unavailable game
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: unavailable-game
+      - name: Keep an expired preview from publishing
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: expired-preview
+      - name: Clear the operator session on a storage logout notification
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-storage
+      - name: Clear the operator session on a broadcast logout notification
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-broadcast
+      - name: Clear operator data while rechecking permissions
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-recheck
+      - name: Recheck a reactivated preview without interrupting ordinary play
+        run: npm run test:partner-game:operator
+        env:
+          PARTNER_OPERATOR_CASE: session-preview-focus

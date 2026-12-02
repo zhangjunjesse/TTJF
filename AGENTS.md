@@ -47,6 +47,9 @@
 - `farm/forest-bud/` 提供晶叶龙的模型、动作和成长装扮。改动形象后运行 `npm run build:farm` 和 `node tools/render-dragon-portraits.cjs`，同步实时模型与 `assets/farm/portraits/` 的静态图。
 - 截至接手检查，远端未配置 GitHub Actions。具体 PR 的检查状态需另外核实，不能把本地通过称作 CI 通过。
 
+- `npm run test:partner-game:browser` 验证家庭伙伴页空目录和旧小院入口。
+- `npm run test:partner-game:operator` 验证运营页空目录；`PARTNER_OPERATOR_CASE=catalog` 使用临时目录验证游戏预览与发布。
+
 ## 边界与遗留热点
 
 - `app.js`、`model.js` 和历史浏览器测试较大；只整理与当前行为有关的职责，不借本次任务做全仓重构。

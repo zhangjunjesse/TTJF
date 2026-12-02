@@ -1,6 +1,7 @@
 'use strict';
 
-// Run one bounded group per process against a fresh synthetic SaaS/SQLite family.
+// Run one bounded group per process. Visual groups exercise the reachable legacy
+// HTTP app and durable JSON; scope delegates to the real SaaS archived records.
 // PET_HOME_CASE=home|preview|rotation|scope|touch|portraits; PET_HOME_WIDTH/PET_HOME_HEIGHT select one bounded viewport run.
 // PET_GALLERY_SHOTS=1 saves all ten gallery canvases with reduced motion.
 const assert = require('node:assert/strict');
@@ -8,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const Q = require('./saas-browser.cjs');
+const { createLegacyPetFixture } = require('./pet-home-legacy-fixture.cjs');
 const { screenFit, noScroll, scrollState, unscrolled } = require('./home-screen-fit.cjs');
 const { B, M, action: a, click, snapshot, ui } = Q;
 const CASE = process.env.PET_HOME_CASE || 'home';
@@ -20,14 +22,13 @@ assert.ok(Number.isInteger(HEIGHT) && HEIGHT >= 320 && HEIGHT <= 1600, 'PET_HOME
 const CHILD = '合成伙伴宝';
 const HOME_CANVAS = '.pet-home-stage canvas.family-farm-canvas';
 const LOOKS = ['default', 'festival'];
-const SOURCES = ['test/pet-home-browser.cjs', 'test/home-screen-fit.cjs', 'test/browser.cjs', 'test/saas-browser.cjs', 'app.js', 'farm-ui.js',
+const SOURCES = ['test/pet-home-browser.cjs', 'test/pet-home-legacy-fixture.cjs', 'test/home-screen-fit.cjs', 'test/browser.cjs', 'test/saas-browser.cjs', 'app.js', 'farm-ui.js',
   'farm/scene.js', 'farm/companions.js', 'farm/dragon-forms.js', 'farm/companion-interactions.js', 'farm-scene.js', 'farm-world.css',
   ...fs.readdirSync(path.join(Q.ROOT, 'farm/forest-bud'), { recursive: true })
     .filter(file => file.endsWith('.js')).map(file => 'farm/forest-bud/' + file.replace(/\\/g, '/')),
   ...fs.readdirSync(path.join(Q.ROOT, 'assets/farm/portraits')).map(file => 'assets/farm/portraits/' + file)];
 const hashes = () => Object.fromEntries(SOURCES.map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(Q.ROOT, file))).digest('hex')]));
-let env, page, familyId;
-const email = 'pet-home-' + CASE + '-' + Q.RUN + '@example.test';
+let env, page;
 Q.report.petHome = { case: CASE, viewport: { width: WIDTH, height: HEIGHT }, galleryShots: GALLERY_SHOTS, sourceHashes: hashes(), diagnostics: [] };
 
 function progress(message) {
@@ -41,11 +42,9 @@ async function check(label, fn) {
   await Q.check(label, fn);
   progress('Completed: ' + label);
 }
-async function sql(id = familyId) {
-  return (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [id])).rows[0];
-}
+async function persisted() { return env.read(); }
 async function unchanged(before, marker, label) {
-  assert.deepEqual(await sql(), before, label + ': complete SQLite revision and family state');
+  assert.deepEqual(await persisted(), before, label + ': complete durable legacy revision and family state');
   assert.deepEqual(await snapshot(page), before.state, label + ': browser state');
   const writes = env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method));
   assert.deepEqual(writes, [], label + ': view-only actions must not send API mutations or authorization requests');
@@ -66,7 +65,7 @@ async function readyScene(mode = 'home') {
   return d.farm.renderer;
 }
 async function actualGrowth(expected) {
-  const current = await ui(page), stored = (await sql()).state;
+  const current = await ui(page), stored = (await persisted()).state;
   assert.deepEqual(current.growth, M.growth(stored), 'UI growth must use actual earned-points state');
   assert.equal(current.growth.xp, expected);
   assert.equal(await page.$eval('.pet-growth-numbers strong', node => Number(node.textContent)), expected);
@@ -167,34 +166,20 @@ async function returnCurrent() {
   (Q.report.petHome.layouts ||= []).push({ returnedToCurrent: true, ...await screenFit(page) });
 }
 async function reloadFamily() {
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => { const s = window.FamilySaas.status(); return s.ready || s.view === 'families'; });
-  if ((await Q.status(page)).view === 'families') await click(page, Q.sa('select-family', familyId));
-  await Q.ready(page, familyId);
+  await env.reload();
   await B.homeView(page, 'companion');
   if (CASE !== 'portraits') await readyScene();
 }
 async function fixtureAction(action) {
-  const before = (await env.api(page, '/api/state')).body;
-  const result = await env.api(page, '/api/action', 'POST', { revision: before.revision, action: { ...action, id: 'pet-home-fixture-' + CASE } });
+  const result = await env.action({ ...action, id: 'pet-home-fixture-' + CASE });
   assert.equal(result.status, 200, JSON.stringify(result.body));
   return result.body;
 }
 async function setup() {
-  Q.phase('pet-home-' + CASE); progress('Creating isolated SaaS fixture');
-  env = await Q.initialize();
-  page = await env.newPage({ width: WIDTH, height: HEIGHT }); Q.active(page);
-  if (CASE === 'portraits') await page.evaluateOnNewDocument(() => {
-    const getContext = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (name, ...args) {
-      return /webgl/i.test(name) ? null : getContext.call(this, name, ...args);
-    };
-  });
-  if (GALLERY_SHOTS) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-  page.setDefaultTimeout(6000);
-  await Q.registerAndVerify(page, email);
-  familyId = await Q.createFamily(page, '合成伙伴首页-' + CASE, CHILD);
-  await Q.home(page);
+  Q.phase('legacy-pet-home-' + CASE); progress('Creating isolated legacy HTTP fixture');
+  env = await createLegacyPetFixture(Q, { childName: CHILD, width: WIDTH, height: HEIGHT, portraits: CASE === 'portraits', galleryShots: GALLERY_SHOTS });
+  page = env.page; Q.active(page);
+  await env.home();
   await B.homeView(page, 'companion');
   if (CASE !== 'portraits') await readyScene();
   progress('Fixture ready');
@@ -202,7 +187,7 @@ async function setup() {
 
 async function portraits() {
   await check('A family without WebGL can view every dragon and outfit as a rendered portrait', async () => {
-    const before = await sql(), marker = env.calls.length;
+    const before = await persisted(), marker = env.calls.length;
     async function shown(stage, look) {
       const file = 'bud-' + stage + (look === 'festival' ? '-festival' : '') + '.webp';
       await page.waitForFunction(name => {
@@ -225,7 +210,7 @@ async function portraits() {
   await check('The growth journey and pet chooser show the matching stage sculptures', async () => {
     await fixtureAction({ type: 'farm.start' });
     await reloadFamily();
-    await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection'));
+    await env.home(); await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection'));
     await click(page, a('pet-growth'));
     const pictures = await page.$$eval('.journey-pet img', async images => {
       await Promise.all(images.map(image => image.decode()));
@@ -234,7 +219,7 @@ async function portraits() {
     assert.deepEqual(pictures, M.growthStages('plant').map(stage => 'bud-' + stage.stage + '.webp'));
     await B.closeSheet(page);
     if (!(await Q.visible(page, a('pet-config')))) {
-      await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection'));
+      await env.home(); await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection'));
     }
     await click(page, a('pet-config'));
     await page.waitForFunction(() => {
@@ -247,7 +232,7 @@ async function portraits() {
 
 async function home() {
   await check('The home keeps identity and earned growth prominent and exposes four free care controls', async () => {
-    const before = await sql(), marker = env.calls.length;
+    const before = await persisted(), marker = env.calls.length;
     await simplifiedHome();
     assert.equal(await page.$eval('.home-header .child-profile-copy strong', node => node.textContent), CHILD);
     await actualGrowth(0);
@@ -265,7 +250,7 @@ async function home() {
     await unchanged(before, marker, 'home render'); await Q.shot(page, 'pet-home-' + WIDTH);
   });
   await check('Mouse and keyboard care show responses without changing the ledger, farm, or revision', async () => {
-    const before = await sql(), marker = env.calls.length;
+    const before = await persisted(), marker = env.calls.length;
     for (const [action, id, response] of [['farm-pet-touch', undefined, 'pet'], ['farm-pet-play', 'feed', 'feed'], ['farm-pet-play', 'wash', 'wash'], ['farm-pet-play', 'train', 'train']]) {
       await click(page, a(action, id), { scroll: false });
       await page.waitForFunction(kind => {
@@ -287,7 +272,7 @@ async function home() {
 }
 async function preview() {
   await check('All five dragon stages and both gallery looks are view-only and leave actual growth and unlocks intact', async () => {
-    const before = await sql(), marker = env.calls.length;
+    const before = await persisted(), marker = env.calls.length;
     await simplifiedHome();
     assert.equal(before.state.pet.kind, 'plant', 'the fixture exercises the dragon gallery');
     await click(page, a('farm-pet-preview'), { scroll: false }); await selectedStage(2);
@@ -336,7 +321,7 @@ async function preview() {
     await B.navigate(page, 'reminders');
     assert.equal((await ui(page)).farmRender.previewStage, null, 'the bottom navigation remains reachable and exits the gallery');
     await unchanged(before, marker, 'leaving the gallery through reminders navigation');
-    await Q.home(page); await readyScene();
+    await env.home(); await readyScene();
     assert.equal((await ui(page)).farmRender.previewStage, null);
     assert.equal((await renderer()).companion.stage, 1); assert.equal((await renderer()).companion.variant, 'default');
     assert.equal((await renderer()).companion.showcase, false);
@@ -355,7 +340,7 @@ async function rotation() {
   await check('Real companion drag and accessible rotation affect only the view and never activate farming', async () => {
     await fixtureAction({ type: 'farm.start' }); await reloadFamily();
     await screenFit(page);
-    const before = await sql(), marker = env.calls.length, start = await renderer(), body = start.bodyScreenBounds;
+    const before = await persisted(), marker = env.calls.length, start = await renderer(), body = start.bodyScreenBounds;
     assert.ok(body && body.width > 0 && body.height > 0, 'real companion mesh has projected body bounds');
     const x = (body.left + body.right) / 2, y = (body.top + body.bottom) / 2;
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 65, y + 1, { steps: 10 }); await page.mouse.up();
@@ -384,34 +369,6 @@ async function rotation() {
     await unchanged(before, marker, 'explicit farm navigation');
   });
 }
-async function scope() {
-  await check('Family changes and logout clear preview and companion rotation without saving either', async () => {
-    const first = await sql();
-    await click(page, a('farm-pet-preview')); await click(page, a('farm-pet-stage', 5)); await selectedStage(5);
-    await click(page, a('farm-pet-look', 'festival')); await selectedLook('festival');
-    await canvasKey('ArrowRight');
-    assert.ok((await renderer()).companion.rotation > .1);
-    const secondId = await Q.createFamily(page, '合成另一个伙伴家', '合成另一宝');
-    await readyScene();
-    assert.equal((await ui(page)).farmRender.previewStage, null);
-    assert.equal((await renderer()).companion.stage, 1); assert.equal((await renderer()).companion.rotation, 0);
-    assert.equal((await renderer()).companion.variant, 'default'); assert.equal((await renderer()).companion.showcase, false);
-    assert.deepEqual(await sql(), first, 'creating another family does not save the first family view');
-    const second = await sql(secondId);
-    await Q.switchFamily(page, familyId); await readyScene();
-    assert.equal((await ui(page)).farmRender.previewStage, null); assert.equal((await renderer()).companion.rotation, 0);
-    assert.equal((await renderer()).companion.variant, 'default');
-    assert.deepEqual(await sql(), first); assert.deepEqual(await sql(secondId), second);
-    await click(page, a('farm-pet-preview')); await click(page, a('farm-pet-stage', 5)); await selectedStage(5);
-    await click(page, a('farm-pet-look', 'festival')); await selectedLook('festival'); await canvasKey('ArrowRight');
-    await Q.logout(page); await Q.assertCleared(page, [CHILD, '合成另一宝']);
-    await Q.login(page, email, Q.PASSWORD, familyId); await Q.ready(page, familyId); await readyScene();
-    assert.equal((await ui(page)).farmRender.previewStage, null); assert.equal((await renderer()).companion.rotation, 0);
-    assert.equal((await renderer()).companion.variant, 'default'); assert.equal((await renderer()).companion.showcase, false);
-    assert.deepEqual(await sql(), first); assert.deepEqual(await sql(secondId), second);
-    await Q.shot(page, 'scope-reset-real-current');
-  });
-}
 async function nativeSwipe(cdp, x, y, dx, dy) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
   for (let step = 1; step <= 8; step++) {
@@ -423,7 +380,7 @@ async function nativeSwipe(cdp, x, y, dx, dy) {
 async function touch() {
   Q.report.boundaries.push('Touch case uses native Chrome DevTools touch emulation in desktop Edge at the selected CSS viewport; physical iPad/Safari, OS gestures and device suspension remain unverified.');
   await check('Native horizontal touch turns the companion while vertical touch neither rotates nor scrolls the single-screen home', async () => {
-    const before = await sql(), marker = env.calls.length, cdp = await page.createCDPSession();
+    const before = await persisted(), marker = env.calls.length, cdp = await page.createCDPSession();
     try {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       await page.$eval('.pet-home-stage canvas', canvas => {
@@ -459,11 +416,22 @@ async function touch() {
   });
 }
 async function run() {
-  Q.report.boundaries.push('Pet home case ' + CASE + ': synthetic verified account and fresh temporary SQLite; only explicit fixture actions may write; care, stage and look previews, and rotation must preserve complete stored family state and revision.');
-  await setup(); await ({ home, preview, rotation, scope, touch, portraits })[CASE]();
-  assert.deepEqual(Q.report.pageErrors, []);
-  Q.report.petHome.finalSourceHashes = hashes();
-  assert.deepEqual(Q.report.petHome.finalSourceHashes, Q.report.petHome.sourceHashes, 'sources changed during the browser evidence run');
-  progress('Case complete');
+  Q.report.isolation = 'Fresh synthetic legacy HTTP server and durable temporary state.json; no SaaS account, SQLite authority or production family is used by this visual group.';
+  Q.report.boundaries.push('Legacy pet home case ' + CASE + ': only explicit fixture actions may write; care, stage and look previews, and rotation preserve the complete durable JSON state and revision. SaaS archive/family scope is separately exercised by PET_HOME_CASE=scope or test/pet-archive-browser.cjs.');
+  try {
+    await setup(); await ({ home, preview, rotation, touch, portraits })[CASE]();
+    assert.deepEqual(env.errors, []);
+    Q.report.petHome.finalSourceHashes = hashes();
+    assert.deepEqual(Q.report.petHome.finalSourceHashes, Q.report.petHome.sourceHashes, 'sources changed during the browser evidence run');
+    progress('Case complete');
+  } catch (error) {
+    if (page && !page.isClosed()) await Q.shot(page, 'legacy-pet-failure').catch(() => {});
+    throw error;
+  } finally {
+    if (env) { Q.report.pageErrors.push(...env.errors); await env.close(); }
+  }
 }
-Q.execute(run);
+if (CASE === 'scope') {
+  Q.report.petHome = { case: CASE, delegatedTo: 'test/pet-archive-browser.cjs' };
+  require('./pet-archive-browser.cjs');
+} else Q.execute(run);
