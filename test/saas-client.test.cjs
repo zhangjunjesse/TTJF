@@ -623,4 +623,45 @@ test('v14 BroadcastChannel logout lock still works when localStorage is blocked'
   initiator.pending('/api/auth/logout').respond(200, { ok: true }); observer.pending('/api/session').respond(200, { authenticated: false }); assert.equal(observer.window.FamilySaas.status().view, 'login');
 });
 
+test('notification click selects the authenticated family and opens its current version of the task', () => {
+  const target = snapshot('family-b'), task = target.state.tasks[0];
+  task.title = '乙家庭才有的标题';
+  const h = harness({ hash: '#reminder=family-b&task=' + task.id });
+  assert.equal(h.window.location.hash, '');
+  assert.deepEqual(h.xhrs.map(x => x.url), ['/api/session']);
+  h.session();
+  const load = h.pending('/api/state');
+  assert.equal(load.headers['X-Family-ID'], 'family-b');
+  load.respond(200, target);
+  assert.match(h.html(), /乙家庭才有的标题/);
+  assert.equal(h.api.get().ui.form.data.id, task.id);
+  h.window.FamilySaas.logout();
+  assert.doesNotMatch(h.html(), /乙家庭才有的标题/);
+});
 
+test('notification target is discarded after sign-out or when the account lacks family membership', () => {
+  const taskId = snapshot('family-b').state.tasks[0].id;
+  for (const signedIn of [false, true]) {
+    const h = harness({ hash: '#reminder=family-b&task=' + taskId });
+    if (signedIn) h.session(true, [FAMILIES[0]]);
+    else {
+      h.pending('/api/session').respond(200, { authenticated: false });
+      assert.equal(h.pending('/api/state'), undefined);
+      h.window.FamilySaas.recheck();
+      h.session(true, [FAMILIES[0]]);
+    }
+    const load = h.pending('/api/state');
+    assert.equal(load.headers['X-Family-ID'], 'family-a');
+    load.respond(200, snapshot('family-a'));
+    assert.equal(h.api.get().ui.form, null);
+    assert.equal(h.api.get().ui.view, 'points');
+  }
+});
+
+test('a notification whose task was removed lands on reminders without an editor', () => {
+  const h = harness({ hash: '#reminder=family-b&task=missing' });
+  h.session();
+  h.pending('/api/state').respond(200, snapshot('family-b'));
+  assert.equal(h.api.get().ui.view, 'reminders');
+  assert.equal(h.api.get().ui.form, null);
+});

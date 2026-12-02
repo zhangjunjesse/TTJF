@@ -182,6 +182,7 @@
   }
   function discardOpenAwardPhotos() { [ui.form].concat(ui.stack).forEach(function (f) { discardAwardPhotos(f); }); }
   function clearFamily(keepAvatar) {
+    if (window.FamilyPush) window.FamilyPush.reset();
     if (chat) chat.reset();
     if (!keepAvatar) discardAvatar();
     if (AwardPhotos) AwardPhotos.closeViewer();
@@ -1555,6 +1556,11 @@
       (defaultMode ? menuRow('home-auto', '恢复自动选择首页', '下次按窗口大小选择', 'repeat') : '') +
       menuRow('sound', '提醒声音', '', 'sound', { checked: !!ui.sound, label: '提醒声音' }) +
       menuRow('display', '屏幕常亮', displayNote, 'screen', { inline: true, checked: wake || ui.display ? !!ui.display : undefined, busy: !!ui.wakePending, chevron: false, label: displayNote ? '屏幕常亮，' + displayNote : '屏幕常亮' });
+    if (saas && window.FamilyPush) {
+      var push = window.FamilyPush.status(refreshWakeStatus);
+      var pushRow = menuRow('push-toggle', '本机系统通知', push.note, 'clock', { value: push.action, chevron: false });
+      device += push.action ? pushRow : pushRow.replace('<button ', '<button disabled ');
+    }
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', meta.assistant.formOnly ? '新建常用行为已接入 AI' : assistantLabel('general')]], 'capability-values') + '</details>';
     return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">家庭与安全</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
@@ -2162,6 +2168,7 @@
     if (action === 'points-confirm') { submitParent(document.getElementById('parent-form')); return; }
     if (pending) return;
     if (ui.auth) return;
+    if (action === 'push-toggle' && window.FamilyPush && ui.form && ui.form.kind === 'preferences') { window.FamilyPush.toggle(); return; }
     if (Farm && Farm.handle(action, id, element)) return;
     var item, task, copy;
     if (action === 'nav') { discardAvatar(); rememberDraft(); discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); if (ui.form) ui.form.avatarRequest = null; ui.view = id === 'reminders' ? 'reminders' : 'points'; ui.form = null; ui.stack = []; render(true); }
@@ -2418,7 +2425,17 @@
   if (PartnerGame) PartnerGame.setup({ active: partnerIsVisible, capture: scopeToken, current: scopeCurrent, request: request });
   if (saas) {
     fitViewport();
-    if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, enter: function (result, saved) { if (!setSnapshot(result)) { SaaS.recheck(); return; } lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta(); if (saved) restoreFamily(saved); else { discardAvatar(); render(false); } } });
+    if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, enter: function (result, saved, taskId) {
+      if (!setSnapshot(result)) { SaaS.recheck(); return; }
+      lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta();
+      if (taskId) {
+        ui.view = 'reminders';
+        var task = find(state.tasks, taskId);
+        if (task && !task.deleted) { openForm('task', task); return; }
+        render(false); toast('这条提醒已不存在'); return;
+      }
+      if (saved) restoreFamily(saved); else { discardAvatar(); render(false); }
+    } });
     else document.getElementById('app').innerHTML = '<p class="loading-screen">账号模块未加载 · 请刷新</p>';
   } else { persist(); loadMeta(); render(false); sync(); }
   var lastDay = today();
