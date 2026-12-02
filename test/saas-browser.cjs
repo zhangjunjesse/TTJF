@@ -246,6 +246,7 @@ async function createEnvironment(options = {}) {
   const port = await reservePort(), origin = 'http://127.0.0.1:' + port;
   const config = {
     database, publicOrigin: origin, environment: 'test', rootDir: options.staticRoot || ROOT, now: () => new Date(now),
+    pushTransport: options.pushTransport,
     asrConfig: options.asrConfig || null, asrConnect: options.asrConnect,
     partnerGameOperatorEmails: options.partnerGameOperatorEmails, partnerGameCatalog: options.partnerGameCatalog,
     mailer: { sendMail: async message => {

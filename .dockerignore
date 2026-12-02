@@ -17,6 +17,8 @@
 !award-photos.css
 !runtime.js
 !saas-client.js
+!push-client.js
+!push-sw.js
 !saas.css
 !pet.js
 !pet.css

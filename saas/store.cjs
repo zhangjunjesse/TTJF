@@ -4,7 +4,7 @@ const path = require('node:path');
 const S = require('./security.cjs');
 const { createDatabase } = require('./sqlite.cjs');
 
-const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql'];
+const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql', '007-web-push.sql'];
 const REQUIRED_COLUMNS = {
   saas_schema_migrations: ['version', 'applied_at'],
   saas_users: ['id', 'email', 'password_hash', 'verified_at', 'created_at'],
@@ -25,9 +25,11 @@ const REQUIRED_COLUMNS = {
   saas_award_photos: ['family_id', 'id', 'uploaded_by', 'data', 'action_id', 'created_at', 'expires_at', 'committed_at'],
   saas_award_photo_discards: ['family_id', 'id', 'uploaded_by', 'expires_at'],
   saas_partner_game_settings: ['singleton', 'game_id', 'revision', 'updated_by', 'updated_at'],
+  saas_push_subscriptions: ['id', 'endpoint', 'p256dh', 'auth', 'session_hash', 'family_id', 'user_id', 'created_at'],
+  saas_push_deliveries: ['subscription_id', 'task_id', 'due_at', 'attempts', 'retry_at'],
   saas_rate_limits: ['scope', 'count', 'expires_at']
 };
-const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5, saas_partner_game_settings: 6 };
+const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5, saas_partner_game_settings: 6, saas_push_subscriptions: 7, saas_push_deliveries: 7 };
 async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   const names = new Set((await database.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows.map(row => row.name));
   if (!names.has('saas_schema_migrations')) throw new Error('SQLite schema is missing or incomplete. Start the application once to initialize it, or select a complete existing SQLite database.');
@@ -66,7 +68,7 @@ function officialPrefix(names, version) {
   if (names.has('saas_partner_garden_actions') !== garden || names.has('saas_award_photo_discards') !== photos) {
     throw new Error('SQLite schema is missing or incomplete.');
   }
-  if (garden && !devices && !photos && settings === (version >= 5) && policies === (version >= 6)) return 3;
+  if (version <= 6 && garden && !devices && !photos && settings === (version >= 5) && policies === (version >= 6)) return 3;
   // The old loader could finish its suffix on a public v4 or v5 before
   // reporting a schema error and leaving that file with a version 6 marker.
   if (version === 6 && !garden && devices && policies && photos !== settings) return photos ? 5 : 4;

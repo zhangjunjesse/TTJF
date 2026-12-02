@@ -106,10 +106,14 @@
     if (!document.hidden) { checking = false; checkSession('账号状态已更新'); }
   }
   function readFragment() {
+    var reminder = /^#reminder=([a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199})&task=([a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199})$/.exec(root.location.hash || '');
     var match = /^#(verify|reset|invite)=([^&]+)$/.exec(root.location.hash || '');
-    if (!match) return false;
-    var token = ''; try { token = decodeURIComponent(match[2]); } catch (e) {}
-    fragment = token && token.length <= 2048 ? { kind: match[1], token: token } : null;
+    if (!match && !reminder) return false;
+    if (reminder) fragment = logoutLock ? null : { kind: 'reminder', familyId: reminder[1], taskId: reminder[2] };
+    else {
+      var token = ''; try { token = decodeURIComponent(match[2]); } catch (e) {}
+      fragment = token && token.length <= 2048 ? { kind: match[1], token: token } : null;
+    }
     try { root.history.replaceState(null, '', root.location.pathname + root.location.search); } catch (e) { root.location.hash = ''; }
     return true;
   }
@@ -124,6 +128,8 @@
     return false;
   }
   function adoptSession(result, preferred, saved) {
+    var reminder = fragment && fragment.kind === 'reminder' ? fragment : null;
+    if (reminder) fragment = null;
     if (saved && !sameSession(result, saved)) { boundary(true); saved = null; }
     if (!result.authenticated || !result.user || !result.csrfToken) {
       user = null; families = []; csrf = ''; family = null;
@@ -132,6 +138,9 @@
       resume = null; render(); return;
     }
     user = result.user; csrf = result.csrfToken; families = Array.isArray(result.families) ? result.families : []; family = null;
+    if (reminder && user.verified && chosen(reminder.familyId)) {
+      enterFamily(reminder.familyId, null, reminder.taskId); return;
+    }
     if (saved) {
       family = saved.familyId ? chosen(saved.familyId) : null;
       if (saved.view === 'business' && family && user.verified) { enterFamily(family.id, saved); return; }
@@ -162,13 +171,13 @@
       adoptSession(result, preferred, saved);
     }, { auth: true });
   }
-  function enterFamily(id, saved) {
+  function enterFamily(id, saved, taskId) {
     var next = chosen(id); if (logoutLock || !next || !user || !user.verified) return;
     boundary(false, !!saved); family = next; view = 'loading-family'; render();
     request('GET', '/api/state', null, function (status, result) {
       if (status !== 200 || !result.state || !Array.isArray(result.state.tasks) || typeof result.revision !== 'number') { view = 'family-error'; message = errorText(status || 0, result); render(); return; }
       ready = true; view = 'business'; message = ''; resume = null;
-      if (hooks) hooks.enter(result, saved && saved.business);
+      if (hooks) hooks.enter(result, saved && saved.business, taskId);
     }, { business: true });
   }
   function probeSession() {

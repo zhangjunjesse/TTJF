@@ -22,6 +22,9 @@
 
 ## 验证入口
 
+- SaaS 手机提醒使用 Web Push。设备订阅绑定登录会话和家庭；服务端从已持久化的定时事项计算到期时间，投递记录保存在 SQLite。配置与设备验收见 `docs/saas-operations.md` 的「手机系统通知」。
+- `npm run test:web-push:browser` 检查设置订阅、关闭页面后由 Service Worker 显示通知、打开目标事项。公网推送商和手机锁屏需另行验收。订阅、发送权限、重试和加密已纳入 `test:saas`。
+
 - `npm test`：领域、旧服务、客户端、家庭日期回归，包含真实 Edge/Chrome 的客户端用例。
 - `npm run test:saas`：真实临时 SQLite 文件、账号/家庭/业务/生命周期/清理及备份恢复。
 - `test/saas-package.test.cjs` 已纳入 `test:saas`：验证 Docker 显式 COPY 和默认拒绝清单包含 HTML 资源，并通过真实 SaaS HTTP 检查临时打包静态根；不等于实际镜像构建。

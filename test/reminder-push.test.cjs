@@ -1,0 +1,144 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createECDH, randomBytes, randomUUID } = require('node:crypto');
+const H = require('../saas/testing.cjs');
+const { createReminderPush } = require('../saas/reminder-push.cjs');
+
+async function fixture(t) {
+  const f = await H.fixture(t);
+  const owner = await H.family(f, await H.register(f, 'push-owner@example.test'));
+  const db = f.database;
+  const store = { database: db, transaction: fn => db.transaction(fn) };
+  async function addDevice(suffix, user = owner) {
+    const id = randomUUID();
+    const publicKey = createECDH('prime256v1').generateKeys().toString('base64url');
+    await db.query(`INSERT INTO saas_push_subscriptions(id,endpoint,p256dh,auth,session_hash,family_id,user_id,created_at)
+      SELECT $1,$2,$6,$7,token_hash,$3,$4,$5 FROM saas_sessions WHERE user_id=$4 AND revoked_at IS NULL LIMIT 1`,
+    [id, 'https://fcm.googleapis.com/fcm/send/' + suffix, owner.familyId, user.userId, new Date(f.clock.value), publicKey, randomBytes(16).toString('base64url')]);
+    return id;
+  }
+  async function setTasks(tasks) {
+    await db.query(`UPDATE saas_families SET revision=revision+1,state=json_set(state,'$.tasks',json($2)) WHERE id=$1`,
+      [owner.familyId, tasks]);
+  }
+  function service(send) {
+    const worker = createReminderPush({ store, now: () => new Date(f.clock.value), send });
+    t.after(() => worker.close());
+    return worker;
+  }
+  return { ...f, owner, db, addDevice, setTasks, service };
+}
+
+// Fixture clock starts at 22:30 Shanghai.
+const task = { id: 'reading', title: '开始读书', date: '2026-11-16', time: '22:31' };
+
+test('due Shanghai reminders reach each enrolled device once, including across restarts and concurrent ticks', async t => {
+  const f = await fixture(t);
+  await f.addDevice('phone');
+  await f.addDevice('tablet');
+  await f.setTasks([task, ...[
+    { time: '' }, { deleted: true }, { done: true }, { ackAt: '2026-11-16T14:28:00Z' },
+    { time: '22:29' }, { date: '2026-11-17' }
+  ].map((change, index) => ({ ...task, id: 'ignored-' + index, ...change }))]);
+  const sent = [];
+  const send = async (device, message) => { sent.push({ device, message }); };
+  const worker = f.service(send);
+  await worker.tick();
+  assert.equal(sent.length, 0);
+  f.clock.value += 62_000;
+  await f.addDevice('too-late');
+  await Promise.all([worker.tick(), worker.tick()]);
+  await worker.close();
+  await f.service(send).tick();
+  assert.deepEqual(sent.map(item => item.device.endpoint.split('/').pop()).sort(), ['phone', 'tablet']);
+  assert.deepEqual(sent[0].message, { familyId: f.owner.familyId, title: task.title, taskId: task.id,
+    dueAt: '2026-11-16T14:31:00.000Z', tag: 'ttjf-reminder:' + f.owner.familyId + ':reading:' + Date.parse('2026-11-16T14:31:00Z') });
+  assert.deepEqual(sent[0].message, sent[1].message);
+  await f.setTasks([{ ...task, snoozeUntil: '2026-11-16T14:41:00Z' }]);
+  const snoozed = f.service(send);
+  await snoozed.tick();
+  assert.equal(sent.length, 2);
+  f.clock.value += 10 * 60_000;
+  await snoozed.tick();
+  assert.equal(sent.length, 5);
+  assert.notEqual(sent.at(-1).message.tag, sent[0].message.tag);
+});
+
+test('retry picks up the latest title and drops acknowledged, completed, deleted, or rescheduled occurrences', async t => {
+  const f = await fixture(t);
+  await f.addDevice('retry');
+  const tasks = Array.from({ length: 5 }, (_, i) => ({ ...task, id: 't-' + i }));
+  await f.setTasks(tasks);
+  const sent = [];
+  let failing = true;
+  const worker = f.service(async (_, payload) => {
+    sent.push(payload);
+    if (failing) throw Object.assign(new Error(), { statusCode: 503 });
+  });
+  f.clock.value += 60_000;
+  await worker.tick();
+  assert.equal(sent.length, 5);
+  failing = false;
+  await f.setTasks(tasks.map((row, i) => ({ ...row, ...[
+    { title: '新标题' }, { ackAt: new Date(f.clock.value).toISOString() }, { done: true }, { deleted: true }, { time: '22:35' }
+  ][i] })));
+  await worker.tick();
+  assert.equal(sent.length, 5);
+  f.clock.value += 60_000;
+  await worker.tick();
+  assert.deepEqual(sent.slice(5).map(p => p.title), ['新标题']);
+  f.clock.value += 3 * 60_000;
+  await worker.tick();
+  assert.equal(sent.at(-1).taskId, 't-4');
+  f.clock.value += 61 * 60_000;
+  await worker.tick();
+  assert.equal(sent.length, 7);
+  assert.equal((await f.db.query('SELECT count(*) AS n FROM saas_push_deliveries')).rows[0].n, 0);
+});
+
+test('lost subscriptions are removed and sessions are checked again before each send', async t => {
+  const f = await fixture(t);
+  const gone = await f.addDevice('gone');
+  const member = await H.invite(f, f.owner, await H.register(f, 'member@example.test'));
+  await f.addDevice('live', member);
+  await f.setTasks([task, { ...task, id: 'again' }]);
+  const attempts = [];
+  const worker = f.service(async device => {
+    const label = device.endpoint.split('/').pop();
+    attempts.push(label);
+    if (label === 'gone') throw Object.assign(new Error(), { statusCode: 410 });
+    await f.db.query('UPDATE saas_sessions SET revoked_at=$1 WHERE user_id=$2', [new Date(f.clock.value), member.userId]);
+  });
+  f.clock.value += 60_000;
+  await worker.tick();
+  assert.deepEqual(attempts.sort(), ['gone', 'live']);
+  assert.equal((await f.db.query('SELECT 1 FROM saas_push_subscriptions WHERE id=$1', [gone])).rowCount, 0);
+  await worker.tick();
+  assert.equal(attempts.length, 2);
+});
+
+
+test('provider retries stop after five attempts and expired sessions stay silent', async t => {
+  const f = await fixture(t);
+  await f.addDevice('transient');
+  const member = await H.invite(f, f.owner, await H.register(f, 'expired@example.test'));
+  await f.addDevice('expired', member);
+  await f.db.query('UPDATE saas_sessions SET expires_at=$1 WHERE user_id=$2', [new Date(f.clock.value), member.userId]);
+  await f.setTasks([task]);
+  const calls = [];
+  const worker = f.service(async device => {
+    calls.push(device.endpoint.split('/').pop());
+    throw Object.assign(new Error(), { statusCode: 429 });
+  });
+  for (const elapsed of [1, 1, 2, 4, 8, 16]) {
+    f.clock.value += elapsed * 60_000;
+    await worker.tick();
+  }
+  assert.deepEqual(calls, Array(5).fill('transient'));
+  // A previously unseen, already stale occurrence after a service interruption.
+  await f.setTasks([{ ...task, id: 'missed' }]);
+  f.clock.value += 60 * 60_000;
+  await worker.tick();
+  assert.equal(calls.length, 5);
+});
