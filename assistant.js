@@ -291,6 +291,10 @@
     if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
     if (!plain(candidate)) { return clarify('没有理解清楚，请换个说法。'); }
     if (candidate.kind === 'clarify') { return clarify(brief(trim(candidate.question) || '还需要哪一项信息？', 160)); }
+    if (options && options.templateAward &&
+        !(candidate.kind === 'action' && candidate.action && candidate.action.type === 'points.add')) {
+      return clarify('这是一次按模板加分，请核对加分草稿。');
+    }
     if (scope === 'pointItemCreate') { return normalizePointItemCreate(candidate, state, now, options); }
     if (candidate.kind === 'answer' || candidate.kind === 'query') { return query(candidate.query || {type:'balance'}, state, now); }
     if (candidate.kind !== 'action' || !plain(candidate.action) || !plain(candidate.action.payload)) { return clarify('可以说“明天七点半提醒带水杯”，或“主动整理书包，加五分”。'); }
@@ -303,7 +307,9 @@
       var requested = options && options.templateAward;
       if (requested) {
         if (requested.kind !== 'action') { return requested; }
-        payload.itemId = requested.action.payload.itemId;
+        delete payload.name;
+        delete payload.points;
+        Object.assign(payload, requested.action.payload);
       }
       row = payload.itemId ? find(state.pointItems, payload.itemId) : null;
       if (row && payload.name === undefined) { payload.name = row.name; }
@@ -498,11 +504,19 @@
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
   function requestedTemplateAward(text, state) {
-    var match = /^(?:请|帮我)?(?:按(?:照)?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(?:加分|记分|记一笔)[。！!]?$/i.exec(trim(text));
+    var match = /^(?:再)?(?:请|帮我)?(?:按(?:照)?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(?:加|记)([^，,。！？?!]*?)[。！!]?$/i.exec(trim(text));
     if (!match) { return null; }
+    var amount = trim(match[2]).normalize('NFKC'), points;
+    if (!/^(?:分|一笔)$/.test(amount)) {
+      var score = /^([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分)$/.exec(amount);
+      points = score && num(score[1]);
+      if (!Number.isSafeInteger(points) || points < 1) { return clarify('这次按模板加多少分？请给出正整数。'); }
+    }
     var items = state.pointItems.filter(function (row) { return row.enabled && row.name === trim(match[1]); });
     if (items.length !== 1) { return clarify(items.length ? '有多个同名的常用行为，请从列表选择。' : '没有找到这个启用的常用行为，请核对模板名称。'); }
-    return {kind:'action',action:{type:'points.add',payload:{itemId:items[0].id}}};
+    var payload = {itemId:items[0].id};
+    if (points !== undefined) { payload.points = points; }
+    return {kind:'action',action:{type:'points.add',payload:payload}};
   }
   return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, requestedTemplateAward:requestedTemplateAward, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

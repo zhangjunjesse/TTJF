@@ -1352,3 +1352,64 @@ test('asking for balance before awarding keeps the original balance snapshot',as
   assert.notEqual(result.steps[0].deferred,true);
   assert.equal(result.steps[1].action.type,'points.add');
 });
+
+test('template awards bind the household item, explicit amount and category to the booked row',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'},
+    {id:'walking',name:'散步',points:6,enabled:true,categoryId:'exercise'});
+  const wrong={itemId:'walking',name:'散步',points:6,categoryId:'exercise'};
+  for (const [text,points,category] of [
+    ['按阅读模板加分',3,'study'],
+    ['按阅读模板加五分，这次归为运动',5,'exercise'],
+    ['按阅读模板加５分，这次归为运动，然后查看余额',5,'exercise'],
+    ['按阅读模板加分，这次归为运动，然后按阅读模板加分，这次归为运动',3,'exercise']
+  ]) {
+    const repeated=text.includes('然后按');
+    const calls=repeated?[['draft_award',wrong],['draft_award',wrong]]:[['draft_award',wrong]];
+    for (const service of [local(),tools(calls)]) {
+      const result=await service.chat(text,state,now);
+      const actions=(result.steps || [result]).filter(row=>row.kind==='action');
+      assert.equal(actions.length,repeated?2:1,text);
+      for (const {action} of actions) {
+        assert.equal(action.type,'points.add',text);
+        const booked=M.apply(state,{id:'book',type:action.type,...action.payload},now);
+        const row=booked.points.at(-1);
+        assert.deepEqual([row.itemId,row.name,row.points,row.categoryId],['reading','阅读',points,category],text);
+        assert.deepEqual(booked.pointItems.length,state.pointItems.length);
+      }
+    }
+  }
+  const rule=['draft_rule',{name:'按阅读',points:5}];
+  for (const text of ['按阅读模板加1.5分','按阅读模板加负2分，这次归为运动','按阅读模板加0分','按观星模板加5分']) {
+    for (const service of [local(),tools([['draft_award',wrong]]),tools([rule])]) {
+      assert.equal((await service.chat(text,state,now)).kind,'clarify',text);
+    }
+  }
+  assert.equal((await tools([rule]).chat('按阅读模板加5分',state,now)).kind,'clarify');
+});
+
+test('negative balance follow-ups and compound category edits keep their requested effects',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const award=['draft_award',{itemId:'reading'}], balance=['read_balance',{}];
+  for (const service of [local(),tools([award]),tools([award,balance])]) {
+    const result=await service.chat('按阅读模板加分，然后不要再查余额',state,now);
+    assert.equal(result.kind,'action');
+    assert.equal(result.action.type,'points.add');
+  }
+  const result=await tools([balance,['draft_rule',{id:'reading',categoryId:'study'}]])
+    .chat('把阅读模板的分类换成运动，然后查看余额',state,now);
+  const {action}=result.steps.find(row=>row.action);
+  const updated=M.apply(state,{id:'edit',type:action.type,...action.payload},now);
+  assert.equal(updated.pointItems.find(row=>row.id==='reading').categoryId,'exercise');
+});
+
+test('latest exact behavior query includes older awards and excludes similar names',async()=>{
+  let state=seed();
+  for (const [name,id,date] of [['跳绳','older','2026-10-01'],['跳绳','latest','2026-10-02'],['花式跳绳','other','2026-10-03']]) {
+    state=M.apply(state,{id,type:'points.add',name,points:4},new Date(date+'T09:00:00+08:00'));
+  }
+  const result=await local().chat('列出跳绳这项行为最近一笔加分记录',state,now);
+  assert.deepEqual(result.query,{type:'ledger',period:'all',behavior:'跳绳',exactBehavior:true,limit:1});
+  assert.deepEqual(result.data.rows.map(row=>[row.name,row.day]),[['跳绳','2026-10-02']]);
+});
