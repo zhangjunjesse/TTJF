@@ -452,7 +452,7 @@ function read(name, args, state, now) {
       if (args.behavior) return clarify('想按分类查看加分明细，还是按具体行为名称查流水？');
     }
     const allHistory=args.period==='all';
-    if (allHistory && !categoryName) return clarify('想查看哪个分类历次的加分明细？请说一个家庭分类。');
+    if (allHistory && !categoryName && !(name==='read_ledger' && args.exactBehavior && args.behavior)) return clarify('想查看哪个分类历次的加分明细？请说一个家庭分类。');
     const days=name==='read_week_summary'?7:(args.days || 7);
     const range=allHistory?{period:'all',to:today}:dateRange(now,args.period,days), since=range.from;
     const all=ledgerRows(state,since,range.to,args.categoryId), matches=args.behavior && behaviorMatcher(args.behavior,state,args.exactBehavior), rows=matches?all.filter(row=>row.kind==='award' && matches(row)):all;

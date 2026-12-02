@@ -477,6 +477,7 @@ function localSingle(text,state,now,options={}) {
     const original=selection.text?localSingle(selection.text,state,now,options):prior;
     const result=withPointCategory(original,selection,state,now);
     if (result) return result;
+    if (original?.kind==='clarify' && A.requestedTemplateAward(selection.text,state)) return original;
     if (!selection.text) return T.clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
   }
   const period=T.periodFromText(text);
@@ -563,10 +564,32 @@ function localSingle(text,state,now,options={}) {
 }
 function instructionParts(text) {
   const sequenced=A.joinAwardCategory(text).replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
-  return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
+  return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(part=>clean(part).replace(/[，,]$/,'').trim()).filter(Boolean);
+}
+const balanceVerb='(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\\s]*$';
+const balanceRequest=new RegExp('^(?:再)?'+balanceVerb);
+const skippedBalance=new RegExp('^(?:不要|不用|无需|不必|别)(?:再)?'+balanceVerb);
+function bindTemplateAward(args,templates,templateOnly,state,now) {
+  if (!templates.length) return templateOnly?T.clarify('本次指令中的模板加分已整理。'):null;
+  const matches=templates.filter(({template})=>{
+    const id=template.action?.payload.itemId;
+    return id && (args.itemId===id || !args.itemId && state.pointItems.some(row=>row.id===id && row.name===args.name));
+  });
+  const candidates=matches.length?matches:templateOnly?templates:[];
+  if (!candidates.length) return null;
+  const first=candidates[0];
+  if (first.template.kind!=='action') return first.template;
+  const payload=first.template.action.payload;
+  if (candidates.some(other=>other.category?.categoryId!==first.category?.categoryId ||
+      other.template.action?.payload.itemId!==payload.itemId || other.template.action?.payload.points!==payload.points)) {
+    return T.clarify('同一指令有多笔加分，请分别描述模板、分值和分类。');
+  }
+  templates.splice(templates.indexOf(first),1);
+  return T.executeTool('draft_award',payload,state,now,{requestedCategory:first.category});
 }
 function localChat(text,state,now,options={}) {
   const parts=instructionParts(text);
+  if (parts.length===2 && skippedBalance.test(parts[1])) return localSingle(parts[0],state,now,options);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
   return T.deferFollowups(T.joinSteps(parts.map(part=>localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,text:part}))),text);
 }
@@ -598,6 +621,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       const requested=localSingle(categoryEdit.text,state,now,localOptions);
       const selected=withPointCategory(requested,categoryEdit,state,now);
       if (selected) return T.fitResult(tagged(selected,'local'),state,now);
+      if (requested.kind==='clarify' && A.requestedTemplateAward(categoryEdit.text,state)) return tagged(requested,'local');
     }
     if (enabled && !apiKey) throw new Error('ASSISTANT_UNAVAILABLE');
     const redemption=(enabled || applyForReward.test(text.trim())) && explicitRedemption(text,state,now,options);
@@ -630,16 +654,22 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       let result;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
-        const awardParts=parts.map((part,index)=>({
-          template:A.requestedTemplateAward(choices[index]?.text || part.replace(/[，,]$/,''),state),
-          category:choices[index]
-        }));
-        const giftClauses=parts.length>1?parts.map(part=>part.replace(/[，,]$/,'')).map(text=>({text,spec:parseRewardInstruction(text,state)})).filter(row=>row.spec):[];
+        const bindings=parts.map((part,index)=>{
+          const category=choices[index], instruction=category?.text || part;
+          return {template:A.requestedTemplateAward(instruction,state),category,instruction};
+        });
+        const templates=bindings.filter(binding=>binding.template);
+        const templateOnly=templates.length>0 && bindings.every(binding=>
+          binding.template || balanceRequest.test(binding.instruction) || skippedBalance.test(binding.instruction));
+        const giftClauses=parts.length>1?parts.map(text=>({text,spec:parseRewardInstruction(text,state)})).filter(row=>row.spec):[];
         const usedGiftClauses=new Set();
         let steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
+          if (templateOnly && call.function.name.startsWith('draft_') && call.function.name!=='draft_award') {
+            return T.clarify('这是一次按模板加分，请核对加分草稿。');
+          }
           if (call.function.name==='read_rewards' && !args.after && redemptionInquiry(text) && T.namedMatches(state.rewards,text,'name').some(row=>namedRewardQuantity(text,row)!==undefined)) {
             return rewardInquiryResult(text,state,now,context,args);
           }
@@ -657,23 +687,20 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           }
           let requestedCategory=categoryEdit;
           if (call.function.name==='draft_award') {
-            const templates=awardParts.filter(part=>part.template);
-            const matches=templates.filter(({template})=>{
-              const id=template.action?.payload.itemId;
-              return id && (args.itemId===id || !args.itemId && state.pointItems.some(row=>row.id===id && row.name===args.name));
-            });
-            const part=matches.length===1?matches[0]:parts.length===1?templates[0]:null;
-            if (part) {
-              if (part.template.kind!=='action') return part.template;
-              args.itemId=part.template.action.payload.itemId;
-              requestedCategory=part.category;
-            } else if (matches.length>1 && matches.some(match=>match.category?.categoryId!==matches[0].category?.categoryId)) {
-              return T.clarify('同一模板有多笔不同分类的加分，请分别描述。');
-            }
+            const award=bindTemplateAward(args,templates,templateOnly,state,now);
+            if (award) return award;
+          }
+          if (call.function.name==='draft_rule' && args.id) {
+            const edits=bindings.filter(binding=>binding.category && !binding.template &&
+              T.namedMatches(state.pointItems,binding.instruction,'name').some(row=>row.id===args.id));
+            if (edits.length===1) requestedCategory=edits[0].category;
           }
           return T.executeTool(call.function.name,args,state,now,{requestedCategory});
         });
-        const balanceAfterAward=parts.length===2 && /(?:然后|再|加完(?:后)?|加分后|记完(?:后)?)\s*(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\s]*$/.test(text);
+        if (parts.length===2 && skippedBalance.test(parts[1]) && steps.some(step=>step.action?.type==='points.add')) {
+          steps=steps.filter(step=>step.query?.type!=='balance');
+        }
+        const balanceAfterAward=parts.length===2 && balanceRequest.test(parts[1]);
         if (balanceAfterAward && steps.length<=2) {
           const award=steps.find(step=>step.action?.type==='points.add');
           if (award && (steps.length===1 || steps.some(step=>step.query?.type==='balance'))) {

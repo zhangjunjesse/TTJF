@@ -9,7 +9,8 @@ const reviewCategory = '#parent-form select[name="categoryId"]';
 const chatApply = '[data-assistant-action="apply"]';
 const now = Date.parse('2026-11-29T06:00:00Z');
 let env, page, family;
-const compoundInstruction = '按阅读模板加分，这次归为运动，然后查看余额';
+const livePoints = scenario === 'live-amount' ? 5 : 3;
+const compoundInstruction = '按阅读模板加' + (scenario === 'live-amount' ? livePoints : '') + '分，这次归为运动，然后查看余额';
 
 function liveService() {
   const settings = require('node:util').parseEnv(require('node:fs').readFileSync(process.argv[2] || '.env.saas.local','utf8'));
@@ -21,6 +22,10 @@ function liveService() {
       assert.equal(JSON.parse(body.messages.at(-1).content).instruction, compoundInstruction);
       const response = await fetch(url,request);
       Q.report.providerStatus.push(response.status);
+      if (response.ok) {
+        const message=(await response.clone().json()).choices[0].message;
+        Q.report.providerTools=(message.tool_calls || []).map(call=>call.function.name);
+      }
       return response;
     }});
 }
@@ -36,7 +41,7 @@ async function fixtureAction(input) {
 async function setup() {
   Q.phase('point-category-' + scenario);
   Q.report.command = 'POINT_CATEGORY_CASE=' + scenario + ' node test/point-categories-browser.cjs';
-  env = await Q.initialize({assistantService:scenario === 'live-compound' ? liveService() : createAssistantService({apiKey:''})});
+  env = await Q.initialize({assistantService:scenario.startsWith('live-') ? liveService() : createAssistantService({apiKey:''})});
   const earlier = Date.parse('2026-11-20T03:00:00Z');
   env.clock(scenario === 'history' ? earlier : now);
   page = await env.newPage({width:390, height:844, controlledClock:true});
@@ -216,7 +221,7 @@ async function liveCompound() {
     await confirm();
     await page.waitForFunction(() => document.querySelector('#family-assistant-panel')?.textContent.includes('现在可用'));
     const after = await stored(), row = after.points.at(-1);
-    assert.deepEqual([after.points.length,row.itemId,row.categoryId,row.points],[before.points.length+1,template.id,'exercise',3]);
+    assert.deepEqual([after.points.length,row.itemId,row.categoryId,row.points],[before.points.length+1,template.id,'exercise',livePoints]);
     const balance = M.totals(after).available;
     assert.ok((await page.$eval('#family-assistant-panel',node=>node.textContent)).includes('现在可用 '+balance+' 分'));
     Q.report.liveCompound = {source:draft.result.source,categoryId:row.categoryId,points:row.points,balance};
@@ -298,7 +303,7 @@ async function matching() {
 }
 
 Q.execute(async () => {
-  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
   assert.ok(Object.hasOwn(cases, scenario));
   await setup();
   await cases[scenario]();

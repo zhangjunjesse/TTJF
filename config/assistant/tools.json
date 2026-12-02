@@ -53,7 +53,7 @@
             "period": {
               "type": "string",
               "enum": ["today", "yesterday", "dayBeforeYesterday", "week", "lastWeek", "month", "lastMonth", "last7", "all"],
-              "description": "按上海日期查今天、昨天、前天、本周至今天、上个完整自然周、本月至今天、上个完整自然月或最近七天。指定 categoryId 只问最近几笔且未给日期时，用 all 并填 limit，从该分类历次加分中选取。"
+              "description": "按上海日期查今天、昨天、前天、本周至今天、上个完整自然周、本月至今天、上个完整自然月或最近七天。指定 categoryId 或精确行为名称（behavior 和 exactBehavior），只问最近几笔且未给日期时，用 all 并填 limit，从对应的历次加分中选取。"
             },
             "behavior": {
               "type": "string",
