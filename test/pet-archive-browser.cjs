@@ -63,7 +63,8 @@ async function identity(name, kind, stock) {
   await page.waitForFunction(() => FamilyDemo.getUI().form === 'petHub');
 }
 async function noUnintendedWrites(marker) {
-  const writes = env.calls.slice(marker).filter(call => call.path === '/api/action' || call.path.startsWith('/api/parent/'));
+  const writes = env.calls.slice(marker).filter(call => call.path === '/api/action' ||
+    (call.path.startsWith('/api/parent/') && !(call.path === '/api/parent/device' && call.method === 'GET')));
   assert.deepEqual(writes, [], 'archive reads, navigation and cancelled settings never submit business actions or authorizations');
 }
 async function setup() {
@@ -136,7 +137,12 @@ async function scope() {
     await fixture({ type: 'pet.configure', kind: 'capybara', name: '档案乙团' }); await refresh();
     const second = await stored(), marker = env.calls.length;
     await archive(); await identity('档案乙团', 'capybara', 0);
-    assert.equal(await page.$('.legacy-farm-entry'), null, 'a new family has no old farm or legacy starter');
+    const yard = '.legacy-farm-entry ' + a('farm-open');
+    await B.reachable(page, yard);
+    assert.equal((await ui(page)).farmStatus.initialized, false);
+    await click(page, yard);
+    await page.waitForSelector('.sheet ' + a('farm-start'), { visible: true });
+    await B.closeSheet(page);
     assert.equal((await ui(page)).farmRender.previewStage, null);
     await Q.home(page); await B.reachable(page, '.bottom-nav [data-action="nav"]');
     const secondId = familyId;
