@@ -44,6 +44,7 @@
 - `npm run test:ui:keyboard` 在真实 SaaS 表单上模拟手机键盘压缩、移动可见区域。用 `MOBILE_KEYBOARD_CASE=award|template|reminder|pin|pin-landscape` 分别检查立即加分（默认）、常用行为、提醒和竖屏/横屏家长 PIN。系统输入法和 Safari 真机需单独验收。
 - `npm run test:assistant:flow` 使用真实 SaaS 和临时 SQLite，按 `ASSISTANT_FLOW_CASE=phone|template|tablet|landscape|greeting` 验证助手交接、记账、清空、布局和问候回复来源。`launcher-phone` 和 `launcher-tablet` 检查底栏居中、导航触控、减少动态效果和焦点恢复。`voice-award` 使用模拟识别结果验证长按发消息、核对分数、家长授权到最终入账。
 - `ASSISTANT_FLOW_CASE=redeem-books` 用手机尺寸浏览器验证「兑换书扣1分」、复用礼品兑换两本、追问「申请」和本机免 PIN 确认，并核对 SQLite 余额和兑换记录。
+- 同一入口设 `ASSISTANT_FLOW_CASE=request-two-books`，验证每本 2 分的书申请两本时保留数量、申请不扣分、家长验证后扣 4 分，以及历史回执的数量与总额。
 - 同一入口设 `ASSISTANT_FLOW_CASE=redeem-price`，验证礼品缺价时追问、补价后确认，以及实际账本只扣一笔。
 - `npm run test:assistant:redemption` 使用合成家庭检查兑换意图、多轮追问和 SQLite 回执。在修改模型、提示词、工具和账本时使用相同的测试。发现新的误识别时，把原句和必要的前一轮改写成去标识的测试数据，并断言礼品、数量、扣分或需要追问的字段。
 - `npm run test:assistant:panel` 按 `ASSISTANT_PANEL_CASE=layout|lifecycle|drafts|voice|hold|hold-touch|history` 独立验证面板交互。`hold` 测松手发送和听不清时留稿，`hold-touch` 测触屏滑动取消与转文字。面板和集成测试均支持 `TEST_ARTIFACT_DIR`。嘈杂环境的转写准确率需用真机录音另测。

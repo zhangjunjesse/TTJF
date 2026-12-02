@@ -682,6 +682,55 @@ async function redeemBooks(page, env, family, open) {
   assert.match(await page.$eval('.points-record-detail', node => node.textContent), /数量2单价1 分/);
 }
 
+async function requestTwoBooks(page, env, family, open) {
+  const saved = async () => (await env.database.query('SELECT state FROM saas_families WHERE id=$1',[family])).rows[0].state;
+  const turn = async text => {
+    await B.fill(page,'#assistant-chat-input',text);
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistant/chat/turn' && response.status() === 200),
+      click(page,'#assistant-chat-send')
+    ]);
+    await page.waitForFunction(() => !window.FamilyAssistantPanel.getState().busy);
+  };
+  await Q.check('two books are requested without spending, then approved once at their combined price', async () => {
+    const before = await saved();
+    await open();
+    await page.waitForFunction(() => window.FamilyAssistantPanel.getState().loaded);
+    await turn('我能兑换两本书吗？');
+    assert.match(await page.$eval('#family-assistant-panel',node => node.innerText),/2 件共 4 分/);
+    await turn('申请');
+    await click(page,selector('apply'));
+    await page.waitForSelector(Q.save,{visible:true});
+    assert.match(await page.$eval('.sheet-body',node => node.innerText),/书 × 2/);
+    await click(page,Q.save);
+    await page.waitForFunction(() => window.FamilyDemo.getState().requests.some(row => row.status === 'pending'));
+    const pending = await saved(), request = pending.requests.at(-1);
+    assert.deepEqual([request.name,request.quantity,request.points,request.status],['书',2,4,'pending']);
+    assert.deepEqual(pending.redemptions,before.redemptions);
+    assert.deepEqual(Q.M.totals(pending),Q.M.totals(before));
+
+    await page.reload({waitUntil:'load'}); await Q.ready(page,family); await B.homeView(page,'points');
+    await click(page,action('jump-rewards'));
+    await click(page,action('redemption-approve',request.id));
+    assert.match(await page.$eval('.sheet-body',node => node.innerText),/书 × 2\s*4 分/);
+    await click(page,Q.save);
+    await page.waitForSelector('#parent-form [name="answer"]',{visible:true});
+    await B.fill(page,'#parent-form [name="answer"]',Q.PIN);
+    await click(page,Q.parentSubmit);
+    await page.waitForFunction(() => window.FamilyDemo.getState().redemptions.length === 1);
+    const after = await saved(), record = after.redemptions[0];
+    assert.equal(after.requests[0].redemptionId,record.id);
+    assert.equal(after.requests[0].status,'approved');
+    assert.deepEqual([record.name,record.quantity,record.points],['书',2,4]);
+    assert.equal(Q.M.totals(after).available,Q.M.totals(before).available - 4);
+    await Q.home(page); await click(page,action('jump-rewards')); await click(page,action('rewards-history'));
+    const history = await page.$eval('.sheet-body',node => node.innerText);
+    assert.match(history,/日常礼品 × 2/);
+    assert.match(history,/−4 分/);
+    await Q.shot(page,'approved-two-book-request');
+  });
+}
+
 async function redeemAfterPriceReply(page, env, family, open) {
   const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   await open();
@@ -765,8 +814,8 @@ async function redeemFootball(page, env, family, open) {
 
 async function run() {
   const device = process.env.ASSISTANT_FLOW_CASE || 'phone';
-  const redemptionCase = ['redeem-books', 'redeem-price', 'redeem-football'].includes(device);
-  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'redeem-books', 'redeem-price', 'redeem-football', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
+  const redemptionCase = ['redeem-books', 'redeem-price', 'redeem-football', 'request-two-books'].includes(device);
+  assert.ok(['phone', 'tablet', 'landscape', 'template', 'greeting', 'redeem-books', 'redeem-price', 'redeem-football', 'request-two-books', 'award-unit', 'voice-award', 'launcher-phone', 'launcher-tablet',
     'first-pin', 'first-pin-retry', 'first-pin-conflict', 'first-pin-concurrent', 'cloud-voice', 'cloud-voice-cold', 'entry-gestures', 'standalone-canvas'].includes(device));
   if (device === 'standalone-canvas') { await standaloneCanvas.run(); return; }
   if (device.startsWith('launcher-')) {
@@ -822,10 +871,14 @@ async function run() {
     const points = device === 'redeem-football' ? 20 : 5;
     const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points}});
     assert.equal(credit.status, 200);
-    if (device === 'redeem-football') {
+    if (device === 'redeem-football' || device === 'request-two-books') {
       const book = await env.api(page, '/api/action', 'POST', {revision:credit.body.revision,
-        action:{id:'existing-book',type:'reward.save',reward:{name:'书',points:8}}});
+        action:{id:'existing-book',type:'reward.save',reward:{name:'书',points:device === 'request-two-books' ? 2 : 8}}});
       assert.equal(book.status, 200);
+    }
+    if (device === 'request-two-books') {
+      const disabled = await env.api(page,'/api/parent/device','POST',{enabled:false});
+      assert.equal(disabled.status,200);
     }
   }
   if (device === 'template') {
@@ -859,6 +912,7 @@ async function run() {
     await page.waitForSelector('#assistant-chat-input', {visible:true});
   };
   if (provider) { await cloudVoice.verify(page, env, provider); return; }
+  if (device === 'request-two-books') { Q.phase(device); await requestTwoBooks(page, env, family, open); return; }
   if (device === 'redeem-books') { Q.phase(device); await redeemBooks(page, env, family, open); return; }
   if (device === 'redeem-price') { Q.phase(device); await redeemAfterPriceReply(page, env, family, open); return; }
   if (device === 'redeem-football') { Q.phase(device); await redeemFootball(page, env, family, open); return; }

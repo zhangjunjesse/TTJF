@@ -31,6 +31,10 @@ jobs:
         run: npm run test:assistant:flow
         env:
           ASSISTANT_FLOW_CASE: redeem-books
+      - name: Apply for two books and approve their combined price in Edge
+        run: npm run test:assistant:flow
+        env:
+          ASSISTANT_FLOW_CASE: request-two-books
       - name: Complete an unpriced redemption in Edge
         run: npm run test:assistant:flow
         env:
