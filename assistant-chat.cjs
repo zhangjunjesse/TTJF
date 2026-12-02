@@ -148,6 +148,12 @@ function rewardInquiryResult(text,state,now,context,readArgs={}) {
   if (quantity===0) return T.clarify('请核对礼品数量和名称。');
   return T.executeTool('read_rewards',reward?{...readArgs,rewardId:reward.id,...(quantity?{quantity}:{})}:{...readArgs,onlyEligible:readArgs.onlyEligible || /能换什么|可以换什么/.test(text)},state,now);
 }
+function splitRewardQuantity(name) {
+  const match=markedCount.exec(name) || beforeReward.exec(name) || afterReward.exec(name);
+  if (!match) return null;
+  const base=(name.slice(0,match.index)+name.slice(match.index+match[0].length)).trim().replace(/^[，,]\s*|[，,]$/g,'').trim();
+  return {base,quantity:redemptionInteger(match[1] || match[2])};
+}
 function parseRewardInstruction(text,state) {
   const body=text.trim().replace(endPunctuation,'').replace(/^(?:(?:你好[，,]?|您好[，,]?|请你?|帮我|麻烦你?|给我|我要|我想要?|现在)\s*)*/,'');
   const front=leadingPrice.exec(body);
@@ -166,16 +172,26 @@ function parseRewardInstruction(text,state) {
     name=name.slice(0,price.index).trim();
   }
   const hasPrice=unitPoints!==undefined || quotedTotal!==undefined;
-  if (quantityRange.test(name)) return T.clarify('这次兑换多少件？请给一个确定的数量。');
-  const count=state.rewards.some(row=>row.name.trim()===name)?null:markedCount.exec(name) || beforeReward.exec(name) || afterReward.exec(name);
-  if (count) {
-    quantity=redemptionInteger(count[1] || count[2]);
-    name=(name.slice(0,count.index)+name.slice(count.index+count[0].length)).trim().replace(/^[，,]\s*|[，,]$/g,'').trim();
+  const catalogHas=value=>state.rewards.some(row=>row.name.trim()===value);
+  let count=splitRewardQuantity(name);
+  if (name.startsWith('礼品') && !catalogHas(name) && !(count && catalogHas(count.base))) {
+    name=name.replace(/^礼品\s*(?=.)/,'');
+    count=splitRewardQuantity(name);
   }
-  if (!state.rewards.some(row=>row.name.trim()===name)) name=name.replace(/^礼品\s*(?=.)/,'');
+  if (quantityRange.test(name)) return T.clarify('这次兑换多少件？请给一个确定的数量。');
+  if (count) {
+    if (catalogHas(name)) {
+      if (catalogHas(count.base)) return T.clarify('目录里有「'+count.base+'」和「'+name+'」。请用引号指定礼品，例如“兑换「'+count.base+'」×'+count.quantity+'”或“兑换「'+name+'」”。');
+      count=null;
+    } else {
+      quantity=count.quantity;
+      name=count.base;
+    }
+  }
+  if (!catalogHas(name)) name=name.replace(/^礼品\s*(?=.)/,'');
   const quoted=/^(?:礼品\s*)?[“「《"](.+)[”」》"]$/.exec(name);
   if (quoted) name=quoted[1].trim();
-  const known=state.rewards.some(row=>row.name.trim()===name);
+  const known=catalogHas(name);
   if (count && !known && (beforeReward.test(name) || afterReward.test(name) || markedCount.test(name))) return T.clarify('听到了多个数量，请核对要兑换几件。');
   const possibleCount=!count && (startsWithNumber.test(name) && name.replace(startsWithNumber,'').trim().length>1 ||
     endsWithUnparsedCount.test(name) && name.replace(endsWithUnparsedCount,'').trim().length>0);
@@ -286,7 +302,7 @@ function giftDialogue(text,state,now,options) {
   if (inquiry && (asking || /(?:能不能|能否|是否可以|可以|能)(?:申请)?(?:兑换|换)/.test(body)) && !rule) {
     const spec=parseRewardInstruction('兑换'+inquiry[1],state);
     if (spec?.kind) return spec;
-    if (spec && spec.quantity>1) {
+    if (spec && (spec.quantity>1 || /[“「《"]/.test(inquiry[1]))) {
       const matches=state.rewards.filter(row=>row.name.trim()===spec.name);
       return matches.length===1?T.executeTool('read_rewards',{rewardId:matches[0].id,quantity:spec.quantity},state,now):
         T.clarify('请核对要查询的礼品完整名称。');
