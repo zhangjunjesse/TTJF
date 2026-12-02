@@ -10,8 +10,11 @@ const { createAssistantService } = require('../assistant-service.cjs');
 const Q = require('./saas-browser.cjs');
 
 const scenario = process.env.ASSISTANT_LIVE_CASE || 'award';
-assert.ok(['award', 'book-balance'].includes(scenario), 'Unknown live assistant scenario');
-const instruction = scenario === 'book-balance' ? '我家孩子想用手里的积分换两本书，你帮我算算够不够？' : '洗澡很快加5分';
+assert.ok(['award', 'book-balance', 'car-balance'].includes(scenario), 'Unknown live assistant scenario');
+const car = scenario === 'car-balance';
+const eligibilityCase = car || scenario === 'book-balance';
+const gift = car ? { id:'car', name:'玩具车', points:7 } : { id:'book', name:'书', points:2 };
+const instruction = car ? '我想兑换玩具车，能换两辆吗？' : scenario === 'book-balance' ? '我家孩子想用手里的积分换两本书，你帮我算算够不够？' : '洗澡很快加5分';
 const evidence = { scenario, instruction, providerCalls: [] };
 
 function progress(stage) {
@@ -63,7 +66,7 @@ async function observedFetch(apiKey, endpoint, request) {
   }
 }
 
-async function seedBookBalance(env, page, familyId) {
+async function seedGiftBalance(env, page, familyId) {
   async function send(route, payload) {
     const response = await env.api(page, route, 'POST', payload);
     assert.equal(response.status, 200, route);
@@ -71,8 +74,8 @@ async function seedBookBalance(env, page, familyId) {
   }
   let { revision } = (await env.api(page, '/api/state')).body;
   ({ revision } = await send('/api/action', { revision, action: { id: 'live-setup', type: 'parent.setup', method: 'pin', pin: Q.PIN, confirmPin: Q.PIN } }));
-  for (const action of [{ id: 'live-credit', type: 'points.add', name: '已有积分', points: 2 },
-    { id: 'live-book', type: 'reward.save', reward: { id: 'book', name: '书', points: 2, category: 'daily', enabled: true } }]) {
+  for (const action of [{ id: 'live-credit', type: 'points.add', name: '已有积分', points: gift.points },
+    { id: 'live-gift', type: 'reward.save', reward: { ...gift, category: 'daily', enabled: true } }]) {
     const { challengeId } = await send('/api/parent/challenge', { action, revision });
     const { grant } = await send('/api/parent/verify', { challengeId, answer: Q.PIN });
     ({ revision } = await send('/api/action', { action, revision, grant }));
@@ -98,7 +101,7 @@ Q.execute(async () => {
   Q.active(page);
   await Q.registerAndVerify(page, 'live-assistant-' + Q.RUN + '@example.test');
   const familyId = await Q.createFamily(page, '助手验收家庭', '小禾');
-  if (scenario === 'book-balance') await seedBookBalance(env, page, familyId);
+  if (eligibilityCase) await seedGiftBalance(env, page, familyId);
   const ledger = async () => {
     const { rows } = await env.database.query('SELECT revision, state FROM saas_families WHERE id=$1', [familyId]);
     const { state, revision } = rows[0], { earned, available } = Q.M.totals(state);
@@ -111,7 +114,7 @@ Q.execute(async () => {
   await page.waitForFunction(() => window.FamilyAssistantPanel?.getState().loaded);
   await Q.B.fill(page, '#assistant-chat-input', instruction);
   progress('sending-browser-turn');
-  const label = scenario === 'book-balance' ? 'the live provider checks both books and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
+  const label = eligibilityCase ? 'the live provider checks the two requested gifts and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
   await Q.check(label, async () => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
@@ -121,7 +124,7 @@ Q.execute(async () => {
     assert.equal(evidence.chatHttpStatus, 200, 'The SaaS chat turn must succeed');
     assert.ok(evidence.providerCalls.some(call => call.httpStatus >= 200 && call.httpStatus < 300), 'This turn must receive a successful provider response');
     const { draft, messages } = await response.json();
-    if (scenario === 'book-balance') {
+    if (eligibilityCase) {
       assert.equal(draft, undefined);
       const result = messages.at(-1).result;
       evidence.source = result.source;
@@ -129,21 +132,22 @@ Q.execute(async () => {
       assert.equal(result.mode, 'connected');
       const steps = result.kind === 'steps' ? result.steps : [result];
       const eligibility = steps.find(step => step.query?.type === 'rewards');
-      const book = eligibility?.data?.rows.find(row => row.id === 'book');
-      assert.ok(book, 'The live query must return the book from this family');
-      evidence.eligibility = { quantity: book.quantity, total: book.totalPoints, missing: book.gap };
-      assert.deepEqual(evidence.eligibility, { quantity: 2, total: 4, missing: 2 });
-      await page.waitForFunction(() => {
+      const item = eligibility?.data?.rows.find(row => row.id === gift.id);
+      assert.ok(item, 'The live query must return the requested gift from this family');
+      evidence.eligibility = { quantity: item.quantity, total: item.totalPoints, missing: item.gap };
+      assert.deepEqual(evidence.eligibility, { quantity: 2, total: 2 * gift.points, missing: gift.points });
+      await page.waitForFunction(points => {
         const reply = Array.from(document.querySelectorAll('.assistant-message:not(.assistant-message-user)')).at(-1);
-        return /4\s*分/.test(reply?.innerText) && /差\s*2\s*分/.test(reply?.innerText);
-      });
+        const text = reply?.innerText.replace(/\s/g, '') || '';
+        return text.includes(2 * points + '分') && text.includes('差' + points + '分');
+      }, {}, gift.points);
       evidence.visibleSource = await page.$$eval('.assistant-message:not(.assistant-message-user)', replies =>
         replies.at(-1).querySelector('.assistant-message-source')?.innerText);
       assert.equal(evidence.visibleSource, 'AI');
       evidence.ledgerAfter = await ledger();
       assert.deepEqual(evidence.ledgerAfter, evidence.ledgerBefore);
       assert.deepEqual(Q.report.pageErrors, []);
-      await Q.shot(page, 'live-ai-book-balance');
+      await Q.shot(page, 'live-ai-' + scenario);
       progress('verified');
       return;
     }

@@ -715,6 +715,44 @@ test('model reward tools preserve the explicit quantity in a conversational elig
   }
 });
 
+test('catalog quantities in purchase notation override a model-created gift name',async()=>{
+  const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+  for (const mark of ['×2','＊２','（两辆）','(2辆)',' x 2']) {
+    const giftName='玩具车'+mark;
+    for (const totalPoints of [10,14]) {
+      const service=tools([['draft_direct_redemption',{rewardName:giftName,quantity:1,totalPoints}],['read_balance',{}]]);
+      const result=await service.chat('兑换'+giftName+'，扣'+totalPoints+'分，然后查余额',state,now);
+      const purchase=result.steps[0];
+      if (totalPoints===10) {
+        assert.deepEqual(types(result),[]);
+        assert.match(purchase.question,/14 分/);
+      } else {
+        assert.deepEqual(purchase.action,{type:'reward.redeem',payload:{rewardId:'reward-car',quantity:2,expectedPoints:14}});
+      }
+    }
+  }
+  for (const giftName of ['玩具车×0','玩具车×-2','玩具车×1.5','玩具车×2×2','两辆玩具车×3','玩具车×','玩具车×2到3']) {
+    assert.deepEqual(types(await local().chat('兑换'+giftName+'扣21分',state,now)),[],giftName);
+  }
+});
+
+test('only committed gift steps create repeat-purchase prompts',async()=>{
+  const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+  const text='兑换玩具车扣7分', gift=await local().chat(text,state,now);
+  const compound={kind:'steps',steps:[{kind:'action',action:{type:'points.add',payload:{name:'阅读',points:1}}},gift]};
+  for (const [indexes,expected] of [[[0],'action'],[[1],'answer']]) {
+    const messages=recordedGiftTurn('先加分再兑换',compound);
+    messages[1].committedIndexes=indexes;
+    const reply=await local().chat(text,state,now,{messages});
+    assert.equal(reply.kind,expected);
+    if (expected==='answer') {
+      assert.match(reply.answer,/礼品已兑换/);
+      const next=await local().chat('再来一单',state,now,{messages:[...messages,...recordedGiftTurn(text,reply)]});
+      assert.deepEqual(next.action,gift.action);
+    }
+  }
+});
+
 test('unlisted numeric gift names keep the explicit count and full name',async()=>{
   const service=local(),state=seed();
   for (const text of ['兑换一本三体扣3分','兑换三体一本扣3分','兑换三体扣3分']) {

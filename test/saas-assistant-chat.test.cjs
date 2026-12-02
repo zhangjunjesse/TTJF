@@ -1080,9 +1080,13 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal(final.messages.length, 2); assert.equal(final.draft.result.action.payload.points, 7);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
-for (const scenario of ['catalog', 'eligibility', 'receipt']) {
+for (const scenario of ['catalog', 'eligibility', 'receipt', 'quotes', 'compound']) {
   test('review redemption through SQLite: ' + scenario, async t => {
-    const f = await H.fixture(t,{assistantService:createAssistantService({apiKey:''})});
+    const options = scenario==='compound' ? {apiKey:'test',chatEnabled:true,fetch:async()=>Response.json({choices:[{message:{tool_calls:[
+      {type:'function',function:{name:'draft_direct_redemption',arguments:JSON.stringify({rewardId:'reward-car',quantity:1,totalPoints:7})}},
+      {type:'function',function:{name:'read_balance',arguments:'{}'}}
+    ]}}]})} : {apiKey:''};
+    const f = await H.fixture(t,{assistantService:createAssistantService(options)});
     const owner = await H.family(f,await H.register(f,scenario+'@example.test'));
     let revision = (await H.setup(f,owner)).body.revision;
     assert.equal((await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner)).status,200);
@@ -1102,7 +1106,7 @@ for (const scenario of ['catalog', 'eligibility', 'receipt']) {
     await apply(H.credit('fund',scenario === 'eligibility' ? 2 : 30));
     if (scenario === 'catalog') {
       const before = await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
-      for (const text of ['兑换两辆玩具车，扣10分','兑换两乘玩具车，扣10分','兑换玩具车两乘，扣10分']) {
+      for (const text of ['兑换两辆玩具车，扣10分','兑换两乘玩具车，扣10分','兑换玩具车两乘，扣10分','兑换玩具车×2，扣10分','兑换玩具车（两辆），扣10分']) {
         const reply = await say(text);
         assert.equal(reply.messages.at(-1).result.kind,'clarify',text);
         assert.equal(reply.draft,undefined);
@@ -1112,7 +1116,7 @@ for (const scenario of ['catalog', 'eligibility', 'receipt']) {
       assert.deepEqual(await saved(),before);
     } else if (scenario === 'eligibility') {
       const before = await apply({type:'reward.save',id:'book',reward:{name:'书',points:2}});
-      const inquiry = '我能兑换两本书吗？';
+      const inquiry = '我想兑换书，能换两本吗？';
       const reply = await say(inquiry);
       assert.match(reply.messages.at(-1).text,/差\s*2\s*分/);
       assert.equal((await say('申请')).draft,undefined);
@@ -1126,6 +1130,26 @@ for (const scenario of ['catalog', 'eligibility', 'receipt']) {
       assert.deepEqual(requested.redemptions,[]);
       const approved = await apply({type:'redemption.approve',id:'approve',requestId:requested.requests[0].id,expectedPoints:4});
       assert.deepEqual(approved.redemptions.map(r=>[r.quantity,r.points]),[[2,4]]);
+    } else if (scenario==='quotes') {
+      for (const name of ['水彩笔','蜡笔']) {
+        const quote=await say('兑换'+name+'两盒');
+        assert.match(quote.messages.at(-1).text,new RegExp(name));
+        const {draft}=await say('3分一盒');
+        assert.deepEqual(draft.result.action.payload,{rewardName:name,quantity:2,expectedPoints:6});
+        await apply(null,command(draft));
+      }
+      assert.deepEqual((await saved()).redemptions.map(row=>[row.name,row.quantity,row.points]).sort(),[['水彩笔',2,6],['蜡笔',2,6]]);
+    } else if (scenario==='compound') {
+      await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
+      const text='兑换玩具车扣7分';
+      const compound=await say(text+'，然后查余额');
+      assert.equal(compound.draft.result.steps.length,2);
+      const paid=await apply(null,command(compound.draft));
+      const replay=await say(text);
+      assert.equal(replay.draft,undefined);
+      assert.match(replay.messages.at(-1).text,/已兑换/);
+      assert.deepEqual((await saved()).redemptions.map(row=>row.points),[7]);
+      assert.deepEqual(await saved(),paid);
     } else {
       const text = '5分兑换足球';
       const paid = await apply(null,command((await say(text)).draft));
