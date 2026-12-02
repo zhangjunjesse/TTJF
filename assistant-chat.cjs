@@ -626,7 +626,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           template:A.requestedTemplateAward(choices[index]?.text || part.replace(/[，,]$/,''),state),
           category:choices[index]
         }));
-        const steps=message.tool_calls.map(call=>{
+        let steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
@@ -653,9 +653,11 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           return T.executeTool(call.function.name,args,state,now,{requestedCategory});
         });
         const balanceAfterAward=parts.length===2 && /(?:然后|再|加完(?:后)?|加分后|记完(?:后)?)\s*(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\s]*$/.test(text);
-        if (balanceAfterAward && steps[0]?.action?.type==='points.add' &&
-            (steps.length===1 || steps.length===2 && steps[1].query?.type==='balance')) {
-          steps[1]=T.executeTool('read_balance',{after:[0]},state,now);
+        if (balanceAfterAward && steps.length<=2) {
+          const award=steps.find(step=>step.action?.type==='points.add');
+          if (award && (steps.length===1 || steps.some(step=>step.query?.type==='balance'))) {
+            steps=[award,T.executeTool('read_balance',{after:[0]},state,now)];
+          }
         }
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
