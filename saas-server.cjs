@@ -14,6 +14,7 @@ const { createBusiness } = require('./saas/business.cjs');
 const { MAX_UPLOAD_JSON_BYTES } = require('./saas/award-photos.cjs');
 const { createLifecycle } = require('./saas/lifecycle.cjs');
 const { createClientAddress } = require('./saas/network.cjs');
+const { startDailyBackups } = require('./saas/backup-schedule.cjs');
 const { createMaintenance, maintenanceConfig } = require('./saas/maintenance.cjs');
 const { initialAccountFromEnv, ensureInitialAccount } = require('./saas/initial-account.cjs');
 const { readVolcConfig, createVolcSession } = require('./saas/volc-asr.cjs');
@@ -250,17 +251,24 @@ async function createSaasServer(options = {}) {
   server.store = store;
   server.ops = maintenance;
   let closing;
+  let stopBackups;
+  if (options.dailyBackups) {
+    server.once('listening', () => {
+      if (!closing) stopBackups = startDailyBackups({ databasePath: store.database.databasePath, reportError });
+    });
+  }
   server.closeSaas = () => {
     if (!closing) {
       closing = (async () => {
-        try { await voice.close(); await maintenance.close(); }
-        finally {
-          try {
-            if (server.listening) {
-              await new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); });
-            }
-          } finally { try { await store.close(); } finally { mail.close(); } }
-        }
+        const drained = server.listening && new Promise((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeIdleConnections();
+        });
+        try {
+          const results = await Promise.allSettled([drained, voice.close(), maintenance.close(), stopBackups?.()]);
+          const failed = results.find(result => result.status === 'rejected');
+          if (failed) throw failed.reason;
+        } finally { try { await store.close(); } finally { mail.close(); } }
       })();
     }
     return closing;
@@ -280,6 +288,7 @@ if (require.main === module) {
     Promise.resolve().then(() => createSaasServer({
       publicOrigin: process.env.PUBLIC_ORIGIN || (development ? 'http://127.0.0.1:' + port : undefined),
       devMailDir: process.env.DEV_MAIL_DIR,
+      dailyBackups: true,
       initialAccount: initialAccountFromEnv(process.env)
     })).then(server => {
       server.on('error', async () => { console.error('SaaS listener failed'); process.exitCode = 1; await server.closeSaas(); });
