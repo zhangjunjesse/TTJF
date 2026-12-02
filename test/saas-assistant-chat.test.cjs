@@ -1129,14 +1129,15 @@ for (const scenario of ['catalog', 'eligibility', 'receipt']) {
     } else {
       const text = '5分兑换足球';
       const paid = await apply(null,command((await say(text)).draft));
-      for (let i = 0; i < 2; i++) {
-        const repeated = await say(text);
+      for (const wording of [text,'兑换足球扣5分','兑换一个足球，扣五分']) {
+        const repeated = await say(wording);
         assert.equal(repeated.draft,undefined);
         assert.match(repeated.messages.at(-1).text,/已.*兑换|再.*兑换/);
       }
       assert.deepEqual(await saved(),paid);
-      const next = await say('再办一笔');
+      const next = await say('再来一次');
       assert.equal(next.draft.result.action.payload.expectedPoints,5);
+      assert.deepEqual(next.draft.result.action.payload.quantity,1);
       assert.deepEqual(await saved(),paid);
     }
   });

@@ -715,6 +715,31 @@ test('model reward tools preserve the explicit quantity in a conversational elig
   }
 });
 
+test('unlisted numeric gift names keep the explicit count and full name',async()=>{
+  const service=local(),state=seed();
+  for (const text of ['兑换一本三体扣3分','兑换三体一本扣3分','兑换三体扣3分']) {
+    assert.deepEqual((await service.chat(text,state,now)).action,
+      {type:'reward.redeem',payload:{rewardName:'三体',quantity:1,expectedPoints:3}},text);
+  }
+});
+
+test('receipt matching keeps different gifts, quantities and explicit second purchases available',async()=>{
+  const service=local();
+  let state=M.apply(seed(),{id:'single-book',type:'reward.save',reward:{name:'书',points:2}},now);
+  const first='2分兑换书',card=await service.chat(first,state,now);
+  state=M.apply(state,{id:'one-book',type:card.action.type,...card.action.payload},now);
+  const options={messages:recordedGiftTurn(first,card,true)};
+  for (const [text,total,quantity] of [['再来一次',2,1],['再来一次，兑换书扣2分',2,1],['兑换两本书扣4分',4,2],['兑换一支笔扣2分',2,1]]) {
+    const result=await service.chat(text,state,now,options);
+    assert.equal(result.action?.type,'reward.redeem',text);
+    assert.equal(result.action.payload.expectedPoints,total,text);
+    assert.equal(result.action.payload.quantity,quantity,text);
+  }
+  const conflict=await service.chat('兑换书扣3分',state,now,options);
+  assert.match(conflict.question,/核对/);
+  assert.equal((await service.chat('申请兑换书',state,now,options)).action?.type,'redemption.request');
+});
+
 function recordedGiftTurn(text, result, committed = false) {
   return [
     {role:'user',text},

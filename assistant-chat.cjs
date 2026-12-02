@@ -172,7 +172,9 @@ function parseRewardInstruction(text,state) {
   const quoted=/^(?:礼品\s*)?[“「《"](.+)[”」》"]$/.exec(name);
   if (quoted) name=quoted[1].trim();
   const known=state.rewards.some(row=>row.name.trim()===name);
-  if (!quoted && !known && (startsWithNumber.test(name) || endsWithUnparsedCount.test(name) || state.rewards.some(row=>name.startsWith(row.name) && startsWithNumber.test(name.slice(row.name.length))))) {
+  const possibleCount=!count && (startsWithNumber.test(name) && name.replace(startsWithNumber,'').trim().length>1 ||
+    endsWithUnparsedCount.test(name) && name.replace(endsWithUnparsedCount,'').trim().length>0);
+  if (!quoted && !known && (possibleCount || state.rewards.some(row=>name.startsWith(row.name) && startsWithNumber.test(name.slice(row.name.length))))) {
     return T.clarify('请分别说明礼品完整名称和数量，例如“兑换玩具车两件”。');
   }
   if (!quoted && !known && !hasPrice && (!count && command[2]==='换' || /记录|申请|审批|历史|明细|清单|列表|设置|规则|有什么|有哪些|条件|资格|^礼品$|^积分$/.test(name))) return null;
@@ -340,23 +342,46 @@ function rewardContinuation(state,now,options) {
   }
   return T.clarify('想申请哪个礼品？请说完整名称。');
 }
+function matchesGiftReceipt(spec,action,state) {
+  if (!spec?.name || action.type!==(spec.direct?'reward.redeem':'redemption.request')) return false;
+  const payload=action.payload, matches=state.rewards.filter(row=>row.name.trim()===spec.name);
+  if ((payload.quantity ?? 1)!==spec.quantity || matches.length>1) return false;
+  if (payload.rewardId ? matches[0]?.id!==payload.rewardId : payload.rewardName!==spec.name) return false;
+  if (!spec.direct) return true;
+  const total=spec.total ?? (matches[0] && matches[0].points*spec.quantity);
+  return total===payload.expectedPoints;
+}
 function explicitRedemption(text,state,now,options) {
   if (options.context?.scope && options.context.scope!=='general' || /(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/.test(text)) return null;
   if (applyForReward.test(text.trim())) return rewardContinuation(state,now,options);
   const messages=Array.isArray(options.messages)?options.messages:[];
   const normalized=text.trim().replace(endPunctuation,'');
   const last=messages.at(-1);
-  if (last?.role==='assistant' && last.result?.repeatGift && /^(?:对|是|是的|确认|再办一笔|再兑一次|再兑换一次)$/.test(normalized)) {
+  const repeat=/^(?:再办一笔|再来一次|再兑一次|再兑换一次)(?:[，,：:\s]+|$)/.exec(normalized);
+  if (repeat && normalized.slice(repeat[0].length)) return giftDialogue(normalized.slice(repeat[0].length),state,now,options);
+  if (last?.role==='assistant' && last.result?.repeatGift && (repeat || /^(?:对|是|是的|确认)$/.test(normalized))) {
     return giftDialogue(last.result.repeatGift,state,now,options);
   }
+  let spec;
   for (let i=messages.length-1;i>0;i--) {
-    const reply=messages[i], prior=messages[i-1];
-    if (reply?.role==='assistant' && prior?.role==='user' && clean(prior.text || prior.content).replace(endPunctuation,'')===normalized &&
-        (reply.committed || reply.result?.receipt) && ['reward.redeem','redemption.request'].includes(reply.result?.action?.type)) {
+    const reply=messages[i], prior=messages[i-1], action=reply?.result?.action;
+    if (reply?.role!=='assistant' || prior?.role!=='user' || !(reply.committed || reply.result?.receipt) ||
+        !['reward.redeem','redemption.request'].includes(action?.type)) continue;
+    if (repeat && reply===last) {
+      const {rewardId,rewardName,quantity,expectedPoints}=action.payload;
+      if (action.type==='redemption.request') return T.executeTool('draft_redemption_request',{rewardId,...(quantity?{quantity}:{})},state,now);
+      return T.executeTool('draft_direct_redemption',{...(rewardId?{rewardId}:{rewardName}),quantity:quantity ?? 1,totalPoints:expectedPoints},state,now);
+    }
+    if (spec===undefined) {
+      const application=/^(?:请|帮我)?申请(兑换.+)$/.exec(normalized);
+      spec=parseRewardInstruction(application?application[1]:normalized,state);
+      if (application && spec?.name) spec.direct=false;
+    }
+    if (clean(prior.text || prior.content).replace(endPunctuation,'')===normalized || matchesGiftReceipt(spec,action,state)) {
       return {kind:'answer',answer:'这笔'+(reply.result.action.type==='reward.redeem'?'礼品已兑换':'兑换申请已提交')+'。要再办一笔吗？',repeatGift:normalized};
     }
   }
-  return giftDialogue(text.replace(/^再办一笔[，,：:\s]*/,''),state,now,options);
+  return giftDialogue(text,state,now,options);
 }
 function legacyNow(now) { const parts=M.calendarParts(now,T.ZONE); return new Date(parts.date+'T'+parts.time+':00'); }
 function applyCorrection(text,state,now,options) {
