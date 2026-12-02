@@ -1203,10 +1203,11 @@
         else if (item.status === 'pending') { item.status = 'cancelled'; item.updatedAt = at; }
       });
       if (!request) {
-        next.requests.push({ id: id('request-' + action.id, '申请标识'), rewardId: key,
+        request = { id: id('request-' + action.id, '申请标识'), rewardId: key,
           name: previous.name, points: previous.points * requestQuantity, category: previous.category,
-          ...(requestQuantity > 1 ? {quantity: requestQuantity} : {}),
-          status: 'pending', createdAt: at, updatedAt: at, redemptionId: '' });
+          status: 'pending', createdAt: at, updatedAt: at, redemptionId: '' };
+        if (requestQuantity > 1) { request.quantity = requestQuantity; }
+        next.requests.push(request);
       }
     } else if (action.type === 'redemption.cancel') {
       request = find(next.requests, id(action.requestId, '申请标识'));
