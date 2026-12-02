@@ -25,6 +25,11 @@ function readonlyDatabase(file) {
   const connection = new DatabaseSync(file, { readOnly: true });
   return { connection, async query(sql) { const rows = connection.prepare(sql).all(); return { rows, rowCount: rows.length }; }, async close() { connection.close(); } };
 }
+async function validateBackupFile(file, options) {
+  const snapshot = readonlyDatabase(file);
+  try { await validateDatabase(snapshot, options); }
+  finally { await snapshot.close(); }
+}
 async function backupDatabase({ databasePath, output }) {
   requireValue(typeof output === 'string' && output.trim(), 'An explicit private --output destination is required.');
   const target = resolveDatabasePath(output);
@@ -33,9 +38,8 @@ async function backupDatabase({ databasePath, output }) {
   try {
     await validateDatabase(store.database);
     await store.database.backup(target);
-    const snapshot = readonlyDatabase(target);
-    try { await validateDatabase(snapshot); }
-    finally { await snapshot.close(); }
+    try { await validateBackupFile(target); }
+    catch (error) { fs.unlinkSync(target); throw error; }
     return { mode: 'backup', databasePath: store.database.databasePath, output: target, bytes: fs.statSync(target).size };
   } finally { await store.close(); }
 }
@@ -102,7 +106,7 @@ async function main() {
     await restoreDatabase({ source: values.source, output: values.output, appStopped: values['app-stopped'] });
   console.log(JSON.stringify(result, null, 2));
 }
-module.exports = { backupDatabase, restoreDatabase, validateDatabase };
+module.exports = { backupDatabase, restoreDatabase, validateDatabase, validateBackupFile };
 if (require.main === module) main().catch(error => {
   console.error(String(error.message).replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL redacted]'));
   process.exitCode = 1;
