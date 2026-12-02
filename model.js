@@ -536,6 +536,7 @@
       if (!find(state.rewards, row.rewardId)) { fail('申请对应奖励不存在'); }
       text(row.name, '奖励名称', true, 120);
       integer(row.points, '申请分值', 1);
+      if (row.quantity !== undefined && row.points % integer(row.quantity, '申请数量', 1) !== 0) { fail('申请单价无效'); }
       member(row.category, ['daily', 'weekend', 'outing'], '奖励类别');
       member(row.status, ['pending', 'cancelled', 'approved'], '申请状态');
       storedTimestamp(row.createdAt);
@@ -940,9 +941,12 @@
       previousAt: previousAt, nextAt: nextAt, remaining: nextAt - xp,
       progress: (xp - previousAt) / (nextAt - previousAt), stars: stars };
   }
-  function availability(state, rewardId, now, zone) {
+  function availability(state, rewardId, now, zone, quantity) {
     var reward = find(state.rewards, rewardId);
-    return redemptionAvailability(state, reward, reward && reward.points, now, zone);
+    var count = integer(quantity === undefined ? 1 : quantity, '兑换数量', 1);
+    var cost = reward && reward.points * count;
+    if (cost > MAX_INTEGER) { return { allowed: false, reason: '兑换总分过大，请核对数量' }; }
+    return redemptionAvailability(state, reward, cost, now, zone);
   }
   function redemptionAvailability(state, reward, cost, now, zone) {
     var balance = totals(state);
@@ -998,6 +1002,7 @@
     if (approval) {
       request = find(state.requests, id(action.requestId, '申请标识'));
       if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
+      quantity = request.quantity || 1;
       reward = find(state.rewards, request.rewardId);
     } else if (byName) {
       reward = namedRedemptionReward(state, action, quantity, expectedPoints);
@@ -1014,7 +1019,7 @@
       name: reward.name, points: cost, category: reward.category,
       note: text(action.note, '兑换备注', false), at: at
     };
-    if (byName || hasQuantity) { record.quantity = quantity; }
+    if (byName || hasQuantity || quantity > 1) { record.quantity = quantity; }
     state.redemptions.push(record);
     if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
   }
@@ -1188,17 +1193,19 @@
       next.points.push(record);
     } else if (action.type === 'redemption.request') {
       key = id(action.rewardId, '奖励标识');
-      permission = availability(next, key, current, zone);
+      var requestQuantity = own.call(action, 'quantity') ? integer(action.quantity, '兑换数量', 1) : 1;
+      permission = availability(next, key, current, zone, requestQuantity);
       if (!permission.allowed) { fail(permission.reason); }
       previous = find(next.rewards, key);
       request = null;
       next.requests.forEach(function (item) {
-        if (item.status === 'pending' && item.rewardId === key) { request = item; }
+        if (item.status === 'pending' && item.rewardId === key && (item.quantity || 1) === requestQuantity) { request = item; }
         else if (item.status === 'pending') { item.status = 'cancelled'; item.updatedAt = at; }
       });
       if (!request) {
         next.requests.push({ id: id('request-' + action.id, '申请标识'), rewardId: key,
-          name: previous.name, points: previous.points, category: previous.category,
+          name: previous.name, points: previous.points * requestQuantity, category: previous.category,
+          ...(requestQuantity > 1 ? {quantity: requestQuantity} : {}),
           status: 'pending', createdAt: at, updatedAt: at, redemptionId: '' });
       }
     } else if (action.type === 'redemption.cancel') {

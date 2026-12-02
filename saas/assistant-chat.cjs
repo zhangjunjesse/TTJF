@@ -50,9 +50,9 @@ function ledgerReceipt(action, state, before, committing) {
     const record = type === 'redemption.cancel' ? recordOf(state.requests, action.requestId) :
       state.requests.find(item => item.rewardId === action.rewardId && item.status === 'pending');
     if (!record) throw new Error('Missing committed assistant request');
-    return { record: pick(record, ['id', 'name', 'points', 'status', 'updatedAt']), payload: type === 'redemption.cancel' ? { requestId: record.id } : { rewardId: record.rewardId },
+    return { record: pick(record, ['id', 'name', 'points', 'quantity', 'status', 'updatedAt']), payload: type === 'redemption.cancel' ? { requestId: record.id } : { rewardId: record.rewardId, ...pick(record,['quantity']) },
       title: type === 'redemption.cancel' ? '已取消申请' : '已提交兑换申请',
-      summary: record.name + ' · ' + record.points + ' 分 · ' + (type === 'redemption.cancel' ? '已取消申请' : '等待家长确认') + '（本次未扣分）' };
+      summary: record.name + (record.quantity > 1 ? ' × ' + record.quantity : '') + ' · ' + record.points + ' 分 · ' + (type === 'redemption.cancel' ? '已取消申请' : '等待家长确认') + '（本次未扣分）' };
   }
   return null;
 }

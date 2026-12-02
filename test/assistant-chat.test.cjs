@@ -702,6 +702,19 @@ test('redemption drafts clarify conflicting amounts, ambiguous names and missing
   assert.deepEqual((await local().chat('申请兑换书',state,now)).action,{type:'redemption.request',payload:{rewardId:'reward-plain-book'}});
 });
 
+test('model reward tools preserve the explicit quantity in a conversational eligibility question',async()=>{
+  const state=M.apply(seed(),{id:'batch-book',type:'reward.save',reward:{name:'书',points:2}},now);
+  for (const name of ['read_rewards','draft_redemption_request','draft_direct_redemption']) {
+    let calls=0;
+    const service=tools([[name,{rewardId:'reward-batch-book'}]],()=>{ calls++; });
+    const result=await service.chat('我家孩子想用手里的积分换两本书，你帮我算算够不够？',state,now);
+    assert.equal(calls,1);
+    assert.equal(result.query.quantity,2);
+    assert.deepEqual(result.data.rows.map(row=>row.totalPoints),[4]);
+    assert.deepEqual(types(result),[]);
+  }
+});
+
 function recordedGiftTurn(text, result, committed = false) {
   return [
     {role:'user',text},

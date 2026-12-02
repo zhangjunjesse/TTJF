@@ -418,9 +418,9 @@
       if (p.reward.id && !find(state.rewards, p.reward.id)) { return clarify('没有找到要修改的礼品，请从列表选择。'); }
       summary = (p.reward.name || '') + ' · ' + p.reward.points + ' 分 · ' + ({daily:'日常可兑',weekend:'周末可兑',outing:'月底可兑'}[p.reward.category || 'daily']);
     } else if (type === 'redemption.request') {
-      payload = copyFields(p, ['rewardId']); row = find(state.rewards, payload.rewardId);
+      payload = copyFields(p, ['rewardId','quantity']); row = find(state.rewards, payload.rewardId);
       if (!row) { return clarify('想兑换哪个礼品？请说礼品名称。'); }
-      title = '申请兑换'; summary = row.name + ' · ' + row.points + ' 分，等待家长确认';
+      title = '申请兑换'; summary = row.name + (p.quantity > 1 ? ' × ' + p.quantity : '') + ' · ' + row.points * (p.quantity || 1) + ' 分，等待家长确认';
     } else if (type === 'task.toggle' || type === 'task.ack' || type === 'task.snooze') {
       payload = copyFields(p, ['taskId']); row = find(state.tasks, payload.taskId);
       if (!row || row.deleted) { return clarify('要处理哪条提醒？请从列表选择。'); }

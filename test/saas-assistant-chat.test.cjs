@@ -1135,6 +1135,9 @@ for (const scenario of ['catalog', 'eligibility', 'receipt']) {
         assert.match(repeated.messages.at(-1).text,/已.*兑换|再.*兑换/);
       }
       assert.deepEqual(await saved(),paid);
+      const next = await say('再办一笔');
+      assert.equal(next.draft.result.action.payload.expectedPoints,5);
+      assert.deepEqual(await saved(),paid);
     }
   });
 }

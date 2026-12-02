@@ -478,12 +478,14 @@ function read(name, args, state, now) {
   if (name === 'read_rewards') {
     if (args.rewardId && !entity(state.rewards,args.rewardId)) return clarify('没有找到这个礼品，请从当前家庭礼品列表重新选择。');
     const pending = (state.requests || []).find(row => row.status === 'pending');
+    const quantity=args.quantity ?? 1;
+    if (state.rewards.some(row=>(!args.rewardId || row.id===args.rewardId) && !Number.isSafeInteger(row.points*quantity))) return clarify('兑换总分过大，请核对数量。');
     const rows = state.rewards.filter(row => !args.rewardId || row.id === args.rewardId).map(row => {
-      const permission = M.availability(state,row.id,now,ZONE);
-      return {...copy(row,['id','name','points','category','enabled']),allowed:permission.allowed,reason:permission.reason,gap:Math.max(0,row.points-totals.available),pending:!!pending && pending.rewardId === row.id};
+      const permission = M.availability(state,row.id,now,ZONE,quantity);
+      return {...copy(row,['id','name','points','category','enabled']),allowed:permission.allowed,reason:permission.reason,...(quantity>1?{quantity,totalPoints:row.points*quantity}:{}),gap:Math.max(0,row.points*quantity-totals.available),pending:!!pending && pending.rewardId === row.id};
     }).filter(row => !args.onlyEligible || row.allowed);
     const data={available:totals.available,...pageRows(rows,args.limit)};
-    return answer('礼品资格',data.rows.length ? data.rows.map(row => row.name+'：'+row.points+' 分；'+(row.allowed?'积分和日期条件已满足，可以申请，仍需家长确认':row.reason)+(row.pending?'；已有待确认申请':'')).join('\n')+moreText(data) : '现在没有符合积分和日期条件的礼品。',{type:'rewards',...args,limit:data.limit},data);
+    return answer('礼品资格',data.rows.length ? data.rows.map(row => row.name+'：'+(quantity>1?quantity+' 件共 '+row.totalPoints:row.points)+' 分；'+(row.allowed?'积分和日期条件已满足，可以申请，仍需家长确认':row.reason)+(row.pending?'；已有待确认申请':'')).join('\n')+moreText(data) : '现在没有符合积分和日期条件的礼品。',{type:'rewards',...args,limit:data.limit},data);
   }
   if (name === 'read_requests') {
     const status = args.status || 'all', data=pageRows((state.requests || []).filter(row => status === 'all' || row.status === status).map(row => copy(row,['id','rewardId','name','points','status','createdAt','updatedAt'])).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)),args.limit);
@@ -592,7 +594,7 @@ function normalizeAction(action,state,now,options) {
   if (references.some(([list,id]) => { const row=entity(list,id); return !row || row.deleted; })) return clarify('目标已不存在，请从当前家庭重新选择。');
   if (type==='redemption.approve') {
     const request=entity(state.requests || [],p.requestId), reward=request && entity(state.rewards,request.rewardId);
-    if (!reward || p.expectedPoints !== reward.points) return clarify('礼品价格或申请已变化，请按最新记录重新确认。');
+    if (!reward || p.expectedPoints !== reward.points*(request.quantity || 1)) return clarify('礼品价格或申请已变化，请按最新记录重新确认。');
   }
   const pointFields=type==='points.add'?p:type==='pointItem.save'?p.item:null;
   const decision=pointFields ? A.fillPointCategory(state,pointFields,options,type==='points.add') : {};
@@ -618,7 +620,7 @@ function normalizeAction(action,state,now,options) {
     const name=p.rewardId?entity(state.rewards,p.rewardId).name:'新增礼品「'+p.rewardName+'」';
     summary=name+' × '+(p.quantity || 1)+' · 共扣 '+p.expectedPoints+' 分';
   }
-  else if (p.rewardId) summary=entity(state.rewards,p.rewardId).name+' · '+entity(state.rewards,p.rewardId).points+' 分，尚未扣分';
+  else if (p.rewardId) summary=entity(state.rewards,p.rewardId).name+(p.quantity>1?' × '+p.quantity:'')+' · '+entity(state.rewards,p.rewardId).points*(p.quantity || 1)+' 分，尚未扣分';
   else if (p.requestId) summary=entity(state.requests,p.requestId).name+' · 需在确认界面办理';
   else if (p.taskId) summary=entity(state.tasks,p.taskId).title;
   else if (p.itemId) summary=entity(state.pointItems,p.itemId).name+' · 历史积分保留';
@@ -663,7 +665,7 @@ function executeTool(name,args,state,now,options) {
   if (name==='draft_redemption_approval') {
     const request=entity(state.requests || [],args.requestId), reward=request && entity(state.rewards,request.rewardId);
     if (!reward) return clarify('没有找到对应礼品或申请，请重新选择。');
-    return normalizeAction({type:'redemption.approve',payload:{...args,expectedPoints:reward.points}},state,now);
+    return normalizeAction({type:'redemption.approve',payload:{...args,expectedPoints:reward.points*(request.quantity || 1)}},state,now);
   }
   const row=entity(state.tasks,args.taskId);
   if (!row || row.deleted) return clarify('这条提醒已不存在，请重新选择。');
