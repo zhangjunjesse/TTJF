@@ -372,6 +372,12 @@ function matchesGiftReceipt(spec,action,state) {
   const total=spec.total ?? (matches[0] && matches[0].points*spec.quantity);
   return total===payload.expectedPoints;
 }
+function rewardOrderSpec(text,state) {
+  const normalized=text.trim().replace(endPunctuation,'');
+  const application=/^(?:请|帮我)?申请(兑换.+)$/.exec(normalized);
+  const spec=parseRewardInstruction(application?application[1]:normalized,state);
+  return application && spec?.name?{...spec,direct:false}:spec;
+}
 function explicitRedemption(text,state,now,options) {
   if (options.context?.scope && options.context.scope!=='general' || /(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/.test(text)) return null;
   if (applyForReward.test(text.trim())) return rewardContinuation(state,now,options);
@@ -383,9 +389,7 @@ function explicitRedemption(text,state,now,options) {
   if (last?.role==='assistant' && last.result?.repeatGift && (repeat || /^(?:对|是|是的|确认)$/.test(normalized))) {
     return giftDialogue(last.result.repeatGift,state,now,options);
   }
-  const application=/^(?:请|帮我)?申请(兑换.+)$/.exec(normalized);
-  const spec=parseRewardInstruction(application?application[1]:normalized,state);
-  if (application && spec?.name) spec.direct=false;
+  const spec=rewardOrderSpec(normalized,state);
   if (!repeat && !spec?.name) return giftDialogue(text,state,now,options);
   for (let i=messages.length-1;i>0;i--) {
     const reply=messages[i], prior=messages[i-1];
@@ -585,6 +589,54 @@ function instructionParts(text) {
 const balanceVerb='(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\\s]*$';
 const balanceRequest=new RegExp('^(?:再)?'+balanceVerb);
 const skippedBalance=new RegExp('^(?:不要|不用|无需|不必|别)(?:再)?'+balanceVerb);
+const giftTools=['draft_direct_redemption','draft_redemption_request','draft_reward'];
+function bindCompoundRewards(parts,calls,state,now,options) {
+  if (parts.length<2) return null;
+  const clauses=[];
+  for (const text of parts) {
+    const spec=rewardOrderSpec(text,state);
+    if (spec) {
+      const step=explicitRedemption(text,state,now,options) || giftDialogue(text,state,now,options);
+      clauses.push({text,step,name:spec.name,tool:spec.direct?'draft_direct_redemption':'draft_redemption_request'});
+    } else if (listReward.test(text) && !redemptionInquiry(text)) {
+      const step=giftDialogue(text,state,now,options);
+      clauses.push({text,step,name:step?.action?.payload.reward.name || step?.giftPrice?.name,tool:'draft_reward'});
+    }
+  }
+  if (!clauses.length) return null;
+  const clarification=clauses.find(clause=>clause.step?.kind==='clarify');
+  if (clarification) return {clarification:clarification.step};
+  const mismatch={clarification:T.clarify('请分别核对每笔礼品的名称、数量，以及是申请还是直接兑换。')};
+  const giftCalls=calls.filter(call=>giftTools.includes(call.name));
+  const onlyGiftOrders=parts.length===clauses.length;
+  const onlyGiftWrites=parts.every(text=>clauses.some(clause=>clause.text===text) ||
+    T.readQueryFromText(text,state) || redemptionInquiry(text));
+  if (onlyGiftWrites && calls.some(call=>call.name==='cancel_draft' || call.name.startsWith('draft_') && !giftTools.includes(call.name))) return mismatch;
+  if (!giftCalls.length) return null;
+  if (giftCalls.length!==clauses.length) return mismatch;
+  const remaining=clauses.slice();
+  for (const call of giftCalls) {
+    const {rewardId,rewardName,name,id}=call.args;
+    const targetId=rewardId || id;
+    const catalogName=targetId && state.rewards.find(row=>row.id===targetId)?.name;
+    const named=rewardName || name;
+    if (targetId && (!catalogName || named && catalogName!==named)) return mismatch;
+    const target=catalogName || named;
+    const match=remaining.find(clause=>{
+      if (clause.tool!==call.name || !target) return false;
+      if (clause.name===target) return true;
+      // Some providers leave the user's written quantity attached to a new gift name.
+      if (targetId || call.name!=='draft_direct_redemption' || !clause.text.includes(target)) return false;
+      const parsed=parseRewardInstruction('兑换'+target,state);
+      return parsed?.name===clause.name && parsed.quantity===clause.step.action?.payload.quantity;
+    });
+    if (!match) return mismatch;
+    // Reordering pure gift turns is safe. Mixed turns can have indexed query dependencies.
+    if ((!onlyGiftOrders || giftCalls.length!==calls.length) && match!==remaining[0]) return mismatch;
+    remaining.splice(remaining.indexOf(match),1);
+  }
+  return {steps:new Map(giftCalls.map((call,index)=>[call,clauses[index].step]))};
+}
 function bindTemplateAward(args,templates,templateOnly,state,now) {
   if (!templates.length) return templateOnly?T.clarify('本次指令中的模板加分已整理。'):null;
   const matches=templates.filter(({template})=>{
@@ -677,41 +729,35 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
         const templates=bindings.filter(binding=>binding.template);
         const templateOnly=templates.length>0 && bindings.every(binding=>
           binding.template || balanceRequest.test(binding.instruction) || skippedBalance.test(binding.instruction));
-        const giftClauses=parts.length>1?parts.map(text=>({text,spec:parseRewardInstruction(text,state)})).filter(row=>row.spec):[];
-        const usedGiftClauses=new Set();
-        let steps=message.tool_calls.map(call=>{
+        const calls=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          if (templateOnly && call.function.name.startsWith('draft_') && call.function.name!=='draft_award') {
+          return {name:call.function.name,args};
+        });
+        const gifts=bindCompoundRewards(parts,calls,state,now,options);
+        if (gifts?.clarification) return T.fitResult(tagged(gifts.clarification,'model'),state,now);
+        let steps=calls.map(call=>{
+          const {name,args}=call;
+          if (templateOnly && name.startsWith('draft_') && name!=='draft_award') {
             return T.clarify('这是一次按模板加分，请核对加分草稿。');
           }
-          if (call.function.name==='read_rewards' && !args.after && redemptionInquiry(text) && T.namedMatches(state.rewards,text,'name').some(row=>namedRewardQuantity(text,row)!==undefined)) {
+          if (name==='read_rewards' && !args.after && redemptionInquiry(text) && T.namedMatches(state.rewards,text,'name').some(row=>namedRewardQuantity(text,row)!==undefined)) {
             return rewardInquiryResult(text,state,now,context,args);
           }
-          if (['draft_direct_redemption','draft_redemption_request','draft_reward'].includes(call.function.name) && redemptionInquiry(text)) return rewardInquiryResult(text,state,now,context);
-          if (giftClauses.length && ['draft_direct_redemption','draft_redemption_request','draft_reward'].includes(call.function.name)) {
-            const name=args.rewardName || args.name || state.rewards.find(reward=>reward.id===args.rewardId)?.name;
-            if (call.function.name==='draft_reward') {
-              const listings=parts.filter(part=>listReward.test(part)).map(part=>giftDialogue(part,state,now,options));
-              if (listings.length) return listings.find(row=>row?.action?.payload.reward?.name===args.name) || T.clarify('请核对要上架的礼品名称和价格。');
-            }
-            const candidates=giftClauses.length===1?giftClauses:giftClauses.filter(row=>row.spec.name===name);
-            if (candidates.length!==1 || usedGiftClauses.has(candidates[0])) return T.clarify('请分别核对每笔礼品的名称、数量和价格。');
-            usedGiftClauses.add(candidates[0]);
-            return explicitRedemption(candidates[0].text,state,now,options) || prepareReward(candidates[0].spec,state,now);
-          }
+          if (giftTools.includes(name) && redemptionInquiry(text)) return rewardInquiryResult(text,state,now,context);
+          if (gifts?.steps.has(call)) return gifts.steps.get(call);
           let requestedCategory=categoryEdit;
-          if (call.function.name==='draft_award') {
+          if (name==='draft_award') {
             const award=bindTemplateAward(args,templates,templateOnly,state,now);
             if (award) return award;
           }
-          if (call.function.name==='draft_rule' && args.id) {
+          if (name==='draft_rule' && args.id) {
             const edits=bindings.filter(binding=>binding.category && !binding.template &&
               T.namedMatches(state.pointItems,binding.instruction,'name').some(row=>row.id===args.id));
             if (edits.length===1) requestedCategory=edits[0].category;
           }
-          return T.executeTool(call.function.name,args,state,now,{requestedCategory});
+          return T.executeTool(name,args,state,now,{requestedCategory});
         });
         if (parts.length===2 && skippedBalance.test(parts[1]) && steps.some(step=>step.action?.type==='points.add')) {
           steps=steps.filter(step=>step.query?.type!=='balance');

@@ -720,20 +720,46 @@ test('catalog quantities in purchase notation override a model-created gift name
   for (const mark of ['×2','＊２','（两辆）','(2辆)',' x 2']) {
     const giftName='玩具车'+mark;
     for (const totalPoints of [10,14]) {
-      const service=tools([['draft_direct_redemption',{rewardName:giftName,quantity:1,totalPoints}],['read_balance',{}]]);
+      const service=tools([['draft_direct_redemption',{rewardName:giftName,quantity:1,totalPoints}],['read_balance',{after:[0]}]]);
       const result=await service.chat('兑换'+giftName+'，扣'+totalPoints+'分，然后查余额',state,now);
-      const purchase=result.steps[0];
       if (totalPoints===10) {
-        assert.deepEqual(types(result),[]);
-        assert.match(purchase.question,/14 分/);
+        assert.equal(result.kind,'clarify');
+        assert.match(result.question,/14 分/);
       } else {
-        assert.deepEqual(purchase.action,{type:'reward.redeem',payload:{rewardId:'reward-car',quantity:2,expectedPoints:14}});
+        assert.deepEqual(result.steps[0].action,{type:'reward.redeem',payload:{rewardId:'reward-car',quantity:2,expectedPoints:14}});
+        assert.deepEqual(result.steps[1].after,[0]);
       }
     }
   }
   for (const giftName of ['玩具车×0','玩具车×-2','玩具车×1.5','玩具车×2×2','两辆玩具车×3','玩具车×','玩具车×2到3']) {
     assert.deepEqual(types(await local().chat('兑换'+giftName+'扣21分',state,now)),[],giftName);
   }
+});
+
+test('compound gift tools must match the requested gifts and operation before offering any card',async()=>{
+  let state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+  state=M.apply(state,{id:'blocks',type:'reward.save',reward:{name:'积木X2',points:8}},now);
+  const apply=['draft_redemption_request',{rewardId:'reward-car'}];
+  const spend=['draft_direct_redemption',{rewardId:'reward-blocks'}];
+  const text='申请兑换玩具车，然后直接兑换积木X2扣8分';
+  for (const calls of [[apply], [apply,apply], [spend,spend], [apply,['draft_direct_redemption',{rewardId:'reward-car'}]],
+    [apply,spend,['draft_award',{name:'玩具车',points:7}]]]) {
+    assert.deepEqual(types(await tools(calls).chat(text,state,now)),[]);
+  }
+  const ordered=await tools([spend,apply]).chat(text,state,now);
+  assert.deepEqual(ordered.steps.map(step=>[step.action.type,step.action.payload.rewardId]),
+    [['redemption.request','reward-car'],['reward.redeem','reward-blocks']]);
+  for (const call of [spend,['draft_redemption_request',{rewardId:'reward-car'}]]) {
+    const reply=await tools([call,['read_balance',{after:[0]}]]).chat('直接兑换玩具车扣7分，然后查余额',state,now);
+    assert.equal(reply.kind,'clarify');
+  }
+  for (const query of ['查余额','查看积分明细']) {
+    const wrong=tools([['draft_award',{name:'玩具车',points:7}],['read_balance',{after:[0]}]]);
+    const reply=await wrong.chat('兑换玩具车扣7分，然后'+query,state,now);
+    assert.equal(reply.kind,'clarify',query);
+  }
+  const clarifyOnly=tools([['ask_clarification',{question:'请问要兑换哪一辆车？'}]]);
+  assert.equal((await clarifyOnly.chat('兑换玩具车扣7分，然后查余额',state,now)).question,'请问要兑换哪一辆车？');
 });
 
 test('only committed gift steps create repeat-purchase prompts',async()=>{

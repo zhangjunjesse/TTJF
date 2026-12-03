@@ -1080,12 +1080,17 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal(final.messages.length, 2); assert.equal(final.draft.result.action.payload.points, 7);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
-for (const scenario of ['catalog', 'literal-names', 'eligibility', 'receipt', 'quotes', 'compound']) {
+for (const scenario of ['catalog', 'literal-names', 'eligibility', 'receipt', 'quotes', 'compound', 'request-and-spend']) {
   test('review redemption through SQLite: ' + scenario, async t => {
-    const options = scenario==='compound' ? {apiKey:'test',chatEnabled:true,fetch:async()=>Response.json({choices:[{message:{tool_calls:[
-      {type:'function',function:{name:'draft_direct_redemption',arguments:JSON.stringify({rewardId:'reward-car',quantity:1,totalPoints:7})}},
-      {type:'function',function:{name:'read_balance',arguments:'{}'}}
-    ]}}]})} : {apiKey:''};
+    const calls = scenario==='compound' ? [
+      ['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{}]
+    ] : scenario==='request-and-spend' ? [
+      ['draft_redemption_request',{rewardId:'reward-car',quantity:1}],
+      ['draft_direct_redemption',{rewardId:'reward-blocks',quantity:1,totalPoints:8}]
+    ] : null;
+    const options = calls ? {apiKey:'test',chatEnabled:true,fetch:async()=>Response.json({choices:[{message:{
+      tool_calls:calls.map(([name,args])=>({type:'function',function:{name,arguments:JSON.stringify(args)}}))
+    }}]})} : {apiKey:''};
     const f = await H.fixture(t,{assistantService:createAssistantService(options)});
     const owner = await H.family(f,await H.register(f,scenario+'@example.test'));
     let revision = (await H.setup(f,owner)).body.revision;
@@ -1167,6 +1172,30 @@ for (const scenario of ['catalog', 'literal-names', 'eligibility', 'receipt', 'q
         await apply(null,command(draft));
       }
       assert.deepEqual((await saved()).redemptions.map(row=>[row.name,row.quantity,row.points]).sort(),[['水彩笔',2,6],['蜡笔',2,6]]);
+    } else if (scenario==='request-and-spend') {
+      await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
+      const before=await apply({type:'reward.save',id:'blocks',reward:{name:'积木X2',points:8}});
+      const text='申请兑换玩具车，然后直接兑换积木X2扣8分';
+      const {draft}=await say(text);
+      assert.deepEqual(draft.result.steps.map(step=>[step.action?.type,step.action?.payload.rewardId]),
+        [['redemption.request','reward-car'],['reward.redeem','reward-blocks']]);
+      assert.deepEqual(await saved(),before);
+      await apply(null,command(draft,0));
+      const pending=await saved();
+      assert.deepEqual(pending.requests.map(r=>[r.name,r.points,r.status]),[['玩具车',7,'pending']]);
+      assert.deepEqual(pending.redemptions,[]);
+      assert.equal(M.totals(pending).available,30);
+      const refreshed=(await read(f,owner)).body.draft;
+      await apply(null,command(refreshed,1));
+      const after=await saved();
+      assert.deepEqual(after.requests,pending.requests);
+      assert.deepEqual(after.redemptions.map(r=>[r.name,r.quantity,r.points]),[['积木X2',1,8]]);
+      assert.equal(M.totals(after).available,22);
+      const repeated=await say(text);
+      assert.equal(repeated.draft,undefined);
+      assert.match(repeated.messages.at(-1).text,/申请已提交/);
+      assert.match(repeated.messages.at(-1).text,/已兑换/);
+      assert.deepEqual(await saved(),after);
     } else if (scenario==='compound') {
       await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
       const text='兑换玩具车扣7分';
