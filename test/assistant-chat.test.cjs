@@ -1361,6 +1361,9 @@ test('template awards bind the household item, explicit amount and category to t
   for (const [text,points,category] of [
     ['按阅读模板加分',3,'study'],
     ['按阅读模板加五分，这次归为运动',5,'exercise'],
+    ['按阅读模板加一百二十分，这次归为运动',120,'exercise'],
+    ['按阅读模板加一百零二分，这次归为运动',102,'exercise'],
+    ['按阅读模板加两百分，这次归为运动',200,'exercise'],
     ['按阅读模板加５分，这次归为运动，然后查看余额',5,'exercise'],
     ['按阅读模板加分，这次归为运动，然后按阅读模板加分，这次归为运动',3,'exercise']
   ]) {
@@ -1386,6 +1389,21 @@ test('template awards bind the household item, explicit amount and category to t
     }
   }
   assert.equal((await tools([rule]).chat('按阅读模板加5分',state,now)).kind,'clarify');
+});
+
+test('ambiguous Chinese template amounts require an exact number before any award is proposed',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  for (const amount of ['一百二','一两','两三','二百百','十十','一百零','1二']) {
+    for (const suffix of ['，这次归为运动','，这次归为运动，然后查看余额']) {
+      const text='按阅读模板加'+amount+'分'+suffix;
+      for (const service of [local(),tools([['draft_award',{itemId:'reading',points:2}],['read_balance',{}]])]) {
+        const reply=await service.chat(text,state,now), steps=reply.steps || [reply];
+        assert.ok(steps.some(step=>step.kind==='clarify'),text);
+        assert.ok(!steps.some(step=>step.action),text);
+      }
+    }
+  }
 });
 
 test('template award restrictions apply across chat and the award and template forms',async()=>{

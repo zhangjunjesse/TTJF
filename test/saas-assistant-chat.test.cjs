@@ -106,7 +106,8 @@ test('template use, declined awards and template maintenance have distinct persi
       assert.equal((await read(f,owner)).body.messages.at(-1).result.steps[1].data.available,8*(index+1));
     }
   }
-  for (const text of ['先不要按阅读模板加8分，这次归为运动','先不要按阅读模板加8分，这次归为运动，然后查看余额']) {
+  for (const text of ['先不要按阅读模板加8分，这次归为运动','先不要按阅读模板加8分，这次归为运动，然后查看余额',
+    '按阅读模板加一百二分，这次归为运动','按阅读模板加一两分，这次归为运动，然后查看余额']) {
     const denied = await turn(f,owner,generation,text);
     assert.equal(denied.status,200);
     assert.ok(!denied.body.draft,text);
