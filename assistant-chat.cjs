@@ -266,12 +266,12 @@ function localSingle(text,state,now,options={}) {
 function localChat(text,state,now,options={}) {
   if (Calendar.unsupported(text) && /(?:提醒|日程|安排|改期|改到|取消|课表|排课)/.test(text)) return Calendar.singleOnly();
   const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
-  const parts=sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
+  const parts=sequenced.split(Calendar.sequenceBreak).map(clean).filter(Boolean);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
-  let calendarDate=Calendar.selectedDate(options);
+  let queriedDate;
   const results=parts.map(part=>{
-    const result=localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,context:{...options.context,selectedDate:calendarDate},text:part});
-    if (result.calendarDates?.length===1) calendarDate=result.calendarDates[0];
+    const result=localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,queriedDate,context:{...options.context,selectedDate:queriedDate || Calendar.selectedDate(options)},text:part});
+    if (result.calendarDates) queriedDate=result.calendarDates.length===1?result.calendarDates[0]:undefined;
     return result;
   });
   if (results.filter(row=>row.action?.type.startsWith('task.')).length>1) return Calendar.singleOnly();
@@ -325,7 +325,12 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          return T.executeTool(call.function.name,args,state,now,options);
+          const name=call.function.name;
+          if (['read_tasks','draft_reminder','draft_calendar_change'].includes(name)) {
+            const scoped=Calendar.toolContext(name,args,options,now);
+            return scoped?T.executeTool(name,args,state,now,scoped):Calendar.singleOnly();
+          }
+          return T.executeTool(name,args,state,now,options);
         });
         if (steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
         result=T.joinSteps(steps);

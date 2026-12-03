@@ -1209,3 +1209,30 @@ test('calendar keeps zero hours distinct from afternoon corrections and ambiguou
     assert.equal((await client.chat('明天半夜十二点提醒我带水',state,clock)).kind,'clarify');
   }
 });
+
+test('calendar binds omitted change dates to the queried day, separately from a move destination',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00');
+  let state=M.createSeed(clock);
+  for (const date of ['2026-11-17','2026-11-18']) {
+    state=M.apply(state,{id:date,type:'task.save',task:{title:'郊游',date}},clock,T.ZONE);
+  }
+  for (const [phrase,change] of [['取消郊游',{operation:'cancel'}],['把郊游改到大后天',{operation:'move',date:'2026-11-19'}]]) {
+    const localReply=await local().chat('看看明天有什么安排，再'+phrase,state,clock,{context:{view:'reminders'}});
+    const localTarget=localReply.steps[1].action?.payload;
+    assert.equal(localTarget?.taskId || localTarget?.task?.id,'task-2026-11-17');
+    const ask=sourceDate=>tools([['read_tasks',{date:'2026-11-17'}],['draft_calendar_change',{...change,title:'郊游',sourceDate}]])
+      .chat('看看明天有什么安排，再'+phrase,state,clock);
+    assert.equal((await ask('2026-11-18')).steps[1].kind,'clarify');
+    const {action}= (await ask('2026-11-17')).steps[1];
+    assert.equal(action.payload.taskId || action.payload.task.id,'task-2026-11-17');
+  }
+});
+
+test('calendar day queries check date references even with an end date and accept zero hours',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'),state=M.createSeed(clock);
+  const wrong=tools([['read_tasks',{date:'2026-11-18',endDate:'2026-11-18'}]]);
+  assert.equal((await wrong.chat('那天有什么安排',state,clock,{context:{selectedDate:'2026-11-17'}})).kind,'clarify');
+  for (const client of [local(),tools([['read_tasks',{date:'2026-11-17'}]])]) {
+    assert.equal((await client.chat('看看明天零点有什么安排',state,clock)).query?.date,'2026-11-17');
+  }
+});

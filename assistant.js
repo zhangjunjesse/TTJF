@@ -52,7 +52,7 @@
       if (!m) { return ''; }
       h = num(m[1]); minute = m[3] ? 30 : (m[2] ? num(m[2]) : 0);
     }
-    if (/晚上|明晚|今晚/.test(s) && (h === 0 || h === 12)) { return null; }
+    if (/晚上|明晚|今晚|半夜|午夜/.test(s) && (h === 0 || h === 12)) { return null; }
     if (/下午|晚上|傍晚|明晚|今晚/.test(s) && h < 12) { h += 12; }
     if (/凌晨|早上|上午/.test(s) && h === 12) { h = 0; }
     if (/中午/.test(s) && h < 11) { h += 12; }
