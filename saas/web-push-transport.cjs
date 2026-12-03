@@ -1,5 +1,7 @@
 'use strict';
 const { createECDH } = require('node:crypto');
+const https = require('node:https');
+const { finished } = require('node:stream/promises');
 const webPush = require('web-push');
 const { validPushEndpoint } = require('./push-subscriptions.cjs');
 
@@ -22,8 +24,22 @@ function webPushFromEnv(env) {
     publicKey,
     send(subscription, payload) {
       if (!validPushEndpoint(subscription.endpoint)) throw new Error('Unsupported Web Push endpoint');
-      return webPush.sendNotification(subscription, JSON.stringify(payload), {
-        vapidDetails, TTL: 60, urgency: 'high', timeout: 8000
+      const signal = AbortSignal.timeout(8000);
+      const { endpoint, headers, method, body } = webPush.generateRequestDetails(subscription, JSON.stringify(payload), {
+        vapidDetails, TTL: 60, urgency: 'high'
+      });
+      const url = new URL(endpoint);
+      return new Promise((resolve, reject) => {
+        const req = https.request({ hostname: url.hostname, path: url.pathname + url.search, headers, method, signal }, res => {
+          const complete = finished(res, { writable: false, cleanup: true });
+          res.resume();
+          complete.then(() => {
+            if (res.statusCode >= 200 && res.statusCode < 300) return resolve();
+            reject(Object.assign(new Error('Push provider rejected delivery'), { statusCode: res.statusCode }));
+          }, reject);
+        });
+        req.on('error', reject);
+        req.end(body);
       });
     }
   };
