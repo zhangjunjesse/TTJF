@@ -5,6 +5,7 @@ const path = require('node:path');
 const A = require('./assistant.js');
 const M = require('./model.js');
 const T = require('./assistant-tools.cjs');
+const Calendar = require('./assistant-calendar.cjs');
 const SYSTEM = fs.readFileSync(path.join(__dirname,'config','assistant','system.md'),'utf8').trim();
 const SCOPES = ['general','points','pointItems','pointItemCreate'];
 const clean = value => typeof value === 'string' ? value.trim() : '';
@@ -12,8 +13,13 @@ function contextOf(options) {
   if (options.context === undefined) return {view:'home',form:''};
   if (typeof options.context === 'string') return SCOPES.includes(options.context) ? {scope:options.context,view:'home',form:''} : null;
   if (!T.plain(options.context)) return null;
-  const context = T.copy(options.context,['view','form','targetId']);
+  const context = T.copy(options.context,['view','form','targetId','selectedDate','notificationStatus']);
   if (Object.keys(context).some(key => typeof context[key]!=='string' || context[key].length>200)) return null;
+  if (context.selectedDate) {
+    try { if (!/^\d{4}-\d{2}-\d{2}$/.test(context.selectedDate)) return null; M.dateKey(context.selectedDate,T.ZONE); }
+    catch (_) { return null; }
+  }
+  if (context.notificationStatus && !['enabled','disabled','unavailable','unknown'].includes(context.notificationStatus)) return null;
   if (context.targetId && !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(context.targetId)) return null;
   // Form/view names are presentation hints, not authority to choose any entity.
   for (const key of ['view','form']) if (context[key] && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(context[key])) return null;
@@ -28,7 +34,7 @@ function preflight(text) {
   if (/孩子.*(?:改名|头像)|(?:修改|更换)(?:头像|孩子名字)/.test(text)) return T.route('profile');
   return null;
 }
-function modelContext(state,now,context,text) {
+function modelContext(state,now,context,text,options) {
   const parts=M.calendarParts(now,T.ZONE), limit=6, truncated={}, ambiguous={};
   function project(rows,keys,field,kind) {
     const matches=T.namedMatches(rows,text,field), selected=rows.find(row=>row.id===context.targetId);
@@ -36,7 +42,9 @@ function modelContext(state,now,context,text) {
     truncated[kind]=chosen.length>limit; ambiguous[kind]=matches.length>1;
     return chosen.slice(0,limit).map(row=>T.copy(row,keys));
   }
-  return {familyDay:parts.date,localTime:parts.time,view:context.view || '',form:context.form || '',targetId:context.targetId || '',
+  const monday=M.addDays(parts.date,-((parts.weekday+6)%7),T.ZONE);
+  const reference=Calendar.priorTask(state,options);
+  return {lastCalendarTask:reference?T.copy(reference,['id','title','type','date','time']):undefined,familyDay:parts.date,weekStart:monday,nextWeekStart:M.addDays(monday,7,T.ZONE),selectedDate:Calendar.selectedDate(options)||undefined,notificationStatus:context.notificationStatus,localTime:parts.time,view:context.view || '',form:context.form || '',targetId:context.targetId || '',
     pointItems:project(state.pointItems,['id','name','points','enabled'],'name','pointItems'),rewards:project(state.rewards,['id','name','points','category','enabled'],'name','rewards'),
     tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done'],'title','tasks'),
     requests:project((state.requests || []).filter(row=>row.status==='pending'),['id','rewardId','name','points','status'],'name','requests'),
@@ -69,7 +77,7 @@ function historyForModel(messages,redact=redactSecrets) {
 }
 function modelDraftStatus(status) {
   if (!T.plain(status) || !Array.isArray(status.actions)) return null;
-  const actions=status.actions.slice(0,6).filter(row=>T.plain(row) && Number.isSafeInteger(row.index) && row.index>=0 && row.index<6 && ['pending','committed'].includes(row.status)).map(row=>T.copy(row,['index','type','status']));
+  const actions=status.actions.slice(0,6).filter(row=>T.plain(row) && Number.isSafeInteger(row.index) && row.index>=0 && row.index<6 && ['pending','committed'].includes(row.status)).map(row=>T.copy(row,['index','type','status','savedTaskId']));
   return {actions,...(Number.isSafeInteger(status.sourceRevision)?{sourceRevision:status.sourceRevision}:{}),...(typeof status.familyDay==='string' && /^\d{4}-\d{2}-\d{2}$/.test(status.familyDay)?{familyDay:status.familyDay}:{})};
 }
 function draftState(draft,status) {
@@ -169,6 +177,9 @@ function localAwardNotation(text,state,now) {
 }
 function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
+  if (/通知(?:权限)?(?:开了|开着|是否|开没开|开启|打开|状态)|(?:打开|开启|允许).{0,8}(?:系统|本机|手机)通知/.test(text) && !/提醒我|记一下/.test(text)) {
+    return T.executeTool('read_notification_status',{},state,now,options);
+  }
   const period=T.periodFromText(text);
   const reminderCommand=/提醒(?:我|我们|孩子|他|她)/.test(text) ||
     /提醒/.test(text) && A.interpret(text,state,legacyNow(now)).action?.type==='task.save';
@@ -177,6 +188,8 @@ function localSingle(text,state,now,options={}) {
   if (!weekGuidance && T.conversationTopic(text)) return {kind:'answer',scope:'conversation',title:'家长助手',answer:'我是“小小向前”的本地规则助手。可以按本地记录帮你查积分、整理加分、常用行为、礼品和提醒候选，或说明应用的使用流程。候选需要你在应用里确认；当前这条回复由本地规则提供。'};
   const withoutGreeting=text.replace(/^(?:你好|您好|嗨)[，,！!\s]*|^(?:hello|hi|hey)\b[，,！!\s]*/i,'');
   if (withoutGreeting!==text) return localSingle(withoutGreeting,state,now,{...options,text:withoutGreeting});
+  const calendar=!weekGuidance && Calendar.localIntent(text,state,now,options);
+  if (calendar) return Array.isArray(calendar)?T.executeTool(calendar[0],calendar[1],state,now,options):calendar;
   const query=T.readQueryFromText(text,state); if (query) return T.queryResult(query,state,now);
   const correction=applyCorrection(text,state,now,options); if (correction) return correction;
   if (/该(?:给|加|奖)|(?:给|加)几分|(?:给|加).*多少分.*(?:合适|好)|分值.*(?:建议|合适)/.test(text)) return T.executeTool('read_guidance',{topic:'points',behavior:text.slice(0,120)},state,now);
@@ -251,10 +264,18 @@ function localSingle(text,state,now,options={}) {
   return {kind:'clarify',question:result.question && !/当前是本地指令演示/.test(result.question)?result.question:'可以帮你查积分、设置常用行为、整理本次加分、核对礼品或提醒。请说具体想做什么。'};
 }
 function localChat(text,state,now,options={}) {
+  if (Calendar.unsupported(text) && /(?:提醒|日程|安排|改期|改到|取消|课表|排课)/.test(text)) return Calendar.singleOnly();
   const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
   const parts=sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
-  return T.deferFollowups(T.joinSteps(parts.map(part=>localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,text:part}))),text);
+  let calendarDate=Calendar.selectedDate(options);
+  const results=parts.map(part=>{
+    const result=localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,context:{...options.context,selectedDate:calendarDate},text:part});
+    if (result.calendarDates?.length===1) calendarDate=result.calendarDates[0];
+    return result;
+  });
+  if (results.filter(row=>row.action?.type.startsWith('task.')).length>1) return Calendar.singleOnly();
+  return T.deferFollowups(T.joinSteps(results),text);
 }
 function tagged(result,source,label) {
   const stamp={mode:source==='model'?'connected':'local',source,label:label || (source==='model'?(result.scope==='conversation'?'AI 回复':'AI 已整理'):'本地助手')};
@@ -276,7 +297,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       const prior=draftState(options.draft,options.draftStatus), localOptions={...options,draft:prior.draft,draftStatus:prior.status}, fixed=preflight(text);
       if (fixed) return tagged(fixed,'local');
       if (T.isDraftCancellation(text)) return tagged({kind:'answer',answer:'当前待确认草稿已取消，历史记录保留，账本没有变化。',cancelDraft:true},'local');
-      if (prior.committed && !T.activeDraft(localOptions) && /^(?:改成|改为|改到|调整为|不对|不是|应该|分值改)/.test(text.trim())) return tagged(T.clarify('此前候选已办理，不能把它改成另一笔。查看或更正记录请打开对应界面；新增一笔请明确说明。'),'local');
+      if (prior.committed && !Calendar.priorTask(state,options) && !T.activeDraft(localOptions) && /^(?:改成|改为|改到|调整为|不对|不是|应该|分值改)/.test(text.trim())) return tagged(T.clarify('此前候选已办理，不能把它改成另一笔。查看或更正记录请打开对应界面；新增一笔请明确说明。'),'local');
       const ordinary=T.conversationTopic(text), currentQuery=ordinary?null:T.readQueryFromText(text,state);
       if (apiKey && formOnly && context.form==='pointItem' && !context.targetId && !T.activeDraft(localOptions) && !currentQuery && !ordinary && !/查|余额|记录|小结|有哪些|什么|改为|改成|停用|启用/.test(text)) {
         const result=await interpret(text,state,now,{context:'pointItemCreate'});
@@ -288,8 +309,8 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
     try {
       const redact=value=>redactSecrets(value).split(apiKey).join('[已隐藏]');
-      const modelInput=JSON.stringify({context:modelContext(state,now,context,text),messages:historyForModel(options.messages,redact),draft:safeDraft(options.draft),draftStatus:modelDraftStatus(options.draftStatus),instruction:text.trim()},(_key,value)=>typeof value==='string'?redact(value):value);
-      const body={model,temperature:0,max_tokens:1600,tools:T.toolDefinitions(),tool_choice:'auto',messages:[
+      const modelInput=JSON.stringify({context:modelContext(state,now,context,text,options),messages:historyForModel(options.messages,redact),draft:safeDraft(options.draft),draftStatus:modelDraftStatus(options.draftStatus),instruction:text.trim()},(_key,value)=>typeof value==='string'?redact(value):value);
+      const body={model,temperature:0,max_tokens:1600,tools:T.toolDefinitions(),tool_choice:Calendar.selectedChoice(options)?{type:'function',function:{name:'draft_calendar_change'}}:'auto',messages:[
         {role:'system',content:SYSTEM},{role:'user',content:modelInput}]};
       const response=await fetchImpl(endpoint,{method:'POST',redirect:'error',signal:controller.signal,headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiKey},body:JSON.stringify(body)});
       if (!response.ok) throw new Error('PROVIDER_FAILED');
@@ -304,12 +325,13 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          return T.executeTool(call.function.name,args,state,now);
+          return T.executeTool(call.function.name,args,state,now,options);
         });
+        if (steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
           if (typeof message.content!=='string' || message.content.length>18000) throw new Error('INVALID_MODEL_OUTPUT');
-          if (message.content.trim()) {
+          if (message.content.trim() && !message.tool_calls.some(call=>['read_tasks','read_notification_status','draft_reminder','draft_reminder_status','draft_calendar_change'].includes(call.function.name))) {
             const prose=T.conversationReply(message.content);
             // Append text after tools so explicit after indexes keep their meaning.
             if (result.kind==='steps') result={...result,steps:[...result.steps,prose]};
@@ -320,6 +342,9 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
         if (typeof message.content!=='string' || message.content.length>18000) throw new Error('INVALID_MODEL_OUTPUT');
         if (!message.content.trim()) throw new Error('EMPTY_MODEL_OUTPUT');
         result=T.conversationReply(message.content);
+      }
+      if (Calendar.unverifiedProse(result,text,options,state,now)) {
+        return tagged(T.clarify('这条回复没有可核对的日历结果，不能据此确认日程已保存。请查看日历或重新描述事项。'),'local','未核实日程回执');
       }
       return T.fitResult(tagged(result,'model'),state,now);
     } catch (_) {

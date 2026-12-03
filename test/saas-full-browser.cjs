@@ -260,16 +260,18 @@ async function run() {
       await publicClick('acknowledge due reminder', '#reminder-slot ' + a('task-ack', id)); assert.ok((await state()).tasks.find(row => row.id === id).ackAt); assert.equal((await state()).tasks.find(row => row.id === id).done, false);
       assert.deepEqual(await totals(page), { earned: 0, spent: 0, available: 0 });
       await env.setClock(env.now() + DAY); await page.reload({ waitUntil: 'load' }); await selectAfterReload(); await reminders();
-      assert.ok(await page.$(a('task-edit', id)), 'Acknowledged overdue task remains reachable next day');
+      assert.equal(await page.$(a('task-edit', id)), null);
+      await click(page, a('calendar-date', day(-1)));
+      assert.ok(await page.$(a('task-edit', id)), 'Acknowledged overdue task remains reachable on its date');
     });
     await Q.check('Important-event advance window and cancellation remain accessible', async () => {
       await reminders();
       await click(page, a('reminder-mode', 'events')); await click(page, a('task-new'));
       await form({ title: '合成近期重要事件', date: day(2), remindDays: 3, time: '', note: '合成活动备注' }); await authorize('create near important event');
       const near = (await state()).tasks.find(row => row.title === '合成近期重要事件').id;
-      await click(page, a('task-new')); await form({ title: '合成远期重要事件', date: day(20), remindDays: 3 }); await authorize('create far important event');
+      await click(page, a('reminder-mode', 'events')); await click(page, a('task-new')); await form({ title: '合成远期重要事件', date: day(20), remindDays: 3 }); await authorize('create far important event');
       const far = (await state()).tasks.find(row => row.title === '合成远期重要事件').id;
-      await click(page, a('reminder-mode', 'near')); await click(page, a('day', '0'));
+      await click(page, a('day', '0'));
       assert.ok(await page.$('[data-region="advance-events"] ' + a('task-edit', near))); assert.equal(await page.$('[data-region="advance-events"] ' + a('task-edit', far)), null);
       await Q.audit(page, 'phone-advance-reminders'); await click(page, a('reminder-mode', 'events')); assert.ok(await page.$(a('task-edit', far)));
       await click(page, a('task-edit', near)); await click(page, a('task-tomorrow', near)); await authorize('move important event tomorrow');

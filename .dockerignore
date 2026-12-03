@@ -8,6 +8,7 @@
 !assistant-service.cjs
 !assistant-chat.cjs
 !assistant-tools.cjs
+!assistant-calendar.cjs
 !assistant.js
 !model.js
 !index.html

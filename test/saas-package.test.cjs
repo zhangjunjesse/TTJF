@@ -55,7 +55,7 @@ test('the deny-by-default Docker context explicitly includes every top-level HTM
 
 test('the runtime package includes the server-only assistant tools and editable prompts', async t => {
   const docker = read('Dockerfile.saas'), rules = read('.dockerignore').split(/\r?\n/);
-  for (const name of ['assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs']) {
+  for (const name of ['assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs', 'assistant-calendar.cjs']) {
     assert.ok(rootCopies.includes(name) && rules.includes('!' + name), name);
   }
   assert.match(docker, /COPY --chown=node:node config\/assistant .\/config\/assistant/);

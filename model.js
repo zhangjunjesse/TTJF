@@ -231,6 +231,18 @@
     return dateKey(date);
   }
   function timestamp(value) { return asDate(value).toISOString(); }
+  function reminderDay(tasks, date, zone) {
+    var key = dateKey(date, zone);
+    var dayStart = calendarKey(key).getTime(), scheduled = [], preparation = [];
+    tasks.forEach(function (task) {
+      if (task.deleted) return;
+      if (task.date === key) scheduled.push(task);
+      else if (task.type === 'event' && !task.done && task.date > key && task.remindDays > 0 &&
+        (calendarKey(task.date).getTime() - dayStart) / 86400000 <= task.remindDays) preparation.push(task);
+    });
+    function byDateTime(a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }
+    return { scheduled: scheduled.sort(byDateTime), preparation: preparation.sort(byDateTime) };
+  }
   function storedTimestamp(value) {
     if (typeof value !== 'string' || !value) { fail('记录时间无效'); }
     return timestamp(value);
@@ -885,9 +897,8 @@
         snoozeUntil: previous ? previous.snoozeUntil : ''
       };
       parseKey(record.date);
-      if (!(previous && previous.date < today && record.date === previous.date && record.type === previous.type)) {
-        if (record.date < today) { fail('不能新建或移动到过去日期'); }
-        if (record.type === 'task' && record.date > addDays(today, 2, zone)) { fail('近期待办只能安排今天、明天或后天'); }
+      if (record.date < today && !(previous && record.date === previous.date && record.type === previous.type)) {
+        fail('不能新建或移动到过去日期');
       }
       if (record.type === 'task') { record.remindDays = 0; }
       if (previous && (record.type !== previous.type || record.date !== previous.date ||
@@ -1118,6 +1129,6 @@
     };
   }
 
-  return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
+  return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
     availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems, petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));
