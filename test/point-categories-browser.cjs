@@ -9,8 +9,9 @@ const reviewCategory = '#parent-form select[name="categoryId"]';
 const chatApply = '[data-assistant-action="apply"]';
 const now = Date.parse('2026-11-29T06:00:00Z');
 let env, page, family;
-const livePoints = scenario === 'live-amount' ? 5 : 3;
-const compoundInstruction = '按阅读模板加' + (scenario === 'live-amount' ? livePoints : '') + '分，这次归为运动，然后查看余额';
+const livePoints = scenario === 'live-guarded' ? 8 : scenario === 'live-amount' ? 5 : 3;
+const compoundInstruction = scenario === 'live-guarded' ? '用阅读模板给孩子加8分，这次归为运动，不修改模板，然后查看余额' :
+  '按阅读模板加' + (scenario === 'live-amount' ? livePoints : '') + '分，这次归为运动，然后查看余额';
 
 function liveService() {
   const settings = require('node:util').parseEnv(require('node:fs').readFileSync(process.argv[2] || '.env.saas.local','utf8'));
@@ -216,6 +217,7 @@ async function liveCompound() {
     await confirm();
     await page.waitForFunction(() => document.querySelector('#family-assistant-panel')?.textContent.includes('现在可用'));
     const after = await stored(), row = after.points.at(-1);
+    assert.deepEqual(after.pointItems,before.pointItems);
     assert.deepEqual([after.points.length,row.itemId,row.categoryId,row.points],[before.points.length+1,template.id,'exercise',livePoints]);
     const balance = M.totals(after).available;
     assert.ok((await page.$eval('#family-assistant-panel',node=>node.textContent)).includes('现在可用 '+balance+' 分'));
@@ -293,7 +295,7 @@ async function matching() {
 }
 
 Q.execute(async () => {
-  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'live-guarded':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
   assert.ok(Object.hasOwn(cases, scenario));
   await setup();
   await cases[scenario]();
