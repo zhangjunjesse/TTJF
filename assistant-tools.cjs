@@ -534,7 +534,7 @@ function numericValues(text) {
   return [...text.matchAll(/(?:积分|分值)\s*(?:为|是|[:：])?\s*([零〇一二两三四五六七八九十百\d]+)|([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分(?!钟))/g)].filter(match => {
     const token=match[1] || match[2], at=match.index+match[0].indexOf(token), before=text.slice(0,at), after=text.slice(at+token.length);
     return !/[.．点]\s*$|(?:[-－]|负)\s*$/.test(before) && !/^\s*[.．点]/.test(after);
-  }).map(match=>numeralValue(match[1] || match[2]));
+  }).map(match=>A.exactAwardPoints(match[1] || match[2]));
 }
 function activeDraft(options) {
   const result = options.draft;
