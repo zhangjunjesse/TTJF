@@ -80,6 +80,18 @@ function proposal(task,state,options,normalize,now) {
 function calendarChange(args,state,now,options,normalize) {
   const chosen=selectedChoice(options);
   if (chosen) args=chosen.args;
+  const [original,target]=(options.text || '').split(moveVerb);
+  if (!chosen && target && args.operation==='move') {
+    const issue=scheduleIssue(withoutDate(target));
+    if (issue) return issue;
+    if (dateToken.test(target)) {
+      let expected;
+      try { expected=dateIn(target,now,options); }
+      catch { return clarify('请核对要改到的日期。'); }
+      if (!expected || args.date!==expected) return clarify('请核对要改到的日期。');
+    }
+  }
+  const period=chosen?null:periodIn(withoutDate(original));
   const prior=priorTask(state,options);
   const shortCorrection=/^(?:改到|改成|改为|调整到|推迟到)/.test(options.text || '');
   const refer=!chosen && !args.sourceDate && args.sourceTime===undefined &&
@@ -93,6 +105,7 @@ function calendarChange(args,state,now,options,normalize) {
   else if (!args.title && !args.sourceDate && !args.sourceTime) return clarify('想改哪条日程？请说原来的日期或事项名称。');
   if (!refer) matches=matches.filter(t=>(!args.title || t.title.includes(args.title)) &&
     (!args.sourceDate || t.date===args.sourceDate) && (args.sourceTime===undefined || t.time===args.sourceTime));
+  if (period) matches=matches.filter(task=>task.time && task.time>=period[0] && task.time<period[1]);
   if (!matches.length) return clarify('在当前家庭日历中找不到对应事项，请核对原日期和事项名称。');
   if (matches.length>1) return choicesFor(matches,args);
   const task=matches[0];
@@ -123,7 +136,16 @@ function selectedDate(options) {
   const dates=rowsOf(lastReply(options)).flatMap(r=>r?.calendarDates || []);
   return dates.length===1?dates[0]:'';
 }
-const dateToken=/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?|\d{1,2}月\d{1,2}[日号]?|大前天|前天|昨天|今天|明天|大后天|后天|明早|明晚|今早|今晚|那天|当天|这天|(?:下下|上上|下|上|本|这)?(?:个)?(?:周|星期)[一二三四五六日天]/;
+const dateToken=/\d{4}[-年]\d{1,2}[-月]\d{1,2}[日号]?|下个?月\s*\d{1,2}[日号]|\d{1,2}月\d{1,2}[日号]?|大前天|前天|昨天|今天|明天|大后天|后天|明早|明晚|今早|今晚|那天|当天|这天|(?:(?:下下|上上|下|上|本|这)(?:一|个)?)?(?:周|星期)[一二三四五六日天]/;
+const moveVerb=/改到|改成|改为|调整到|推迟到|移到/;
+const periods={
+  凌晨:['00:00','06:00'],早上:['05:00','12:00'],上午:['00:00','12:00'],中午:['11:00','14:00'],
+  下午:['12:00','18:00'],傍晚:['17:00','20:00'],晚上:['18:00','24:00']
+};
+const periodPattern=new RegExp(Object.keys(periods).join('|'),'g');
+function periodIn(text) {
+  return periods[text.match(periodPattern)?.[0]];
+}
 function weekOffset(word) {
   const prefix=/^(上上|下下|上|下)/.exec(word);
   return prefix ? {上上:-14,上:-7,下:7,下下:14}[prefix[1]] : 0;
@@ -135,6 +157,11 @@ function dateIn(text,now,options) {
   const today=dayOf(now), date=dateToken.exec(text)?.[0];
   if (!date) return '';
   if (/那天|当天|这天/.test(date)) return selectedDate(options);
+  if (/^下个?月/.test(date)) {
+    const first=new Date(today.slice(0,8)+'01T00:00:00Z');
+    first.setUTCMonth(first.getUTCMonth()+1);
+    return dayOf(first.toISOString().slice(0,8)+date.match(/\d+/)[0].padStart(2,'0'));
+  }
   if (/周|星期/.test(date)) {
     const offset=('一二三四五六日'.indexOf(date.at(-1).replace('天','日'))), monday=addDays(today,-((M.calendarParts(now,ZONE).weekday+6)%7));
     const day=addDays(monday,weekOffset(date)+offset);
@@ -150,9 +177,17 @@ function weekIn(text,now) {
   return {date,endDate:addDays(date,6)};
 }
 function unsupported(text) {
+  if (text.split(moveVerb,3).length>2) return true;
   return /批量|自动排课|重复课表|每(?:天|日|周|星期|个月|月)|隔(?:天|周)|循环(?:提醒|安排)|重复(?:提醒|日程|安排)|(?:全部|所有|都)(?:.*?)(?:改到|移到|取消|删除)/.test(text);
 }
 const singleOnly = () => clarify('目前一次可以整理一条单日事项。请告诉我这一条的日期和内容。');
+function scheduleIssue(schedule) {
+  const times=schedule.match(/\d{1,2}[:：]\d{2}|[零〇一二两三四五六七八九十\d]+[点时]/g) || [];
+  if (dateToken.test(schedule) || times.length>1 || (schedule.match(periodPattern) || []).length>1) return singleOnly();
+  if (/周末|月底|月初|月末|(?:上|下|这|本)个?月|过几天|[几\d一二两三四五六七八九十]+天[前后]|[零〇一二两三四五六七八九十\d]+[日号]/.test(schedule)) {
+    return clarify('请告诉我具体是哪一天，例如“12月5号”。');
+  }
+}
 function localIntent(text,state,now,options) {
   const choice=selectedChoice(options);
   if (choice) return ['draft_calendar_change',choice.args];
@@ -166,15 +201,22 @@ function localIntent(text,state,now,options) {
   }
   const reminder=text.search(/提醒(?:我们|我|孩子)/);
   const operationText=reminder<0?text:text.slice(0,reminder);
-  const move=/改到|改成|改为|调整到|推迟到|移到/.exec(operationText), cancel=/取消|删除/.exec(operationText);
+  const move=moveVerb.exec(operationText), cancel=/取消|删除/.exec(operationText);
   if (move || cancel && (calendar || options.context?.view==='reminders' || state.tasks.some(t=>!t.deleted && text.includes(t.title)))) {
     const original=move?text.slice(0,move.index):text.replace(cancel[0],'');
     const target=move?text.slice(move.index+move[0].length):'';
     const prior=priorTask(state,options);
-    const title=A.stripTime(withoutDate(original)).replace(/^(?:请|帮我|把|将|的|那条|那个|\s)+|[。！!？?]$/g,'').trim();
     if (move && !calendar && !prior && !state.tasks.some(t=>!t.deleted && text.includes(t.title))) return null;
-    const date=dateIn(target,now,options), sourceDate=dateIn(original,now,options), sourceTime=A.clock(withoutDate(original));
-    let time=A.clock(withoutDate(target));
+    if (move && cancel) return singleOnly();
+    const source=withoutDate(original), destination=withoutDate(target);
+    const issue=scheduleIssue(source) || scheduleIssue(destination);
+    if (issue) return issue;
+    const title=A.stripTime(source).replace(/^(?:请|帮我|把|将|的|那条|那个|\s)+|[。！!？?]$/g,'').trim();
+    const date=dateIn(target,now,options), sourceDate=dateIn(original,now,options), sourceTime=A.clock(source);
+    let time=A.clock(destination);
+    if (move && (A.stripTime(destination).replace(/全天|[，,。！!？?\s]/g,'') || (periodIn(destination) && !time))) {
+      return clarify('请明确改到哪一天、几点或全天。');
+    }
     if (time===null || sourceTime===null) return clarify('请核对日程的日期和时间。');
     if (time && prior && !original && !/午|晚|凌晨|早|[:：]/.test(target) && prior.time>='12:00' && +time.slice(0,2)<12) time=String(+time.slice(0,2)+12)+time.slice(2);
     return ['draft_calendar_change',{operation:move?'move':'cancel',...(title?{title}:{}),...(sourceDate?{sourceDate}:{}),...(sourceTime?{sourceTime}:{}),
@@ -185,8 +227,9 @@ function localIntent(text,state,now,options) {
   if (!/(?:提醒(?:我|我们|孩子)?|帮我记|记一下|加个|加一个|开家长会)/.test(text) || /完成|知道了|稍后|恢复|积分|加.{0,4}分|设置通知|系统通知/.test(text)) return null;
   const ahead=/提前\s*([\d零〇一二两三四五六七八九十]+)\s*天(?:准备|提醒)?/.exec(text);
   const schedule=withoutDate(ahead?text.replace(ahead[0],''):text);
-  if (dateToken.test(schedule) || /提醒.*提醒/.test(schedule) ||
-      (schedule.match(/\d{1,2}[:：]\d{2}|[零〇一二两三四五六七八九十\d]+[点时]/g) || []).length>1) return singleOnly();
+  const issue=scheduleIssue(schedule);
+  if (issue) return issue;
+  if (/提醒.*提醒/.test(schedule)) return singleOnly();
   const date=dateIn(text,now,options) || (!/那天|当天|这天|下个?月|月底|过几天/.test(text) && selectedDate(options)), time=A.clock(schedule);
   if (!date || time===null) return clarify('请告诉我这条事项的具体日期'+(time===null?'和时间':'')+'。');
   const remindDays=ahead?A.num(ahead[1]):0;

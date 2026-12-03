@@ -1072,20 +1072,21 @@ test('calendar keeps cancellation inside a reminder title and asks about multipl
 });
 
 test('calendar cancellations and moves respect the original time of day even without a clock',async()=>{
-  const clock=new Date('2026-12-03T10:00:00+08:00'), state=M.createSeed(clock);
+  const clock=new Date('2026-12-03T10:00:00+08:00');
+  let state=M.createSeed(clock);
   state.tasks=[];
   for (const [id,time] of [['am','09:00'],['pm','19:30'],['all','']]) {
-    state.tasks.push({id,title:'郊游',type:'task',date:'2026-12-04',time,done:false,deleted:false});
+    state=M.apply(state,{id,type:'task.save',task:{title:'郊游',date:'2026-12-04',time}},clock,T.ZONE);
   }
   const options={context:{view:'reminders'}};
   for (const service of [local(),tools([['draft_calendar_change',{operation:'cancel',sourceDate:'2026-12-04',title:'郊游'}]])]) {
     for (const text of ['取消明晚的郊游','把明天晚上的郊游取消']) {
-      assert.deepEqual((await service.chat(text,state,clock,options)).action,{type:'task.delete',payload:{taskId:'pm'}},text);
+      assert.deepEqual((await service.chat(text,state,clock,options)).action,{type:'task.delete',payload:{taskId:'task-pm'}},text);
     }
     assert.equal((await service.chat('取消明天下午的郊游',state,clock,options)).kind,'clarify');
   }
   const moved=await local().chat('把明早的郊游改到后天下午三点',state,clock,options);
-  assert.equal(moved.action.payload.task.id,'am');
+  assert.equal(moved.action.payload.task.id,'task-am');
   assert.equal(moved.action.payload.task.time,'15:00');
 });
 
@@ -1101,4 +1102,8 @@ test('calendar never silently drops unclear dates or additional destination time
   const next=await service.chat('把郊游改到下个月5号下午四点',state,clock,options);
   assert.equal(next.action.payload.task.date,'2027-01-05');
   assert.equal(next.action.payload.task.time,'16:00');
+  const partial=tools([['draft_calendar_change',{operation:'move',title:'郊游',time:'16:00'}]]);
+  for (const text of ['把郊游改到下个月5号下午四点','把郊游改到后天上午十点，画画课改到大后天下午三点']) {
+    assert.equal((await partial.chat(text,state,clock,options)).kind,'clarify',text);
+  }
 });
