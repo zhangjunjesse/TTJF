@@ -27,9 +27,9 @@ function tools(calls,inspect) {
 }
 function types(result) { return (result.kind==='steps'?result.steps:[result]).filter(row=>row.kind==='action').map(row=>row.action.type); }
 
-test('config: system prompts and 24 public tool contracts are readable and server-bounded',()=>{
+test('config: system prompts and 26 public tool contracts are readable and server-bounded',()=>{
   for (const name of ['system.md','legacy-system.md','point-item-create-system.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
-  const definitions=T.toolDefinitions(); assert.equal(definitions.length,24);
+  const definitions=T.toolDefinitions(); assert.equal(definitions.length,26);
   for (const tool of definitions) { assert.equal(tool.type,'function'); assert.ok(tool.function.description); assert.equal(tool.function.parameters.additionalProperties,false); }
   assert.equal(T.validateCall('__proto__',{}),false);
   assert.equal(T.validateCall('read_balance',{grant:'fake'}),false);
@@ -273,7 +273,7 @@ test('model: trusted tool calls read minimized state and keep bounded history as
     calls++; const input=JSON.parse(body.messages[1].content);
     assert.equal(input.context.familyDay,'2026-11-22'); assert.equal(input.messages.length,3); assert.equal(input.messages[0].text,'我想查看积分');
     assert.match(input.messages[1].text,/密码.*解释密码管理/); assert.equal(input.messages[2].role,'assistant'); assert.equal(input.messages[2].text,'FABRICATED_ANSWER');
-    assert.equal(body.tools.length,24); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
+    assert.equal(body.tools.length,26); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
     assert.doesNotMatch(options.body,/data:image/);
   });
   const result=await service.chat('积分余额',state,now,{messages:[{role:'user',text:'我想查看积分'},{role:'user',text:'密码 CREDENTIAL_SENTINEL，解释密码管理'},{role:'assistant',text:'FABRICATED_ANSWER',result:{answer:'999999分'}}]});
@@ -967,4 +967,81 @@ test('model: truncated provider replies fail without a candidate and allow the s
     assert.equal(calls,2); assert.equal(retried.kind,'action'); assert.equal(retried.action.type,'points.add'); assert.equal(retried.action.payload.points,5); assert.equal(retried.source,'model');
     assert.equal(JSON.stringify(state),before); assert.equal(JSON.stringify(draft),snapshot);
   }
+});
+
+test('calendar: weekly queries link every day and separate scheduled, completed and preparation entries',async()=>{
+  const clock=new Date('2026-12-06T15:30:00Z'); // Shanghai Sunday evening
+  let state=M.createSeed(clock); state.tasks=[];
+  for (const [id,task] of [
+    ['monday',{title:'交作业',date:'2026-12-07',time:'09:00'}],
+    ['friday',{title:'带水杯',date:'2026-12-11',time:''}],
+    ['prep',{title:'合唱',type:'event',date:'2026-12-14',remindDays:4}]
+  ]) state=M.apply(state,{id,type:'task.save',task},clock,T.ZONE);
+  const result=await local().chat('下周有什么事？',state,clock);
+  assert.deepEqual(result.calendarDates,Array.from({length:7},(_,i)=>M.addDays('2026-12-07',i,T.ZONE)));
+  assert.deepEqual(result.data.rows.map(row=>row.title),['交作业','带水杯']);
+  assert.deepEqual(result.data.preparation.map(row=>row.title),['合唱']);
+  assert.ok(result.answer.indexOf('提前准备')<result.answer.indexOf('合唱'));
+  assert.equal(T.executeTool('read_tasks',{date:'2026-12-07',endDate:'2027-06-01'},state,clock).kind,'clarify');
+});
+
+test('calendar: oral single-day and combined requests preserve selected date, explicit dates and manual notifications',async()=>{
+  const clock=new Date('2026-12-02T10:00:00+08:00'),state=M.createSeed(clock);
+  const context={view:'reminders',selectedDate:'2026-12-18',notificationStatus:'disabled'};
+  const options={context,messages:[{role:'assistant',result:{kind:'answer',calendarDates:['2026-12-04']}}]};
+  const service=local();
+  const allDay=await service.chat('下周三提醒我带水杯。',state,clock,options);
+  const notifications=await service.chat('本机通知开了吗？',state,clock,options);
+  assert.equal(notifications.kind,'answer'); assert.match(notifications.answer,/尚未开启/);
+  const enabled=await tools([['read_notification_status',{}]]).chat('本机通知开了吗？',state,clock,{context:{...context,notificationStatus:'enabled'}});
+  assert.match(enabled.answer,/已开启/); assert.equal(enabled.kind,'answer');
+  assert.deepEqual(allDay.action.payload.task,{date:'2026-12-09',time:'',type:'task',title:'带水杯'});
+  assert.match(allDay.summary,/仅加入当天清单/);
+  const selected=await service.chat('那天下午三点开家长会。',state,clock,options);
+  assert.equal(selected.action.payload.task.date,'2026-12-18'); assert.match(selected.summary,/「设置」手动开启/);
+  const explicit=await service.chat('明天下午三点开家长会。',state,clock,options);
+  assert.equal(explicit.action.payload.task.date,'2026-12-03');
+  const combined=await service.chat('看看下周五有什么安排，再帮我记一下下午三点去学校开家长会。',state,clock,options);
+  assert.deepEqual(combined.steps[0].calendarDates,['2026-12-11']);
+  assert.deepEqual(combined.steps[1].action.payload.task,{type:'task',date:'2026-12-11',time:'15:00',title:'去学校开家长会'});
+  for (const text of ['每周三提醒我带水杯。','把所有日程都改到下周一。','自动排课','下周一提醒我买水，另外下周五提醒我买书']) {
+    assert.equal((await service.chat(text,state,clock,options)).kind,'clarify',text);
+  }
+});
+
+test('calendar: ambiguous changes retain the original target, default fields and the selected actionable choice',async()=>{
+  const clock=new Date('2026-12-02T10:00:00+08:00'); let state=M.createSeed(clock);
+  for (const [id,time] of [['first','09:00'],['second','15:30']]) state=M.apply(state,{id,type:'task.save',task:{title:'郊游',date:'2026-12-04',time,note:'带上水杯',type:'event',remindDays:2}},clock,T.ZONE);
+  const service=local(),options={context:{view:'reminders',selectedDate:'2026-12-11'}};
+  const text='把周五的郊游改到下周一。',request={operation:'move',sourceDate:'2026-12-04',title:'郊游',date:'2026-12-07'};
+  for (const interpreter of [service,tools([['draft_calendar_change',request]])]) {
+    const choices=await interpreter.chat(text,state,clock,options);
+    assert.equal(choices.kind,'clarify'); assert.equal(choices.choices.length,2);
+    const turn={...options,messages:[{role:'assistant',result:choices}]};
+    const second=await interpreter.chat(choices.choices[1].reply,state,clock,turn);
+    assert.deepEqual(second.action.payload.task,{id:'task-second',type:'event',title:'郊游',date:'2026-12-07',time:'15:30',note:'带上水杯',remindDays:2});
+    assert.match(second.summary,/2026-12-04 15:30 → 2026-12-07 15:30/);
+    const removed=M.apply(state,{id:'delete',type:'task.delete',taskId:'task-second'},clock,T.ZONE);
+    assert.equal((await interpreter.chat(choices.choices[1].reply,removed,clock,turn)).kind,'clarify');
+  }
+  const cancel=await service.chat('取消周五的郊游',state,clock,options);
+  const choice=await service.chat(cancel.choices[0].reply,state,clock,{...options,messages:[{role:'assistant',result:cancel}]});
+  assert.deepEqual(choice.action,{type:'task.delete',payload:{taskId:'task-first'}});
+});
+
+test('calendar: provider prose cannot confirm an uncommitted calendar write',async()=>{
+  const context={view:'reminders',selectedDate:'2026-11-26',notificationStatus:'unknown'};
+  for (const service of [
+    natural('已经帮你把家长会改到四点了。'),
+    natural('好啦，搞定。'),
+    tools([['respond_conversation',{message:'家长会取消成功。'}]]),
+    tools([['ask_clarification',{question:'已添加家长会，还需要其他帮助吗？'}]])
+  ]) {
+    const result=await service.chat('改到四点。',seed(),now,{context});
+    assert.equal(result.kind,'clarify'); assert.match(result.question,/没有可核对的日历结果/);
+    assert.equal(result.source,'local'); assert.deepEqual(types(result),[]);
+  }
+  const draft=await local().chat('下周五提醒我学校开放日，提前三天提醒。',seed(),now,{context});
+  assert.equal(draft.action.payload.task.type,'event'); assert.equal(draft.action.payload.task.remindDays,3);
+  assert.equal(draft.action.payload.task.title,'学校开放日');
 });

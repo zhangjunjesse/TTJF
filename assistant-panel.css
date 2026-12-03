@@ -346,3 +346,10 @@
   .assistant-recording-text { color: CanvasText; }
 }
 @media (prefers-reduced-motion: reduce) { .assistant-panel button { transition: none; } }
+.assistant-calendar-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-top: .5rem;
+}
+.assistant-calendar-links .assistant-button { min-height: 48px; }

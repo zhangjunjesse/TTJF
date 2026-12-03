@@ -33,6 +33,33 @@ async function fixture(t) {
 // Fixture clock starts at 22:30 Shanghai.
 const task = { id: 'reading', title: '开始读书', date: '2026-11-16', time: '22:31' };
 
+test('a protected reschedule delivers once at the new time and a protected cancellation stays silent', async t => {
+  const f = await fixture(t);
+  await H.setup(f, f.owner);
+  await f.addDevice('calendar');
+  let revision = 2;
+  async function change(action) {
+    const grant = await H.grant(f, f.owner, action, revision);
+    const response = await H.request(f.server, 'POST', '/api/action', { action, revision, grant }, f.owner);
+    assert.equal(response.status, 200, response.body.code);
+    revision = response.body.revision;
+  }
+  const meeting = { title: '家长会', date: '2026-11-20', time: '15:00' };
+  await change({ id: 'create-meeting', type: 'task.save', task: meeting });
+  await change({ id: 'move-meeting', type: 'task.save', task: { id: 'task-create-meeting', time: '16:00' } });
+  await change({ id: 'create-cancelled', type: 'task.save', task: meeting });
+  await change({ id: 'cancel-meeting', type: 'task.delete', taskId: 'task-create-cancelled' });
+  const sent = [];
+  const worker = f.service(async (_, payload) => sent.push(payload));
+  f.clock.value = Date.parse('2026-11-20T15:00:00+08:00');
+  await worker.tick();
+  assert.deepEqual(sent, []);
+  f.clock.value += 3600000;
+  await worker.tick();
+  await worker.tick();
+  assert.deepEqual(sent.map(p => [p.taskId, p.dueAt]), [['task-create-meeting', '2026-11-20T08:00:00.000Z']]);
+});
+
 test('due Shanghai reminders reach each enrolled device once, including across restarts and concurrent ticks', async t => {
   const f = await fixture(t);
   await f.addDevice('phone');

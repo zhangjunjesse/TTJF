@@ -35,7 +35,8 @@ function verifyCalendar() {
   assert.equal(state.requests[0].createdAt,now);
   act({id:'today-task',type:'task.save',task:{title:'今日日程',type:'task',date:'2026-11-21',time:'00:04'}});
   act({id:'last-task',type:'task.save',task:{title:'后日日程',type:'task',date:'2026-11-23'}});
-  assert.throws(() => act({id:'far-task',type:'task.save',task:{title:'越界',type:'task',date:'2026-11-24'}}), /今天、明天或后天/);
+  act({id:'far-task',type:'task.save',task:{title:'下周安排',type:'task',date:'2026-11-27'}});
+  assert.equal(state.tasks.at(-1).date, '2026-11-27');
   assert.throws(() => act({id:'old-task',type:'task.save',task:{title:'昨天',type:'task',date:'2026-11-20'}}), /过去日期/);
   act({id:'snooze-task',type:'task.snooze',taskId:'task-today-task',minutes:10});
   assert.equal(state.tasks[0].snoozeUntil,'2026-11-20T16:15:00.000Z','snooze remains elapsed UTC duration');

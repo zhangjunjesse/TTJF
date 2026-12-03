@@ -801,3 +801,45 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal(final.messages.length, 2); assert.equal(final.draft.result.action.payload.points, 7);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
+
+test('calendar chat binds a parent-edited schedule to the committed task and edits that same record on a later turn',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-move@example.test'));
+  await H.setup(f,owner,'math');
+  const initial=(await read(f,owner)).body, context={view:'reminders',selectedDate:'2026-11-27',notificationStatus:'disabled'};
+  const ask=text=>turn(f,owner,initial.generation,text,crypto.randomUUID(),context);
+  const calendar=await ask('下周五有什么安排？');
+  assert.equal(calendar.status,200); assert.deepEqual(calendar.body.messages.at(-1).result.calendarDates,['2026-11-27']);
+  const response=await ask('那天下午三点加个家长会。');
+  const body=command(response.body.draft);
+  const state=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state;
+  assert.equal((await state()).tasks.length,0);
+  body.action.task.title='幼儿园家长会'; // The parent refined the title while reviewing the form.
+  const save=async body=>H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner);
+  assert.equal((await H.request(f.server,'POST','/api/action',body,owner)).status,403);
+  assert.equal((await save(body)).status,200);
+  const created=(await state()).tasks[0];
+  assert.equal(created.time,'15:00');
+  const history=(await read(f,owner)).body.messages.at(-1);
+  assert.equal(history.committed,true); assert.match(history.result.summary,/幼儿园家长会/);
+  const move=await ask('改到四点。');
+  const update=command(move.body.draft);
+  assert.equal(update.action.task.id,created.id); assert.equal(update.action.task.title,created.title);
+  assert.equal(update.action.task.time,'16:00'); assert.equal(update.action.task.date,'2026-11-27');
+  const changedTarget={...update,action:{...update.action,task:{...update.action.task,id:'another-task'}}};
+  assert.equal((await H.request(f.server,'POST','/api/parent/challenge',changedTarget,owner)).status,409);
+  assert.equal((await state()).tasks[0].time,'15:00');
+  assert.equal((await save(update)).status,200);
+  const replay=await H.request(f.server,'POST','/api/action',update,owner); assert.equal(replay.status,200);
+  const persisted=(await state()).tasks; assert.equal(persisted.length,1);
+  assert.equal(persisted[0].id,created.id); assert.equal(persisted[0].time,'16:00');
+  const cancel=command((await ask('取消幼儿园家长会。')).body.draft);
+  assert.equal(cancel.action.type,'task.delete'); assert.equal(cancel.action.taskId,created.id);
+  assert.equal((await state()).tasks[0].deleted,false);
+  assert.equal((await save(cancel)).status,200);
+  assert.equal((await state()).tasks[0].deleted,true);
+  const receipt=(await read(f,owner)).body.messages.at(-1);
+  assert.equal(receipt.committed,true); assert.equal(receipt.result.title,'已取消日程');
+  assert.equal(receipt.result.receipt.record.id,created.id); assert.match(receipt.result.summary,/16:00.*幼儿园家长会/);
+});

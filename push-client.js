@@ -7,9 +7,9 @@
   function active(ctx) {
     return current === ctx && session.current(ctx.scope) && session.ready();
   }
-  function show(ctx, note, action) {
+  function show(ctx, note, action, notificationStatus) {
     if (!active(ctx)) return;
-    ctx.status = { note: note, action: action || '' };
+    ctx.status = { note: note, action: action || '', notificationStatus: notificationStatus || 'unavailable' };
     ctx.refresh();
   }
   function api(ctx, method, path, data) {
@@ -31,14 +31,14 @@
     return '';
   }
   function off(ctx) {
-    show(ctx, '开启后，本机改为接收这个家庭的提醒。锁屏可能显示事项标题。', '开启');
+    show(ctx, '开启后，本机改为接收这个家庭的提醒。锁屏可能显示事项标题。', '开启', 'disabled');
   }
   function on(ctx) {
-    show(ctx, '已为当前家庭开启。锁屏可能显示事项标题，重新登录后需再开启。', '关闭');
+    show(ctx, '已为当前家庭开启。锁屏可能显示事项标题，重新登录后需再开启。', '关闭', 'enabled');
   }
   function failed(ctx) {
     var limit = deviceLimit();
-    show(ctx, limit || '未能确认通知状态，请重试', limit ? '' : '重试');
+    show(ctx, limit || '未能确认通知状态，请重试', limit ? '' : '重试', limit ? 'unavailable' : 'unknown');
   }
   function needsNewKey(subscription, key) {
     var stored = subscription && subscription.options && subscription.options.applicationServerKey;
@@ -69,7 +69,7 @@
     var ctx = current;
     if (!ctx || !active(ctx) || !ctx.status.action) return;
     var action = ctx.status.action;
-    show(ctx, '正在处理…');
+    show(ctx, '正在处理…', '', 'unknown');
     try {
       if (action === '重试') return await load(ctx);
       if (action === '关闭') {
@@ -98,7 +98,7 @@
     reset: function () { current = null; },
     status: function (refresh) {
       if (!current || !active(current)) {
-        current = { scope: session.capture(), status: { note: '正在检查通知状态…', action: '' }, refresh: refresh };
+        current = { scope: session.capture(), status: { note: '正在检查通知状态…', action: '', notificationStatus: 'unknown' }, refresh: refresh };
         Promise.resolve(current).then(load);
       }
       return current.status;

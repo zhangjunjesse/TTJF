@@ -9,7 +9,7 @@ const MAX_RESULT_BYTES = 20000;
 // Model output stays at 20KB. A confirmed step may add up to 2000 characters
 // of parent-entered notes/reasons, whose JSON encoding can use six bytes each.
 const MAX_RECEIPT_BYTES = 16000;
-const ACTION_TYPES = new Set(['points.add', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.ack', 'task.snooze',
+const ACTION_TYPES = new Set(['points.add', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.delete', 'task.ack', 'task.snooze',
   'reward.save', 'reward.redeem', 'redemption.request', 'redemption.cancel', 'redemption.approve', 'settings.update']);
 const response = (body, status = 200) => ({ status, body });
 const failure = (status, code, error, extra) => response({ code, error, ...extra }, status);
@@ -51,7 +51,7 @@ function configurationReceipt(action, state, before) {
   const type = action.type, save = {
     'pointItem.save': ['pointItems', 'item', 'item-', '已保存常用行为'],
     'reward.save': ['rewards', 'reward', 'reward-', '已保存礼品'],
-    'task.save': ['tasks', 'task', 'task-', '已保存提醒']
+    'task.save': ['tasks', 'task', 'task-', action.task?.id ? '已改期' : '已添加日程']
   }[type];
   if (save) {
     const [list, field, prefix, title] = save, record = recordOf(state[list], action[field].id || prefix + action.id);
@@ -65,6 +65,11 @@ function configurationReceipt(action, state, before) {
     const status = type === 'task.toggle' ? record.done ? '已完成' : '已恢复未完成' : type === 'task.ack' ? '已确认提醒' : '十分钟后提醒';
     return { record: pick(record, ['id', 'title', 'date', 'time', 'done', 'ackAt', 'snoozeUntil']), payload: { taskId: record.id, ...(type === 'task.snooze' ? { minutes: 10 } : {}) },
       title: '已更新提醒', summary: record.title + ' · ' + status };
+  }
+  if (type === 'task.delete') {
+    const record = recordOf(state.tasks, action.taskId);
+    return { record: pick(record, ['id', 'title', 'date', 'time']), payload: { taskId: record.id },
+      title: '已取消日程', summary: record.date + ' ' + (record.time || '全天') + ' · ' + record.title };
   }
   if (type === 'pointItem.delete') {
     const record = recordOf(before.pointItems, action.itemId);
@@ -123,14 +128,19 @@ function receiptRecovery(state) {
 function contextOf(value) {
   if (value === undefined) return 'general';
   if (typeof value === 'string' && value.length <= 80) return value;
-  if (!plain(value) || Object.keys(value).some(key => !['view', 'form', 'targetId'].includes(key))) {
+  if (!plain(value) || Object.keys(value).some(key => !['view', 'form', 'targetId', 'selectedDate', 'notificationStatus'].includes(key))) {
     S.fail(400, 'VALIDATION_ERROR', '助手情境无效');
   }
   const context = {};
-  for (const key of ['view', 'form', 'targetId']) {
+  for (const key of ['view', 'form', 'targetId', 'selectedDate', 'notificationStatus']) {
     if (!S.own(value, key)) continue;
     if (typeof value[key] !== 'string' || value[key].length > (key === 'targetId' ? 200 : 80) ||
         (key === 'targetId' && value[key] && !S.ID.test(value[key]))) S.fail(400, 'VALIDATION_ERROR', '助手情境无效');
+    if (key === 'selectedDate') {
+      try { if (!/^\d{4}-\d{2}-\d{2}$/.test(value[key])) throw new Error(); M.dateKey(value[key], 'Asia/Shanghai'); }
+      catch (_) { S.fail(400, 'VALIDATION_ERROR', '日历选中日期无效'); }
+    }
+    if (key === 'notificationStatus' && !['enabled','disabled','unavailable','unknown'].includes(value[key])) S.fail(400, 'VALIDATION_ERROR', '通知状态无效');
     context[key] = value[key];
   }
   return context;
@@ -406,6 +416,10 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
     if (replay && entry.status === 'committed') return { chat, turnId, entry };
     if (!chat.draft || chat.draft.turnId !== turnId || entry.status !== 'pending' ||
         chat.draft.sourceRevision !== family.revision || body.revision !== family.revision || chat.draft.familyDay !== familyDay(at())) return fail();
+    const original = chat.draft.result.kind === 'steps' ? chat.draft.result.steps[entry.index] : chat.draft.result;
+    const payload = original.action?.payload;
+    if (entry.type === 'task.save' && original.calendarProposal && (body.action.task?.id || '') !== (payload?.task?.id || '')) return fail();
+    if (entry.type === 'task.delete' && body.action.taskId !== payload?.taskId) return fail();
     return { chat, turnId, entry, action: body.action, before: family.state };
   }
   async function prepareResume(client, who, family, body, { replay = false, revision } = {}) {
@@ -441,7 +455,9 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
   async function committed(client, who, family, binding, revision) {
     if (!binding) return;
     const { chat, turnId } = binding;
-    const actions = chat.draft.actions.map(item => item.actionId === binding.entry.actionId ? { ...item, status: 'committed' } : item);
+    const savedTaskId = binding.action.type === 'task.save' && (binding.action.task.id || 'task-' + binding.action.id);
+    const actions = chat.draft.actions.map(item => item.actionId === binding.entry.actionId
+      ? { ...item, status: 'committed', ...(savedTaskId ? { savedTaskId } : {}) } : item);
     const original = receiptRecovery(family.state)(chat.draft.result, chat.draft.actions);
     const rows = original.kind === 'steps' ? original.steps : [original];
     const updatedRows = rows.map((row, index) => index === binding.entry.index ? committedCard(row, binding.action, family.state, binding.before, revision) : row);
