@@ -1128,11 +1128,16 @@ test('calendar needs a resolved day even when only one task matches the name',as
 test('calendar consumes the complete relative month and year across year boundaries',async()=>{
   const clock=new Date('2026-11-16T09:00:00+08:00'), service=local(), state=M.createSeed(clock);
   const options={context:{view:'reminders',selectedDate:'2026-11-20'}};
-  for (const [when,date] of [['下下个月5号','2027-01-05'],['明年12月20日','2027-12-20'],['后年2月29日','2028-02-29']]) {
+  for (const [when,date] of [['下下个月5号','2027-01-05'],['明年12月20日','2027-12-20'],['后年2月29日','2028-02-29'],['大后年12月20日','2029-12-20'],['2027年12月20日','2027-12-20']]) {
     const reply=await service.chat(when+'提醒我交费',state,clock,options);
     assert.deepEqual(reply.action?.payload.task,{title:'交费',type:'task',time:'',date},when);
     assert.equal((await service.chat(when+'有什么安排',state,clock,options)).query.date,date);
   }
+  const wrongYear=tools([['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate:'2028-12-20'}]]);
+  const saved=M.apply(state,{id:'outing',type:'task.save',task:{title:'郊游',date:'2028-12-20'}},clock,T.ZONE);
+  assert.equal((await wrongYear.chat('取消大后年12月20日的郊游',saved,clock,options)).kind,'clarify');
+  const report=await service.chat('明天提醒我提交今年的报告',state,clock,options);
+  assert.equal(report.action?.payload.task.title,'提交今年的报告');
   for (const when of ['下下下个月5号','明年2月29日','明年下个月5号']) {
     assert.equal((await service.chat(when+'提醒我带水',state,clock,options)).kind,'clarify',when);
   }
@@ -1145,7 +1150,7 @@ test('calendar asks which day midnight belongs to and keeps noon distinct',async
   for (const client of [service,tools([['draft_calendar_change',{operation:'move',title:'画画课',date:'2026-11-18',time:'12:00'}]])]) {
     assert.equal((await client.chat(text,state,clock,{})).kind,'clarify');
   }
-  for (const when of ['今晚12:00','明晚十二点半','后天晚上12点']) {
+  for (const when of ['今晚12:00','明晚十二点半','后天晚上12点','明晚00:00','后天晚上零点']) {
     assert.equal((await service.chat(when+'提醒我交费',state,clock,{})).kind,'clarify',when);
   }
   assert.equal((await service.chat('明天中午十二点提醒我交费',state,clock,{})).action.payload.task.time,'12:00');
