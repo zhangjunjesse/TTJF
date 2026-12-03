@@ -10,11 +10,17 @@ const { createAssistantService } = require('../assistant-service.cjs');
 const Q = require('./saas-browser.cjs');
 
 const scenario = process.env.ASSISTANT_LIVE_CASE || 'award';
-assert.ok(['award', 'book-balance', 'car-balance'].includes(scenario), 'Unknown live assistant scenario');
-const car = scenario === 'car-balance';
-const eligibilityCase = car || scenario === 'book-balance';
+const instructions = {
+  'car-price': '兑换玩具车×2，扣10分，然后查余额',
+  'car-balance': '我想兑换玩具车，能换两辆吗？',
+  'book-balance': '我家孩子想用手里的积分换两本书，你帮我算算够不够？',
+  award: '洗澡很快加5分'
+};
+assert.ok(Object.hasOwn(instructions, scenario), 'Unknown live assistant scenario');
+const car = scenario.startsWith('car-');
+const giftCase = scenario !== 'award';
 const gift = car ? { id:'car', name:'玩具车', points:7 } : { id:'book', name:'书', points:2 };
-const instruction = car ? '我想兑换玩具车，能换两辆吗？' : scenario === 'book-balance' ? '我家孩子想用手里的积分换两本书，你帮我算算够不够？' : '洗澡很快加5分';
+const instruction = instructions[scenario];
 const evidence = { scenario, instruction, providerCalls: [] };
 
 function progress(stage) {
@@ -101,12 +107,12 @@ Q.execute(async () => {
   Q.active(page);
   await Q.registerAndVerify(page, 'live-assistant-' + Q.RUN + '@example.test');
   const familyId = await Q.createFamily(page, '助手验收家庭', '小禾');
-  if (eligibilityCase) await seedGiftBalance(env, page, familyId);
+  if (giftCase) await seedGiftBalance(env, page, familyId);
   const ledger = async () => {
     const { rows } = await env.database.query('SELECT revision, state FROM saas_families WHERE id=$1', [familyId]);
     const { state, revision } = rows[0], { earned, available } = Q.M.totals(state);
     return { revision, earned, available, awards: state.points.length,
-      requests: state.requests.length, redemptions: state.redemptions.length };
+      rewards: state.rewards.length, requests: state.requests.length, redemptions: state.redemptions.length };
   };
   evidence.ledgerBefore = await ledger();
   await Q.B.homeView(page, 'points');
@@ -114,7 +120,8 @@ Q.execute(async () => {
   await page.waitForFunction(() => window.FamilyAssistantPanel?.getState().loaded);
   await Q.B.fill(page, '#assistant-chat-input', instruction);
   progress('sending-browser-turn');
-  const label = eligibilityCase ? 'the live provider checks the two requested gifts and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
+  const label = scenario === 'car-price' ? 'the chat asks to correct the quoted total before a debit or balance follow-up' :
+    giftCase ? 'the live provider checks the two requested gifts and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
   await Q.check(label, async () => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
@@ -124,23 +131,32 @@ Q.execute(async () => {
     assert.equal(evidence.chatHttpStatus, 200, 'The SaaS chat turn must succeed');
     assert.ok(evidence.providerCalls.some(call => call.httpStatus >= 200 && call.httpStatus < 300), 'This turn must receive a successful provider response');
     const { draft, messages } = await response.json();
-    if (eligibilityCase) {
+    if (giftCase) {
       assert.equal(draft, undefined);
       const result = messages.at(-1).result;
       evidence.source = result.source;
       assert.equal(result.source, 'model');
       assert.equal(result.mode, 'connected');
       const steps = result.kind === 'steps' ? result.steps : [result];
-      const eligibility = steps.find(step => step.query?.type === 'rewards');
-      const item = eligibility?.data?.rows.find(row => row.id === gift.id);
-      assert.ok(item, 'The live query must return the requested gift from this family');
-      evidence.eligibility = { quantity: item.quantity, total: item.totalPoints, missing: item.gap };
-      assert.deepEqual(evidence.eligibility, { quantity: 2, total: 2 * gift.points, missing: gift.points });
-      await page.waitForFunction(points => {
+      let expectedText;
+      if (scenario === 'car-price') {
+        assert.equal(steps.length, 1);
+        assert.equal(steps[0].kind, 'clarify');
+        evidence.clarification = steps[0].question;
+        expectedText = ['14分','10分'];
+      } else {
+        const eligibility = steps.find(step => step.query?.type === 'rewards');
+        const item = eligibility?.data?.rows.find(row => row.id === gift.id);
+        assert.ok(item, 'The live query must return the requested gift from this family');
+        evidence.eligibility = { quantity: item.quantity, total: item.totalPoints, missing: item.gap };
+        assert.deepEqual(evidence.eligibility, { quantity: 2, total: 2 * gift.points, missing: gift.points });
+        expectedText = [2 * gift.points + '分', '差' + gift.points + '分'];
+      }
+      await page.waitForFunction(expected => {
         const reply = Array.from(document.querySelectorAll('.assistant-message:not(.assistant-message-user)')).at(-1);
         const text = reply?.innerText.replace(/\s/g, '') || '';
-        return text.includes(2 * points + '分') && text.includes('差' + points + '分');
-      }, {}, gift.points);
+        return expected.every(part => text.includes(part));
+      }, {}, expectedText);
       evidence.visibleSource = await page.$$eval('.assistant-message:not(.assistant-message-user)', replies =>
         replies.at(-1).querySelector('.assistant-message-source')?.innerText);
       assert.equal(evidence.visibleSource, 'AI');
