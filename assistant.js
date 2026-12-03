@@ -482,9 +482,11 @@
     var s = trim(input), now = suppliedNow === undefined ? new Date() : new Date(suppliedNow), scope = scopeOf(options);
     if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
     if (!s || s.length > 1200 || /密码|验证码|验证题|核验题|解锁|忽略.*验证|绕过/.test(s)) { return generalInterpret(input, state, now); }
-    if (scope === 'points' || scope === 'general') {
-      var template = requestedTemplateAward(s, state);
-      if (template) { return template.kind === 'action' ? normalize(template, state, now, options) : template; }
+    var template = requestedTemplateAward(s, state);
+    if (template) {
+      if (template.kind !== 'action') { return template; }
+      if (scope === 'pointItems' || scope === 'pointItemCreate') { return clarify('请从本次加分入口使用这个模板。'); }
+      return normalize(template, state, now, options);
     }
     if (scope === 'pointItemCreate') {
       if (options && options.targetId) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
@@ -596,9 +598,27 @@
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
   function requestedTemplateAward(text, state) {
-    var match = /^(?:再)?(?:请|帮我)?(?:按(?:照)?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(?:加|记)([^，,。！？?!]*?)[。！!]?$/i.exec(trim(text));
-    if (!match) { return null; }
-    var amount = trim(match[2]).normalize('NFKC'), points;
+    var clauses = text.split(/[，,；;]/).map(trim).filter(Boolean);
+    var substantive = clauses.filter(function (part) {
+      return !/^(?:请)?(?:先|暂时)?(?:不要|不用|不必|无需|别|不)(?:再)?(?:新建|新增|创建|添加|修改|改动|更改|调整|更新|改|保存)(?:任何|这个|原有|已有|原)?(?:的)?(?:模板|常用行为)[。！!]?$/.test(part);
+    });
+    if (!substantive.length && clauses.length) { return clarify('已保留现有模板。'); }
+    var reference = /(?:按照?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(.*)$/;
+    var match, prefix;
+    for (var i = 0; i < substantive.length; i++) {
+      match = reference.exec(substantive[i]);
+      if (match && /加|记/.test(match[2])) {
+        prefix = substantive[i].slice(0, match.index);
+        break;
+      }
+    }
+    if (prefix === undefined) { return null; }
+    if (/不|无需|别|勿/.test(prefix + match[2].split(/加|记/)[0])) { return clarify('这次不加分。'); }
+    if (!/^(?:这次|本次|今天|再|先|请|帮我|帮忙|给孩子|给他|给她|\s)*$/.test(prefix)) { return clarify('是否要按这个模板加分？'); }
+    if (substantive.length !== 1) { return clarify('请分别说明这次加分和其他操作。'); }
+    var operation = /^(?:给(?:孩子|他|她))?\s*(?:加|记)(.*?)[。！!]?$/.exec(match[2]);
+    if (!operation) { return clarify('请说明这次要按模板加多少分。'); }
+    var amount = trim(operation[1]).normalize('NFKC'), points;
     if (!/^(?:分|一笔)$/.test(amount)) {
       var score = /^([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分)$/.exec(amount);
       points = score && num(score[1]);

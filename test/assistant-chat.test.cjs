@@ -1852,6 +1852,28 @@ test('template awards bind the household item, explicit amount and category to t
   assert.equal((await tools([rule]).chat('按阅读模板加5分',state,now)).kind,'clarify');
 });
 
+test('template award restrictions apply across chat and the award and template forms',async()=>{
+  const state=seed(), item={id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'};
+  state.pointItems.push(item);
+  const candidate={kind:'action',action:{type:'points.add',payload:{name:'猜测',points:1}}};
+  for (const text of ['先不要按阅读模板加8分，这次归为运动','按阅读模板给孩子先不要加8分']) {
+    for (const draft of [await local().chat(text,state,now),await tools([['draft_rule',item]]).chat(text,state,now),
+      await local().interpret(text,state,now,{context:'points'}),await jsonText(candidate).interpret(text,state,now,{context:'points'})]) {
+      assert.deepEqual(types(draft),[],text);
+    }
+  }
+  const text='用阅读模板给孩子加8分，不要新建模板，这次归为运动';
+  for (const service of [local(),jsonText(candidate)]) {
+    const award=await service.interpret(text,state,now,{context:'points'});
+    assert.equal(award.action.type,'points.add');
+    const {itemId,points,categoryId}=award.action.payload;
+    assert.deepEqual([itemId,points,categoryId],['reading',8,'exercise']);
+    for (const context of ['pointItems','pointItemCreate']) {
+      assert.equal((await service.interpret(text,state,now,{context})).kind,'clarify');
+    }
+  }
+});
+
 test('negative balance follow-ups and compound category edits keep their requested effects',async()=>{
   const state=seed();
   state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});

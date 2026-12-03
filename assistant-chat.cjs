@@ -683,6 +683,14 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const parts=instructionParts(text), choices=parts.map(part=>A.pointCategoryClause(part,state,pendingSuggestion));
     const missingChoice=choices.find(choice=>choice?.question);
     if (missingChoice) return tagged(T.clarify(missingChoice.question),'local');
+    const bindings=parts.map((part,index)=>{
+      const category=choices[index], instruction=category?.text || part;
+      return {template:A.requestedTemplateAward(instruction,state),category,instruction};
+    });
+    // A declined or unresolved template operation cannot authorize a provider write.
+    if (bindings.some(binding=>binding.template?.kind==='clarify')) {
+      return T.fitResult(tagged(localChat(text,state,now,localOptions),'local'),state,now);
+    }
     const categoryEdit=parts.length===1?choices[0]:null;
     if (categoryEdit) {
       if (!categoryEdit.text) return tagged(localSingle(text,state,now,localOptions),'local');
@@ -722,10 +730,6 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       let result;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
-        const bindings=parts.map((part,index)=>{
-          const category=choices[index], instruction=category?.text || part;
-          return {template:A.requestedTemplateAward(instruction,state),category,instruction};
-        });
         const templates=bindings.filter(binding=>binding.template);
         const templateOnly=templates.length>0 && bindings.every(binding=>
           binding.template || balanceRequest.test(binding.instruction) || skippedBalance.test(binding.instruction));

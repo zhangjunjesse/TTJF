@@ -110,6 +110,60 @@ test('family chat recommends an existing category and creates a requested catego
   assert.deepEqual(third.points, second.points);
 });
 
+test('template use, declined awards and template maintenance have distinct persisted effects', async t => {
+  let calls = 0, templateId;
+  const service = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async (_url,request) => {
+    calls++;
+    const {instruction} = JSON.parse(JSON.parse(request.body).messages.at(-1).content);
+    const [name,fields] = instruction === '把阅读模板的分类换成运动' ? ['draft_rule',{id:templateId,categoryId:'exercise'}] :
+      ['draft_award',{name:'猜测的行为',points:1}];
+    return Response.json({choices:[{message:{tool_calls:[{id:'call',type:'function',function:{name,arguments:JSON.stringify(fields)}}]}}]});
+  }});
+  const f = await H.fixture(t,{assistantService:service});
+  const owner = await H.family(f,await H.register(f,'template-use@example.test'));
+  let revision = (await H.setup(f,owner,'math')).body.revision;
+  async function commit(body) {
+    const applied = await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner);
+    assert.equal(applied.status,200,JSON.stringify(applied.body));
+    revision = applied.body.revision;
+    return applied.body.state;
+  }
+  const original = await commit({revision,action:{id:'preset',type:'pointItem.save',item:{name:'阅读',points:3,categoryId:'study'}}});
+  templateId = original.pointItems[0].id;
+  const {generation} = (await read(f,owner)).body;
+  const instructions = ['按阅读模板加8分，这次归为运动，不修改模板','按阅读模板加8分，不要新建模板，这次归为运动',
+    '用阅读模板给孩子加8分，这次归为运动','用阅读模板给孩子加8分，这次归为运动，不修改模板，然后查看余额'];
+  for (const [index,text] of instructions.entries()) {
+    const proposed = await turn(f,owner,generation,text);
+    assert.equal(proposed.status,200);
+    const draft = proposed.body.draft;
+    assert.deepEqual(draft?.actions.map(row=>row.type),['points.add'],text);
+    const booked = await commit(command(draft));
+    assert.deepEqual(booked.pointItems,original.pointItems,text);
+    assert.equal(booked.points.length,index+1);
+    const row = booked.points.at(-1);
+    assert.deepEqual([row.itemId,row.name,row.points,row.categoryId],[original.pointItems[0].id,'阅读',8,'exercise']);
+    if (text.endsWith('查看余额')) {
+      assert.equal(draft.result.source,'model');
+      assert.ok(calls>0);
+      assert.equal((await read(f,owner)).body.messages.at(-1).result.steps[1].data.available,8*(index+1));
+    }
+  }
+  for (const text of ['先不要按阅读模板加8分，这次归为运动','先不要按阅读模板加8分，这次归为运动，然后查看余额']) {
+    const denied = await turn(f,owner,generation,text);
+    assert.equal(denied.status,200);
+    assert.ok(!denied.body.draft,text);
+    const current = (await H.request(f.server,'GET','/api/state',undefined,owner)).body;
+    assert.equal(current.revision,revision);
+    assert.deepEqual(current.state.pointItems,original.pointItems);
+    assert.equal(current.state.points.length,instructions.length);
+  }
+  const edit = await turn(f,owner,generation,'把阅读模板的分类换成运动');
+  const edited = await commit(command(edit.body.draft));
+  assert.deepEqual([edited.pointItems.length,edited.pointItems[0].points,edited.pointItems[0].categoryId],[1,3,'exercise']);
+  assert.equal(edited.points.length,instructions.length);
+});
+
 test('assistant context accepts omitted, legacy string and object values as JSON, with normalized retries scoped to the account and family', async t => {
   const calls = []; let fail = false;
   const f = await H.fixture(t, { assistantService: adapter(async (text, _state, _now, options) => {
