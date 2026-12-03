@@ -843,3 +843,19 @@ test('calendar chat binds a parent-edited schedule to the committed task and edi
   assert.equal(receipt.committed,true); assert.equal(receipt.result.title,'已取消日程');
   assert.equal(receipt.result.receipt.record.id,created.id); assert.match(receipt.result.summary,/16:00.*幼儿园家长会/);
 });
+test('calendar cancellation names the saved outing even when the last receipt is for art class',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-cancel@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation}=(await read(f,owner)).body;
+  const ask=async text=>command((await turn(f,owner,generation,text,crypto.randomUUID(),{view:'reminders'})).body.draft);
+  const save=async body=>assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
+  await save(await ask('明天上午九点提醒我郊游'));
+  await save(await ask('后天下午三点提醒我画画课'));
+  await save(await ask('把明天的郊游取消'));
+  const tasks=(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  assert.deepEqual(tasks.filter(t=>!t.deleted).map(t=>t.title),['画画课']);
+  const receipt=(await read(f,owner)).body.messages.at(-1);
+  assert.match(receipt.result.summary,/郊游/);
+});

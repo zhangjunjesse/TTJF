@@ -260,6 +260,10 @@ async function run() {
       await publicClick('acknowledge due reminder', '#reminder-slot ' + a('task-ack', id)); assert.ok((await state()).tasks.find(row => row.id === id).ackAt); assert.equal((await state()).tasks.find(row => row.id === id).done, false);
       assert.deepEqual(await totals(page), { earned: 0, spent: 0, available: 0 });
       await env.setClock(env.now() + DAY); await page.reload({ waitUntil: 'load' }); await selectAfterReload(); await reminders();
+      const overdue='[data-region="overdue-tasks"] ' + a('task-edit', id);
+      assert.ok(await page.$(overdue), 'Acknowledged but unfinished ordinary task stays on today');
+      assert.match(await page.$eval(overdue, el => el.innerText), /原定/);
+      await click(page, a('day', '1'));
       assert.equal(await page.$(a('task-edit', id)), null);
       await click(page, a('calendar-date', day(-1)));
       assert.ok(await page.$(a('task-edit', id)), 'Acknowledged overdue task remains reachable on its date');

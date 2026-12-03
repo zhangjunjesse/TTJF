@@ -1045,3 +1045,27 @@ test('calendar: provider prose cannot confirm an uncommitted calendar write',asy
   assert.equal(draft.action.payload.task.type,'event'); assert.equal(draft.action.payload.task.remindDays,3);
   assert.equal(draft.action.payload.task.title,'学校开放日');
 });
+test('calendar resolves relative dates against Shanghai even when a different day is selected',async()=>{
+  const clock=new Date('2026-12-02T16:30:00Z'), state=M.createSeed(clock), service=local();
+  const options={context:{view:'reminders',selectedDate:'2026-12-09'}};
+  for (const [word,date] of [['昨天','2026-12-02'],['上周五','2026-11-27'],['下下周一','2026-12-14'],['下个星期三','2026-12-09']]) {
+    assert.deepEqual((await service.chat(word+'有什么安排',state,clock,options)).calendarDates,[date],word);
+  }
+  for (const [when,date,time] of [['大后天','2026-12-06',''],['下个星期三','2026-12-09',''],['下周五15点','2026-12-11','15:00'],['下周五三点','2026-12-11','03:00']]) {
+    const result=await service.chat(when+'提醒我带水杯',state,clock,options);
+    assert.deepEqual(result.action?.payload.task,{type:'task',title:'带水杯',date,time},when);
+  }
+  assert.equal((await service.chat('把明天的郊游改到后天下午25点',state,clock,options)).kind,'clarify');
+});
+
+test('calendar keeps cancellation inside a reminder title and asks about multiple reminders',async()=>{
+  const clock=new Date('2026-12-03T10:00:00+08:00'), service=local();
+  const state=M.apply(M.createSeed(clock),{id:'drawing',type:'task.save',task:{title:'画画课',date:'2026-12-04'}},clock,T.ZONE);
+  const options={context:{view:'reminders',selectedDate:'2026-12-09'}};
+  const result=await service.chat('明天提醒我取消画画课',state,clock,options);
+  assert.deepEqual(result.action,{type:'task.save',payload:{task:{type:'task',date:'2026-12-04',time:'',title:'取消画画课'}}});
+  for (const text of ['下周五上午十点提醒我交作业，下午三点提醒我开家长会','明天提醒我带水杯和后天提醒我带书']) {
+    const reply=await service.chat(text,state,clock,options);
+    assert.equal(reply.kind,'clarify',text); assert.match(reply.question,/一条/);
+  }
+});
