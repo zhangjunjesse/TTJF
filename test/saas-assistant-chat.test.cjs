@@ -1165,7 +1165,7 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'eligibilit
     await apply(H.credit('fund',scenario === 'eligibility' ? 2 : scenario.endsWith('-inquiry') ? 7 : 30));
     if (scenario === 'catalog') {
       const before = await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
-      for (const text of ['兑换两辆玩具车，扣10分','兑换两乘玩具车，扣10分','兑换玩具车两乘，扣10分','兑换玩具车×2，扣10分','兑换玩具车（两辆），扣10分']) {
+      for (const text of ['兑换两辆玩具车，扣10分','兑换两辆礼品玩具车，扣10分','兑换两乘玩具车，扣10分','兑换玩具车两乘，扣10分','兑换玩具车×2，扣10分','兑换玩具车（两辆），扣10分']) {
         const reply = await say(text);
         assert.equal(reply.messages.at(-1).result.kind,'clarify',text);
         assert.equal(reply.draft,undefined);
