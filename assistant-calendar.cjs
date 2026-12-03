@@ -124,7 +124,10 @@ function selectedDate(options) {
   return dates.length===1?dates[0]:'';
 }
 const dateToken=/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?|\d{1,2}月\d{1,2}[日号]?|大前天|前天|昨天|今天|明天|大后天|后天|明早|明晚|今早|今晚|那天|当天|这天|(?:下下|上上|下|上|本|这)?(?:个)?(?:周|星期)[一二三四五六日天]/;
-const weekOffset=word=>word.startsWith('下下')?14:word.startsWith('上上')?-14:word.startsWith('下')?7:word.startsWith('上')?-7:0;
+function weekOffset(word) {
+  const prefix=/^(上上|下下|上|下)/.exec(word);
+  return prefix ? {上上:-14,上:-7,下:7,下下:14}[prefix[1]] : 0;
+}
 function withoutDate(text) {
   return text.replace(dateToken,word=>word.endsWith('晚')?'晚上':word.endsWith('早')?'早上':' ');
 }
@@ -180,16 +183,16 @@ function localIntent(text,state,now,options) {
   // Keep award notation and arithmetic in reminder titles on the existing parser.
   if (/[+＋]/.test(text) && /提醒/.test(text)) return null;
   if (!/(?:提醒(?:我|我们|孩子)?|帮我记|记一下|加个|加一个|开家长会)/.test(text) || /完成|知道了|稍后|恢复|积分|加.{0,4}分|设置通知|系统通知/.test(text)) return null;
-  const schedule=withoutDate(text);
-  if ((schedule.match(/提醒(?:我们|我|孩子)/g) || []).length>1 ||
+  const ahead=/提前\s*([\d零〇一二两三四五六七八九十]+)\s*天(?:准备|提醒)?/.exec(text);
+  const schedule=withoutDate(ahead?text.replace(ahead[0],''):text);
+  if (dateToken.test(schedule) || /提醒.*提醒/.test(schedule) ||
       (schedule.match(/\d{1,2}[:：]\d{2}|[零〇一二两三四五六七八九十\d]+[点时]/g) || []).length>1) return singleOnly();
   const date=dateIn(text,now,options) || (!/那天|当天|这天|下个?月|月底|过几天/.test(text) && selectedDate(options)), time=A.clock(schedule);
   if (!date || time===null) return clarify('请告诉我这条事项的具体日期'+(time===null?'和时间':'')+'。');
-  const ahead=/提前\s*([\d零〇一二两三四五六七八九十]+)\s*天(?:准备|提醒)?/.exec(text);
   const remindDays=ahead?A.num(ahead[1]):0;
   if (ahead && !Number.isInteger(remindDays)) return clarify('请告诉我提前准备的天数。');
   const event=!!ahead || /重要事件/.test(text);
-  const description=schedule.replace(ahead?.[0] || /^$/,'').replace(/(?:设为|设置为|记(?:成|为))?重要事件/g,'');
+  const description=schedule.replace(/(?:设为|设置为|记(?:成|为))?重要事件/g,'');
   const title=A.stripTime(description).replace(/那天|这天|当天/g,'').replace(/^(?:请|帮我|再|记一下|记下|记个|提醒我们|提醒我|提醒孩子|提醒|加一个|加个|(?:添加|新增|新建|安排)(?:一个|一条)?|[，,\s])+/,'').replace(/[，,。！？!?\s]+$/,'').trim();
   return ['draft_reminder',{date,time,type:event?'event':'task',title,...(event?{remindDays}:{})}];
 }

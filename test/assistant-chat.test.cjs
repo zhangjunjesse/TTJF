@@ -1064,7 +1064,8 @@ test('calendar keeps cancellation inside a reminder title and asks about multipl
   const options={context:{view:'reminders',selectedDate:'2026-12-09'}};
   const result=await service.chat('明天提醒我取消画画课',state,clock,options);
   assert.deepEqual(result.action,{type:'task.save',payload:{task:{type:'task',date:'2026-12-04',time:'',title:'取消画画课'}}});
-  for (const text of ['下周五上午十点提醒我交作业，下午三点提醒我开家长会','明天提醒我带水杯和后天提醒我带书']) {
+  for (const text of ['下周五上午十点提醒我交作业，下午三点提醒我开家长会','明天提醒我带水杯和后天提醒我带书',
+    '明天提醒带水杯，后天提醒带书','明天提醒我带书，后天去画画','明天提醒我九点读书，下午三点写字']) {
     const reply=await service.chat(text,state,clock,options);
     assert.equal(reply.kind,'clarify',text); assert.match(reply.question,/一条/);
   }
