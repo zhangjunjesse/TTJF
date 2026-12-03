@@ -1145,7 +1145,7 @@ const redemptionInquiries = {
   'quoted-inquiry': '我想兑换「玩具车」×2，够不够？',
   'comma-inquiry': '我想兑换玩具车，两辆够吗？'
 };
-for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
+for (const scenario of ['unclear-count', 'catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
   test('review redemption through SQLite: ' + scenario, async t => {
     const calls = scenario==='compound' ? [
       ['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{}]
@@ -1174,7 +1174,19 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-
     }
     const saved = () => H.request(f.server,'GET','/api/state',undefined,owner).then(res=>res.body.state);
     await apply(H.credit('fund',scenario === 'eligibility' ? 2 : scenario.endsWith('-inquiry') ? 7 : 30));
-    if (scenario === 'catalog') {
+    if (scenario === 'unclear-count') {
+      await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
+      const before=await apply({type:'reward.save',id:'milk',reward:{name:'牛奶',points:7}});
+      for (const text of ['我想兑换玩具车，还要两次打卡才够吗？','我想兑换牛奶，两箱能换吗？']) {
+        await say('玩具车能换两辆吗？');
+        const inquiry=await say(text);
+        const application=await say('申请');
+        assert.equal(application.draft,undefined,text);
+        assert.equal(inquiry.messages.at(-1).result.kind,'clarify',text);
+        assert.equal(inquiry.draft,undefined);
+        assert.deepEqual(await saved(),before);
+      }
+    } else if (scenario === 'catalog') {
       const before = await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
       for (const text of ['兑换两辆玩具车，扣10分','兑换两辆礼品玩具车，扣10分','兑换两乘玩具车，扣10分','兑换玩具车两乘，扣10分','兑换玩具车×2，扣10分','兑换玩具车（两辆），扣10分']) {
         const reply = await say(text);

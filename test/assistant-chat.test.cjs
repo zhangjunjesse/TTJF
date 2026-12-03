@@ -715,6 +715,21 @@ test('model reward tools preserve the explicit quantity in a conversational elig
   }
 });
 
+for (const [name,questions] of [
+  ['玩具车',['还要两次打卡才够吗？','买两本书后还够吗？','两次打卡够不够？','能换两本书吗？']],
+  ['牛奶',['两箱能换吗？','现在两箱可以换吗？','能换两箱吗？','两箱还是一瓶能换？']]
+]) {
+  test('gift inquiry requires an attributable count for '+name,async()=>{
+    const state=M.apply(seed(),{id:'gift',type:'reward.save',reward:{name,points:7}},now);
+    for (const service of [local(),tools([['read_rewards',{rewardId:'reward-gift',quantity:1}]])]) {
+      for (const question of questions) {
+        const text='我想兑换'+name+'，'+question;
+        assert.equal((await service.chat(text,state,now)).kind,'clarify',text);
+      }
+    }
+  });
+}
+
 test('gift inquiries distinguish a requested count from points and unrelated quantities',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
   for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:1}]])]) {
