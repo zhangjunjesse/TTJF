@@ -859,3 +859,32 @@ test('calendar cancellation names the saved outing even when the last receipt is
   const receipt=(await read(f,owner)).body.messages.at(-1);
   assert.match(receipt.result.summary,/郊游/);
 });
+
+test('calendar keeps both saved tasks intact on unmatched evenings and batch moves, then commits a full next-month move',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-period@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation}=(await read(f,owner)).body;
+  const ask=async text=>(await turn(f,owner,generation,text,crypto.randomUUID(),{view:'reminders',selectedDate:'2026-11-27'})).body;
+  const tasks=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  async function save(text) {
+    const body=command((await ask(text)).draft);
+    const response=await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner);
+    assert.equal(response.status,200);
+  }
+  await save('明天上午九点提醒我郊游');
+  await save('后天下午三点提醒我画画课');
+  const before=await tasks();
+  for (const text of ['把明晚的郊游取消','取消明晚的郊游','把明天的郊游改到后天上午十点，画画课改到大后天下午三点']) {
+    const reply=await ask(text);
+    assert.equal(reply.draft,undefined,text);
+    assert.equal(reply.messages.at(-1).result.kind,'clarify',text);
+    assert.deepEqual(await tasks(),before);
+  }
+  await save('把明天的郊游改到下个月5号下午四点');
+  const after=await tasks();
+  assert.deepEqual(after.find(row=>row.title==='画画课'),before.find(row=>row.title==='画画课'));
+  const outing=after.find(row=>row.title==='郊游');
+  assert.deepEqual([outing.id,outing.date,outing.time,outing.deleted],[before.find(row=>row.title==='郊游').id,'2026-12-05','16:00',false]);
+});
