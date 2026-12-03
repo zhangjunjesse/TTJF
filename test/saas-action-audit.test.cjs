@@ -14,7 +14,7 @@ const COMMAND = 'node --test --test-reporter=spec test/saas-action-audit.test.cj
 const EXPECTED_TYPES = [
   'farm.animalCare', 'farm.exchange', 'farm.harvest', 'farm.place', 'farm.plant', 'farm.start',
   'parent.configure', 'parent.setup', 'pet.buy', 'pet.care', 'pet.configure', 'pet.scene',
-  'pointItem.delete', 'pointItem.save', 'points.add', 'profile.update', 'redemption.approve', 'redemption.cancel',
+  'pointCategory.save', 'pointItem.delete', 'pointItem.save', 'points.add', 'points.categorize', 'profile.update', 'redemption.approve', 'redemption.cancel',
   'redemption.request', 'reward.redeem', 'reward.save', 'settings.update', 'task.ack',
   'task.delete', 'task.restore', 'task.save', 'task.snooze', 'task.toggle'
 ];
@@ -38,7 +38,7 @@ const initialSourceHashes = sourceHashes();
 const H = require('../saas/testing.cjs');
 const M = require('../model.js');
 
-test('independent SaaS audit: all 28 action types and 99 variants persist, authorize and replay correctly', async t => {
+test('independent SaaS audit: all 30 action types and 101 variants persist, authorize and replay correctly', async t => {
   const report = {
     schemaVersion: 1,
     startedAt: new Date().toISOString(),
@@ -46,7 +46,7 @@ test('independent SaaS audit: all 28 action types and 99 variants persist, autho
     invocation: { executable: process.execPath, execArgv: process.execArgv, argv: process.argv },
     nodeVersion: process.version,
     scope: 'Real local HTTP and SQLite; disposable database file; synthetic users only.',
-    provenance: 'Expanded the independent 27-type / 98-variant audit to include point template deletion.',
+    provenance: 'Expanded the 28-type / 99-variant audit to cover earned-point categories and corrections.',
     result: 'running',
     sourceHashes: initialSourceHashes,
     variants: [],
@@ -55,7 +55,7 @@ test('independent SaaS audit: all 28 action types and 99 variants persist, autho
       'Uses the fixture clock; 104 hours of crop growth are simulated, not a physical waiting period.',
       'No requests to existing ports 4178 or 4180; no real family JSON or developer mailbox is read.',
       'No external email delivery, cloud AI request, production deployment, billing, or device claim.',
-      'New account/family lifecycle APIs are outside this 28-type business-action matrix.'
+      'New account/family lifecycle APIs are outside this 30-type business-action matrix.'
     ]
   };
   try {
@@ -138,6 +138,11 @@ test('independent SaaS audit: all 28 action types and 99 variants persist, autho
     await commit('Award points and save template',
       { type: 'points.add', name: '实际行为', points: 600, reason: '实际说明', saveAsTemplate: true }, true,
       s => { assert.equal(M.totals(s).earned, 600); assert.equal(s.pointItems.length, 2); });
+    await commit('Create earned-point category', { type: 'pointCategory.save', category: { name: '创作' } }, true,
+      s => assert.equal(s.pointCategories.at(-1).name, '创作'));
+    const categoryId = state.pointCategories.at(-1).id, originalAward = state.points[0];
+    await commit('Correct an earned-point category', { type: 'points.categorize', pointId: originalAward.id, categoryId }, true,
+      s => { assert.deepEqual(s.points[0], { ...originalAward, categoryId }); assert.equal(M.totals(s).earned, 600); });
     await commit('Configure companion', { type: 'pet.configure', kind: 'capybara', name: '审查伙伴' },
       false, s => assert.equal(s.pet.name, '审查伙伴'));
     await commit('Buy old supplies before starting farm', { type: 'pet.buy', itemId: 'snack', quantity: 2, expectedPoints: 6 },
@@ -218,8 +223,8 @@ test('independent SaaS audit: all 28 action types and 99 variants persist, autho
     assert.equal(state.farm.houseLevel, 3);
     assert.deepEqual(M.totals(state), { earned: 600, spent: 16, available: 584 });
     assert.deepEqual([...seen].sort(), EXPECTED_TYPES);
-    assert.equal(counter, 99);
-    assert.equal(protectedSeen.size, 13);
+    assert.equal(counter, 101);
+    assert.equal(protectedSeen.size, 15);
     const receiptCount = (await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1',
       [owner.familyId])).rows[0].n;
     assert.equal(receiptCount, counter);

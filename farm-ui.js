@@ -14,6 +14,7 @@
   function copy(value) { return JSON.parse(JSON.stringify(value)); }
   function find(rows, id) { for (var i = 0; rows && i < rows.length; i++) if (rows[i].id === id) return rows[i]; return null; }
   function context() { return host.context(); }
+  function onFarmView(c) { return !c.auth && (c.form ? c.form.kind === 'farm' : c.view === 'points'); }
   function scopeReady() { if (!host) return false; var c = context(); return c.ready !== false && !!c.state && (root.__TTJF_SAAS__ !== true || !!(root.FamilySaas && root.FamilySaas.ready())); }
   function status() { if (!scopeReady()) return null; var c = context(); return root.FamilyModel.farmStatus(c.state, c.now, c.familyDay); }
   function ready() { if (!scopeReady()) return false; var c = context(); return c.local || c.connected; }
@@ -289,7 +290,7 @@
     var generation = sceneEpoch;
     var c = context(), nodes = document.querySelectorAll('[data-farm-scene]'), target = null;
     for (var i = 0; i < nodes.length; i++) { if (!c.form || (c.form.kind === 'farm' && nodes[i].closest('.sheet'))) target = nodes[i]; }
-    visible = !!target && !c.auth && c.view === 'points';
+    visible = !!target && onFarmView(c);
     if (!visible) { previewStage = null; if (controller) controller.pause(true); return; }
     if (!root.FamilyFarmScene && root.FamilyWorldUI && root.FamilyWorldUI.loadScene(afterRender)) return;
     var mode = target.getAttribute('data-farm-scene'), s = status(), preview = target.getAttribute('data-preview-item'), item = preview && find(s.catalog, preview);
@@ -313,7 +314,7 @@
     activeMode = mode; showSceneStatus({ ready: sceneState === 'ready' }); tickKey = timingKey(status());
   }
   function timingKey(s) { var c = context(); return JSON.stringify([s.initialized, c.familyDay, s.animals.map(function (a) { return [a.id, a.caredToday, a.careCount]; }), s.plots.map(function (p) { return [p.status, Math.ceil((p.remainingMs || 0) / 60000)]; }), c.connected, c.pending, c.retry && c.retry.uncertain]); }
-  function tick() { if (!scopeReady() || !root.FamilyModel.farmStatus) return; var c = context(); if (c.view !== 'points' || c.auth || (c.form && c.form.kind !== 'farm')) return; var next = timingKey(status()); if (next !== tickKey) { tickKey = next; host.render(); } }
+  function tick() { if (!scopeReady() || !root.FamilyModel.farmStatus || !onFarmView(context())) return; var next = timingKey(status()); if (next !== tickKey) { tickKey = next; host.render(); } }
   function react(kind, target) { if (controller) controller.react(kind, target); }
   function complete(action) { if (!scopeReady()) return; if (action.type === 'points.add') { react('earn', 'pet'); return; } if (/^farm\./.test(action.type)) { var s = status(); if (action.type === 'farm.harvest') { if (s.lastHarvest && s.lastHarvest.id === action.id) { var crops = s.lastHarvest.crops; host.toast(Object.keys(CROP_NAMES).filter(function (id) { return crops[id]; }).map(function (id) { return CROP_NAMES[id] + ' +' + crops[id]; }).join(' · ')); } else host.toast('收获结果已同步到背包'); } react(action.type === 'farm.harvest' ? 'harvest' : action.type === 'farm.animalCare' ? 'care' : 'celebrate', action.animalId); } }
   function releaseScene() {
@@ -331,6 +332,7 @@
   function dispose() { releaseScene(); navigationSnapshot = null; restoreNavigation = false; focusKey = ''; pendingFocus = null; lighting = 'day'; previewStage = null; companionKey = ''; }
   root.FamilyFarmUI = { setup: function (adapter) { host = adapter; }, home: home, panel: panel, handle: handle, beforeRender: beforeRender, afterRender: afterRender, tick: tick, react: react, complete: complete, releaseScene: releaseScene, dispose: dispose, status: status, diagnostics: function () { return { visible: visible, mode: activeMode, previewStage: previewStage, sceneState: sceneState, sceneError: sceneError, renderer: controller && controller.diagnostics ? controller.diagnostics() : null }; } };
   root.FamilyFarmUI.dragonPortrait = dragonPortrait;
+  root.FamilyFarmUI.companionTools = companionTools;
   document.addEventListener('visibilitychange', function () { if (controller) controller.pause(document.hidden || !visible || !scopeReady()); });
   root.addEventListener('pagehide', function () { if (controller) controller.pause(true); });
   root.addEventListener('pageshow', function () { if (host) afterRender(); });

@@ -43,23 +43,26 @@ async function main() {
       page = await env.newPage({ width, height });
       page.setDefaultTimeout(8000);
       await env.load(page);
-      // This group measures the full companion dashboard and its actual pet.
-      // A phone now opens points first, so enter the measured view through UI.
+      await B.homeView(page, 'points');
+      await B.click(page, B.action('add-points'));
+      await page.waitForSelector('#editor-form #award-options');
+      const cards = await page.$$eval('#award-options [data-action="choose-point"]', nodes => nodes.map(el => {
+        const r = el.getBoundingClientRect();
+        return { id: el.dataset.id, height: r.height, width: r.width, label: el.getAttribute('aria-label'), clipped: el.scrollWidth > el.clientWidth + 1 };
+      }));
+      assert.deepEqual(cards.map(card => card.id).toSorted(), state.pointItems.filter(item => item.enabled).map(item => item.id).toSorted());
+      for (const card of cards) {
+        const item = state.pointItems.find(row => row.id === card.id);
+        assert.ok(card.width >= 48 && card.height >= 48 && card.height <= 160 && !card.clipped, 'preset target and text fit: ' + JSON.stringify(card));
+        assert.ok(card.label.includes(item.name) && card.label.includes(String(item.points)));
+      }
+      await B.closeSheet(page);
       await B.homeView(page, 'companion');
       await page.waitForFunction(() => {
         const img = document.querySelector('[data-credit-scene]');
         return img && img.complete && img.naturalWidth > 0;
       });
-      const cards = await page.$$eval('.home-behavior', nodes => nodes.map(el => {
-        const r = el.getBoundingClientRect(), icon = el.querySelector('.behavior-symbol').getBoundingClientRect();
-        return { height: r.height, width: r.width, iconWidth: icon.width, iconHeight: icon.height };
-      }));
-      const wide = width >= 700 && height > 450;
-      assert.equal(cards.length, wide ? count : Math.min(2, count));
-      for (const card of cards) {
-        assert.ok(card.height >= 44 && card.height <= 160, 'behavior card stretched: ' + JSON.stringify(card));
-        assert.ok(Math.abs(card.iconWidth - card.iconHeight) < 1 && card.iconHeight <= 48, 'behavior icon stretched');
-      }
+      assert.ok(await page.$('.interaction-home > .points-trend'), 'companion dashboard shows the category trend');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
       assert.equal(await page.$eval('[data-testid="earned-points"]', el => Number(el.textContent)), B.Model.totals(state).earned);
       assert.equal(await page.$eval('[data-testid="available-points"]', el => Number(el.textContent)), B.Model.totals(state).available);
@@ -95,7 +98,8 @@ async function main() {
       report.checks.push({ name: 'home-' + count + '-behaviors', cards, galleryEntry: entry, homeLayout });
       await shot(page, 'home-' + count);
       if (count === 2 && CASE === 'home') {
-        await B.click(page, B.action('choose-point'));
+        await B.homeView(page, 'points');
+        await B.click(page, B.action('add-points')); await B.click(page, '#award-options ' + B.action('choose-point'));
         await page.waitForSelector('#editor-form');
         await panel(page, 'editor');
         const fields = await page.$$eval('#editor-form .field input:not([type="checkbox"]), #editor-form .field select', nodes => nodes.map(el => {
@@ -110,18 +114,22 @@ async function main() {
         await shot(page, 'editor');
         await B.fillForm(page, { reason: '布局验证：主动完成了今天的阅读' });
         await B.click(page, B.SELECTORS.submit, { scroll: false });
-        await page.waitForSelector('.points-confirm-dialog');
-        await panel(page, 'points-confirm');
-        await B.reachable(page, B.action('points-confirm'));
-        await shot(page, 'points-confirm');
-        await B.confirmPoints(page);
         await page.waitForSelector(B.SELECTORS.answer);
         await panel(page, 'parent-pin');
         await B.reachable(page, B.SELECTORS.answer);
         await B.reachable(page, B.SELECTORS.verify);
         assert.equal(await page.$eval(B.SELECTORS.answer, el => el === document.activeElement), true, 'PIN field receives focus');
         await shot(page, 'parent-pin');
-        await B.click(page, B.action('parent-cancel'));
+        await B.click(page, '.sheet-footer ' + B.action('parent-cancel'));
+        assert.equal(await page.$eval('#editor-form [name="reason"]', node => node.value), '布局验证：主动完成了今天的阅读');
+        await B.closeSheet(page); await B.homeView(page, 'companion');
+        await B.click(page, B.action('add-points')); await B.click(page, B.action('choose-point'));
+        await B.click(page, B.SELECTORS.submit); await page.waitForSelector('.points-confirm-dialog');
+        await panel(page, 'points-confirm'); await B.reachable(page, B.action('points-confirm'));
+        await shot(page, 'points-confirm'); await B.confirmPoints(page);
+        await page.waitForSelector(B.SELECTORS.answer);
+        await panel(page, 'companion-parent-pin'); await B.reachable(page, B.SELECTORS.verify);
+        await B.click(page, '.sheet-footer ' + B.action('parent-cancel'));
         assert.equal(env.requests.some(request => request.path === '/api/action'), false, 'layout checks must not write business data');
         assert.deepEqual(await B.state(page), state);
       }

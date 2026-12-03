@@ -92,14 +92,10 @@ test('parent device whitelist preserves action validation, receipts, versions an
   revision++;
   assert.equal((await state(f, owner)).state.points.length, 2);
   const rejected = [
-    { id: 'device-template-save', type: 'pointItem.save', item: { name: '额外模板', points: 2 } },
-    { id: 'device-template-delete', type: 'pointItem.delete', itemId: first.body.state.pointItems[0].id },
     { id: 'device-parent-change', type: 'parent.configure', method: 'pin', pin: '135790' },
     { id: 'device-profile', type: 'profile.update', childName: '更名' },
     { id: 'device-settings', type: 'settings.update', settings: {} },
-    { id: 'device-task', type: 'task.save', task: { title: '任务' } },
-    { id: 'device-unknown', type: 'future.action' },
-    { id: 'device-reward-save-denied', type: 'reward.save', reward: { name: '礼物', points: 2 } }
+    { id: 'device-unknown', type: 'future.action' }
   ];
   for (const action of rejected) {
     assert.equal((await H.request(f.server, 'POST', '/api/action', { revision, action }, owner)).body.code, 'PARENT_REQUIRED', action.type);
@@ -134,6 +130,37 @@ test('parent device whitelist preserves action validation, receipts, versions an
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE token_hash=$1', [S.digest(grant)])).rows[0].n, 0);
 });
 
+test('daily gift, template, reminder and supply changes require a grant unless this login enabled the device', async t => {
+  const f = await H.fixture(t), owner = await H.family(f, await H.register(f, 'device-management@example.test'));
+  const otherLogin = { ...await H.login(f, owner.email), familyId: owner.familyId };
+  await H.setup(f, owner); await enable(f, owner);
+  let revision = 2;
+  const actions = [
+    { type: 'reward.save', reward: { id: 'gift', name: '滑冰鞋', category: 'daily', points: 150 } },
+    { type: 'reward.save', reward: { id: 'gift', points: 120, enabled: false } },
+    { type: 'pointItem.save', item: { id: 'rule', name: '收书包', points: 4 } },
+    { type: 'pointItem.delete', itemId: 'rule' },
+    { type: 'task.save', task: { id: 'reminder', title: '带好水杯', date: M.dateKey(new Date(f.clock.value), 'Asia/Shanghai') } },
+    { type: 'task.delete', taskId: 'reminder' },
+    { type: 'task.restore', taskId: 'reminder' },
+    H.credit('allowance', 6),
+    { type: 'pet.buy', itemId: 'snack', quantity: 2, expectedPoints: 6 }
+  ];
+  for (const input of actions) {
+    const body = { revision, action: { ...input, id: 'daily-' + revision } };
+    const denied = await H.request(f.server, 'POST', '/api/action', body, otherLogin);
+    assert.equal(denied.body.code, 'PARENT_REQUIRED', input.type + ' on a separate login');
+    const accepted = await H.request(f.server, 'POST', '/api/action', body, owner);
+    assert.equal(accepted.status, 200, input.type + ': ' + JSON.stringify(accepted.body.code));
+    assert.equal(accepted.body.revision, ++revision);
+  }
+  const family = await state(f, owner);
+  assert.deepEqual(family.state.rewards.map(row => [row.name, row.points, row.enabled]), [['滑冰鞋', 120, false]]);
+  assert.equal(family.state.pointItems.length, 0);
+  assert.deepEqual(family.state.tasks.map(row => [row.title, row.deleted]), [['带好水杯', false]]);
+  assert.deepEqual(M.totals(family.state), { earned: 6, spent: 6, available: 0 });
+});
+
 test('parent device scope isolates accounts, logins and families and disabling takes effect at submission', async t => {
   const f = await H.fixture(t), second = await f.start();
   const owner = await H.family(f, await H.register(f, 'device-scope@example.test'), '家庭A');
@@ -156,6 +183,66 @@ test('parent device scope isolates accounts, logins and families and disabling t
   for (const actor of [otherLogin, parent, otherFamily]) assert.equal((await setting(f, actor)).body.enabled, true);
   const grant = await H.grant(f, owner, draft.action);
   assert.equal((await H.request(f.server, 'POST', '/api/action', { ...draft, grant }, owner)).status, 200, 'normal verification works immediately after disabling');
+});
+
+test('earned-point categories follow the login and family waiver, preserve a legacy award and replay exactly once', async t => {
+  const f = await H.fixture(t);
+  const owner = await H.family(f, await H.register(f, 'category-scope@example.test'));
+  const otherFamily = await H.family(f, owner, '另一个家'), otherLogin = { ...await H.login(f, owner.email), familyId: owner.familyId };
+  await H.setup(f, owner);
+  await H.setup(f, otherFamily);
+  const earned = await protectedAction(f, owner, H.credit('old-award', 8), 2);
+  const old = earned.state.points[0];
+  delete earned.state.pointCategories;
+  await f.database.query('UPDATE saas_families SET state=$2 WHERE id=$1', [owner.familyId, earned.state]);
+  const catalog = { id: 'music', type: 'pointCategory.save', category: { name: '音乐' } };
+  const correction = { id: 'choose-music', type: 'points.categorize', pointId: old.id, categoryId: 'category-music' };
+  const post = (actor, revision, action, server = f.server, extra = {}) =>
+    H.request(server, 'POST', '/api/action', { revision, action, ...extra }, actor);
+  const snapshot = await state(f, owner);
+  assert.deepEqual(snapshot.state, earned.state);
+  assert.equal(M.categoryAnalysis(snapshot.state, snapshot.familyDay).rows[0].categoryId, '');
+  for (const action of [catalog, correction]) assert.equal((await post(owner, 3, action)).body.code, 'PARENT_REQUIRED');
+  await enable(f, owner);
+  for (const [actor, revision] of [[otherLogin, 3], [otherFamily, 2]]) {
+    for (const action of [catalog, correction]) assert.equal((await post(actor, revision, action)).body.code, 'PARENT_REQUIRED');
+  }
+  const saved = await post(owner, 3, catalog);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.revision, 4);
+  assert.deepEqual(saved.body.state.pointCategories.at(-1), { id: 'category-music', name: '音乐', archived: false });
+  assert.deepEqual(saved.body.state.points, [old]);
+  assert.equal((await post(owner, 4, correction, f.server, { grant: S.token() })).body.code, 'GRANT_INVALID');
+  const second = await f.start({ database: await f.openDatabase() });
+  const attempts = await Promise.all([f.server, second].map(server => post(owner, 4, correction, server)));
+  for (const response of attempts) {
+    assert.equal(response.status, 200);
+    assert.equal(response.body.revision, 5);
+    assert.deepEqual(response.body.state.points, [{ ...old, categoryId: correction.categoryId }]);
+    assert.deepEqual(M.totals(response.body.state), { earned: 8, spent: 0, available: 8 });
+  }
+  assert.equal((await post(owner, 3, { ...correction, categoryId: '' }, second)).body.code, 'ACTION_ID_REUSED');
+  assert.equal((await post(owner, 4, { ...correction, id: 'stale-category', categoryId: '' }, second)).status, 409);
+  assert.equal((await H.request(f.server, 'POST', '/api/parent/challenge', {
+    revision: 2, action: { ...H.credit('other-award'), categoryId: 'category-music' }
+  }, otherFamily)).body.code, 'VALIDATION_ERROR');
+  for (const action of [
+    { id: 'duplicate', type: 'pointCategory.save', category: { name: '音乐' } },
+    { ...correction, id: 'bad-category', categoryId: 'absent' },
+    { ...correction, id: 'edit-price', points: 18 }
+  ]) assert.equal((await post(owner, 5, action)).body.code, 'VALIDATION_ERROR');
+  const persisted = (await H.request(second, 'GET', '/api/state', undefined, owner)).body;
+  assert.deepEqual(persisted, attempts[0].body);
+  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1 AND action_id=$2',
+    [owner.familyId, correction.id])).rows[0].n, 1);
+  assert.equal((await setting(f, owner, { enabled: false }, second)).body.enabled, false);
+  const retire = { id: 'retire-music', type: 'pointCategory.save', category: { id: 'category-music', archived: true } };
+  const clear = { ...correction, id: 'clear-after-off', categoryId: '' };
+  for (const action of [retire, clear]) assert.equal((await post(owner, 5, action)).body.code, 'PARENT_REQUIRED');
+  const archived = await protectedAction(f, owner, retire, 5);
+  assert.equal(archived.state.pointCategories.at(-1).archived, true);
+  assert.deepEqual(archived.state.points, persisted.state.points);
+  assert.equal((await state(f, otherFamily)).state.pointCategories.some(row => row.id === 'category-music'), false);
 });
 
 test('parent device math mode requires the current account password rather than a math answer or stale PIN', async t => {

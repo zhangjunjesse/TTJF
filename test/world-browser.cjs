@@ -123,7 +123,7 @@ const scenarios = {
     await check('custom points, template management and records have matching places', async () => {
       await home(); await open('add-points', 'behaviorPicker', 'points', 'picker-again');
       await open('points-new', 'points', 'points', 'custom-points');
-      await home(); await open('all-behaviors', 'behaviorPicker', 'points', 'behavior-browser');
+      await home(); await open('add-points', 'behaviorPicker', 'points', 'behavior-browser');
       await open('point-list', 'point-list', 'points', 'point-list');
       await open('point-item-new', 'pointItem', 'points', 'template-editor');
       await home(); await open('records', 'records', 'history', 'history');

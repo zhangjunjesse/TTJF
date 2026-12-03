@@ -31,7 +31,7 @@ assert.ok(Number.isInteger(width) && width >= 280 && width <= 2000 && Number.isI
 const label = args.label || 'capture';
 assert.match(label, /^[a-zA-Z0-9_-]{1,50}$/, 'Label must contain 1–50 letters, digits, underscores or hyphens');
 const run = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 17) + '-' + process.pid;
-const out = path.join(ROOT, 'data', 'ui-home-visual', label + '-' + width + 'x' + height + '-' + run);
+const out = path.join(process.env.TEST_ARTIFACT_DIR || path.join(ROOT, 'data', 'ui-home-visual'), label + '-' + width + 'x' + height + '-' + run);
 fs.mkdirSync(out, { recursive: true });
 // Reuse the real SaaS/SQLite/browser fixture, including its safe temporary cleanup.
 process.env.TEST_ARTIFACT_DIR = path.join(out, 'fixture');
@@ -216,7 +216,7 @@ async function measurements(page) {
     // Keep the historical intro report key for before/after report comparisons.
     const selectors = { header: '.home-header', main: '.app-main', intro: 'h1.points-home-title', wallet: '.points-wallet',
       total: '.points-total, [data-testid="earned-points"]', available: '[data-testid="available-points"]', today: '.points-today',
-      recent: '.points-recent', week: '.points-overview', behaviors: '.points-behaviors', behaviorGrid: '.points-behavior-grid', nav: '.bottom-nav' };
+      recent: '.points-recent', week: '.points-trend', nav: '.bottom-nav' };
     const regions = Object.fromEntries(Object.entries(selectors).map(([name, selector]) => [name, box(document.querySelector(selector))]));
     const controls = [...document.querySelectorAll('.app-shell button')].map(node => {
       const r = node.getBoundingClientRect(), s = getComputedStyle(node), x = r.x + r.width / 2, y = r.y + r.height / 2;
@@ -228,7 +228,7 @@ async function measurements(page) {
         reachable: !!hit && (hit === node || node.contains(hit)) };
     }).filter(node => node.displayed);
     const rows = [...document.querySelectorAll('.points-recent-row')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
-    const chartLabels = [...document.querySelectorAll('.points-day-label')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
+    const chartLabels = [...document.querySelectorAll('.trend-x time')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
     const appearance = node => {
       if (!node) return null;
       const style = getComputedStyle(node);
@@ -244,8 +244,8 @@ async function measurements(page) {
     const presentation = { profile: appearance(profile), camera: appearance(camera), cameraIcon: appearance(camera && camera.querySelector('.icon')),
       intro: appearance(document.querySelector('h1.points-home-title')), titleCount: document.querySelectorAll('h1.points-home-title').length,
       legacyIntroCount: document.querySelectorAll('.points-home-intro').length,
-      recentLink: link('.points-recent .points-section-link'), weekLink: link('.points-overview .points-section-link'),
-      behaviorLink: link('.points-behaviors .points-section-link') };
+      recentLink: link('.points-recent .points-section-link'), weekLink: link('.points-trend [data-action="home-week"]'),
+      awardLink: link('.points-wallet [data-action="add-points"]') };
     return { viewport: { width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height },
       horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
       main: { clientHeight: main.clientHeight, scrollHeight: main.scrollHeight, scrollTop: main.scrollTop, scrollRange: main.scrollHeight - main.clientHeight },
@@ -257,8 +257,8 @@ async function measurements(page) {
 async function homeAccessibility(session) {
   const { root } = await session.send('DOM.getDocument');
   const selectors = { profile: '.home-header [data-action="profile-edit"]', heading: 'h1.points-home-title',
-    recentLink: '.points-recent .points-section-link', weekLink: '.points-overview .points-section-link',
-    behaviorLink: '.points-behaviors .points-section-link' };
+    recentLink: '.points-recent .points-section-link', weekLink: '.points-trend [data-action="home-week"]',
+    awardLink: '.points-wallet [data-action="add-points"]' };
   const entries = await Promise.all(Object.entries(selectors).map(async ([name, selector]) => {
     const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector });
     assert.ok(nodeId, 'Accessible home element exists: ' + selector);
@@ -275,7 +275,7 @@ async function verifyHomePresentation(session) {
   const p = report.initial.presentation;
   report.accessibility = await homeAccessibility(session);
   const accessible = report.accessibility;
-  for (const name of ['profile', 'recentLink', 'weekLink', 'behaviorLink']) {
+  for (const name of ['profile', 'recentLink', 'weekLink', 'awardLink']) {
     assert.equal(accessible[name].ignored, false, 'Home action remains available to screen readers: ' + name);
     assert.equal(accessible[name].role, 'button', 'Home action has button semantics: ' + name);
     assert.ok(accessible[name].name.trim(), 'Home action has an accessible name: ' + name);
@@ -285,7 +285,7 @@ async function verifyHomePresentation(session) {
   assert.match(accessible.profile.name, /头像|资料/, 'Profile accessible name explains its purpose');
   assert.match(accessible.recentLink.name, /记录/, 'Recent-record arrow has a meaningful accessible name');
   assert.match(accessible.weekLink.name, /小结/, 'Weekly arrow has a meaningful accessible name');
-  assert.match(accessible.behaviorLink.name, /行为/, 'Behavior arrow has a meaningful accessible name');
+  assert.match(accessible.awardLink.name, /加分/, 'Award button has an accessible name');
   assert.deepEqual(accessible.heading, { role: 'heading', name: '成长积分册', ignored: false, level: 1 }, 'Home title keeps its level-one screen-reader heading semantics');
   assert.equal(p.titleCount, 1, 'Points home has one semantic page title');
   assert.equal(p.legacyIntroCount, 0, 'The redundant intro container is removed');
@@ -295,16 +295,11 @@ async function verifyHomePresentation(session) {
   assert.ok(p.intro.width > 0 && p.intro.width <= 1.1 && p.intro.height > 0 && p.intro.height <= 1.1, 'Semantic home title occupies only a 1px box');
   assert.ok(['hidden', 'clip'].includes(p.intro.overflow) && (p.intro.clipPath !== 'none' || p.intro.clip !== 'auto'), 'Semantic home title is visually clipped');
   assert.notEqual(p.intro.display, 'none'); assert.equal(p.intro.visibility, 'visible');
-  assert.equal(p.recentLink.action, 'records'); assert.equal(p.weekLink.action, 'home-week'); assert.equal(p.behaviorLink.action, 'all-behaviors');
-  for (const name of ['recentLink', 'weekLink']) {
-    assert.equal(p[name].text, '', 'Section action has no visible caption: ' + name);
-    assert.ok(p[name].icon && p[name].icon.width >= 12 && p[name].icon.height >= 12, 'Section action keeps its arrow: ' + name);
-  }
-  if (lightFamily) assert.equal(p.behaviorLink.text, '', 'A single shortcut needs an accessible arrow without a redundant one-item count');
-  else assert.match(p.behaviorLink.text, /^\d+\s*项$/, 'Multiple shortcuts keep their useful count without the redundant all caption');
-  assert.ok(p.behaviorLink.icon && p.behaviorLink.icon.width >= 12 && p.behaviorLink.icon.height >= 12, 'Behavior action keeps its arrow');
+  assert.equal(p.recentLink.action, 'records'); assert.equal(p.weekLink.action, 'home-week'); assert.equal(p.awardLink.action, 'add-points');
+  assert.ok(p.awardLink.height >= 44 && p.awardLink.width >= 44, 'The primary award action has a touch-sized target');
+  assert.ok(p.weekLink.text.includes('小结'), 'The trend links to its full summary');
   report.headerWalletGap = report.initial.regions.wallet.y - report.initial.regions.header.bottom;
-  report.checks.push('All widths keep child name and camera without upload captions, a visually hidden accessible h1, accessible section arrows, and a behavior count only when useful');
+  report.checks.push('All widths keep child name and camera without upload captions, a visually hidden accessible h1, a named award action and an accessible weekly summary');
   if (width <= 699) {
     assert.ok(report.headerWalletGap >= 8 && report.headerWalletGap <= 18, 'Phone wallet follows the header without an extra title row: ' + report.headerWalletGap);
     report.checks.push('Phone wallet starts 8–18px after the header without an extra title row');
@@ -331,21 +326,17 @@ async function verifyCameraProfile(page) {
   report.checks.push('Real click on camera opens child profile; photo chooser opens and can be cancelled; profile closes without saving');
 }
 async function verifyHomeContent(page, summary, items) {
-  const shortcuts = report.initial.controls.filter(node => node.action === 'choose-point');
-  assert.equal(shortcuts.length, items.length, 'Home exposes every configured enabled shortcut');
+  assert.ok(!report.initial.controls.some(node => node.action === 'choose-point'), 'Saved behaviors are chosen within the award form');
+  const award = report.initial.controls.find(node => node.action === 'add-points');
+  assert.ok(award.inViewport && award.reachable, 'The primary award action is immediately available');
+  assert.equal(report.initial.chartLabels.length, 7, 'Family awards occupy seven dated positions');
+  await Q.click(page, '.points-wallet [data-action="add-points"]');
+  await page.waitForSelector('#editor-form', {visible:true});
   for (const item of items) {
-    const shortcut = shortcuts.find(node => node.id === item.id);
-    assert.ok(shortcut && shortcut.name.includes(item.name), 'Shortcut identifies its saved behavior: ' + item.name);
-    assert.ok(shortcut.inViewport && shortcut.reachable && shortcut.width >= 47.9 && shortcut.height >= 47.9,
-      'Shortcut is initially tappable with a 48px target: ' + item.name);
+    const option = await page.$('#editor-form [data-action="choose-point"][data-id="' + item.id + '"]');
+    assert.ok(option, 'The award form includes the saved behavior ' + item.name);
   }
-  if (items.length === 1) {
-    const grid = report.initial.regions.behaviorGrid, shortcut = shortcuts[0];
-    assert.ok(grid && Math.abs(shortcut.x - grid.x) <= 1 && Math.abs(shortcut.width - grid.width) <= 1,
-      'A single shortcut spans its full row');
-  }
-  report.shortcutLayout = { count: shortcuts.length, grid: report.initial.regions.behaviorGrid,
-    shortcuts: shortcuts.map(({ id, x, y, width, height, reachable }) => ({ id, x, y, width, height, reachable })) };
+  await Q.click(page, '.sheet-header [data-action="form-close"]');
   report.recentReachability = [];
   assert.equal(report.initial.recentRows.length, summary.recent.length, 'Recent section retains the actual latest ledger rows');
   for (let index = 0; index < summary.recent.length; index++) {
@@ -358,16 +349,15 @@ async function verifyHomeContent(page, summary, items) {
     report.recentReachability.push({ id: expected.id, name: expected.name, visibleFraction: row.visibleFraction,
       y: row.y, height: row.height, scrollTop: current.main.scrollTop });
   }
-  report.checks.push('Every configured shortcut remains initially tappable; a single shortcut spans its row; all actual recent rows are fully reachable by normal scrolling');
+  report.checks.push('The primary action opens all saved behaviors, seven dates are present and recent records are fully reachable');
 }
 async function verifyHomeEntryRoutes(page, state) {
   report.entryRoutes = [];
   for (const [selector, kind] of [
-    ['.points-home [data-action="add-points"]', 'behaviorPicker'],
+    ['.points-home [data-action="add-points"]', 'points'],
     ['.points-home [data-action="jump-rewards"]', 'rewards'],
     ['.points-recent [data-action="records"]', 'records'],
-    ['.points-overview [data-action="home-week"]', 'homeWeek'],
-    ['.points-behaviors [data-action="all-behaviors"]', 'behaviorPicker']
+    ['.points-trend [data-action="home-week"]', 'homeWeek']
   ]) {
     await Q.click(page, selector);
     await page.waitForSelector('.sheet[data-form-kind="' + kind + '"]', { visible: true });

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 
-const SCROLL_REGIONS = ['html', 'body', '.app-shell', '.app-main', '.interaction-home', '.pet-home-card', '.pet-preview-panel', '.home-behaviors'];
+const SCROLL_REGIONS = ['html', 'body', '.app-shell', '.app-main', '.interaction-home', '.pet-home-card', '.pet-preview-panel', '.home-behaviors', '.interaction-home > .points-trend'];
 
 async function scrollState(page) {
   return page.evaluate(selectors => ({
@@ -77,7 +77,9 @@ async function screenFit(page, { preview = false, probe = false } = {}) {
       '.pet-name', '.pet-level', '.pet-growth-numbers', '.growth-track', '.pet-home-stage', '.bottom-nav',
       isPreview ? '.pet-preview-panel' : '.pet-home-interactions'];
     const showDashboard = !isPreview || (innerWidth >= 700 && height > 620);
-    if (showDashboard) selectors.push('.credit-card', '.credit-score', '.credit-actions', '.home-behaviors');
+    const trend = document.querySelector('.interaction-home > .points-trend');
+    const dashboardPanel = trend ? '.interaction-home > .points-trend' : '.home-behaviors';
+    if (showDashboard) selectors.push('.credit-card', '.credit-score', '.credit-actions', dashboardPanel);
     if (isPreview) selectors.push('.pet-preview-description', '.pet-stage-choices', '.pet-look-choices');
     const regions = selectors.map(selector => {
       const node = document.querySelector(selector);
@@ -95,7 +97,7 @@ async function screenFit(page, { preview = false, probe = false } = {}) {
       return { selector, visible: true, ...box, inViewport: within(box, viewport), clippedBy };
     });
     const overlaps = [];
-    const groups = [['.app-header', '.app-main', '.bottom-nav'], ['.credit-card', '.pet-home-card', '.home-behaviors'],
+    const groups = [['.app-header', '.app-main', '.bottom-nav'], ['.credit-card', '.pet-home-card', dashboardPanel],
       ['.pet-home-heading', '.pet-growth-summary', '.pet-home-stage', '.pet-home-interactions', '.pet-preview-panel'],
       ['.pet-name', '.pet-level', '.pet-growth-numbers'], ['.pet-preview-heading', '.pet-stage-choices', '.pet-look-row']];
     for (const group of groups) for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
@@ -112,7 +114,7 @@ async function screenFit(page, { preview = false, probe = false } = {}) {
         const hit = document.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
         if (!hit || (hit !== node && !node.contains(hit))) blocked.push(hit && (hit.className.baseVal || hit.className || hit.tagName));
       }
-      return { action: node.dataset.action, id: node.dataset.id, name: node.getAttribute('aria-label') || node.textContent.trim(),
+      return { action: node.dataset.action, id: node.dataset.id, inTrend: !!trend?.contains(node), name: node.getAttribute('aria-label') || node.textContent.trim(),
         ...box, inViewport: within(box, viewport), blocked, disabled: node.disabled };
     });
     let portraitSpacing = null;
@@ -128,12 +130,12 @@ async function screenFit(page, { preview = false, probe = false } = {}) {
           amountGap: available.left - earned.right, historyGap: history.left - available.right,
           actionGap: redeem.left - add.right, rowGap: actions.top - score.bottom, chestGap: history.top - chest.bottom };
       }
-      if (height >= 700) portraitSpacing.behaviors = {
+      if (height >= 700 && !trend) portraitSpacing.behaviors = {
         heading: rect(document.querySelector('.home-behavior-heading')),
         cards: rect(document.querySelector('.home-behavior-buttons'))
       };
     }
-    return { preview: isPreview, viewport: { width: innerWidth, height }, showDashboard, regions, overlaps, targets, portraitSpacing };
+    return { preview: isPreview, viewport: { width: innerWidth, height }, showDashboard, hasTrend: !!trend, regions, overlaps, targets, portraitSpacing };
   }, preview);
   for (const region of measured.regions) {
     assert.equal(region.visible, true, 'required screen region: ' + JSON.stringify(region));
@@ -152,8 +154,14 @@ async function screenFit(page, { preview = false, probe = false } = {}) {
   }
   const required = preview ? ['farm-pet-current', 'farm-pet-stage', 'farm-pet-look'] :
     ['farm-pet-preview', 'farm-pet-touch', 'farm-pet-play', 'farm-open', 'add-points', 'jump-rewards', 'records'];
-  for (const action of [...required, 'nav', 'voice', 'preferences', 'profile-edit']) assert.ok(measured.targets.some(target => target.action === action),
+  if (measured.hasTrend && measured.showDashboard) {
+    assert.ok(measured.targets.some(target => target.inTrend && target.action === 'home-view' && target.id === 'points'),
+      'the compact trend summary opens the complete points chart');
+  }
+  for (const action of [...required, 'nav', 'preferences', 'profile-edit']) assert.ok(measured.targets.some(target => target.action === action),
     'missing reachable screen action: ' + action);
+  assert.ok(measured.targets.some(target => target.action === 'voice' || target.action === 'assistant-open'),
+    'the active voice or assistant entry is reachable');
   if (measured.portraitSpacing?.wallet) {
     const wallet = measured.portraitSpacing.wallet;
     assert.ok(wallet.amountGap >= 6 && wallet.historyGap >= 6, 'wallet amounts and record label stay separate: ' + JSON.stringify(wallet));

@@ -185,6 +185,8 @@
 .assistant-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 88px; min-height: 48px; padding: 10px 14px; border: 1px solid #dbe5d8; border-radius: 12px; color: #204a35; background: #f4f7f0; font-size: 14px !important; font-weight: 600 !important; line-height: 22px; text-align: center; }
 .assistant-draft-apply { width: 100%; margin-top: 16px; border-color: #204a35; color: #fcfdf9; background: #204a35; }
 .assistant-draft-apply .assistant-icon { width: 18px; height: 18px; margin-left: auto; }
+.assistant-draft-links { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.assistant-draft-link { min-height: 44px; padding: 6px 2px; border: 0; color: #315941; background: transparent; font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .assistant-route { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; padding: 12px 0; border: 0; border-top: 1px solid #dfe7dc; border-radius: 0; background: transparent; }
 .assistant-route > div { flex: 1 1 auto; min-width: 0; }
 .assistant-route strong { display: block; color: #20382c; font-size: 14px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }

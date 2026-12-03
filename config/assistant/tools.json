@@ -30,7 +30,7 @@
       "type": "function",
       "function": {
         "name": "read_ledger",
-        "description": "查询最近若干上海家庭日的真实积分合计和流水，包含加分、礼品扣分与伙伴道具消费。days=N表示含今天的最近N个家庭日，默认7；period=week为周一至今天，last7为最近七日，指定period时优先于days。只问获得或消费合计时用summaryOnly=true。earned、spent和total按完整匹配记录计算，limit只限制明细，不能用截断明细重新相加代替合计。behavior仅筛该行为加分；上下文未列出的记录仍可在本地完整读取。可选after引用本轮先前候选的零起始下标；确认保存这些候选后，再按最新记录查询。",
+        "description": "按上海家庭日期查询真实积分合计和流水，包括加分、礼品扣分与伙伴道具消费。days=N 为含今天的最近 N 天，默认 7。period 优先于 days。按行为名称查加分用 behavior，明确按某个分类查逐笔加分用 categoryId，二者选其一。只问合计时用 summaryOnly=true。earned、spent、total 按完整匹配记录计算，limit 只限制明细。可用 after 引用本轮先前候选的零起始下标，在家长确认后按最新账本查询。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -52,14 +52,20 @@
             },
             "period": {
               "type": "string",
-              "enum": [
-                "week",
-                "last7"
-              ]
+              "enum": ["today", "yesterday", "dayBeforeYesterday", "week", "lastWeek", "month", "lastMonth", "last7", "all"],
+              "description": "按上海日期查今天、昨天、前天、本周至今天、上个完整自然周、本月至今天、上个完整自然月或最近七天。指定 categoryId 或精确行为名称（behavior 和 exactBehavior），只问最近几笔且未给日期时，用 all 并填 limit，从对应的历次加分中选取。"
             },
             "behavior": {
               "type": "string",
               "maxLength": 120
+            },
+            "exactBehavior": {
+              "type": "boolean",
+              "description": "家长指明具体行为的完整名称时，随 behavior 传 true，仅统计同名流水及同名模板的历史流水。按关键词查看相关行为时省略。"
+            },
+            "categoryId": {
+              "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
+              "description": "指定一个当前家庭的积分分类，仅返回列入该分类的加分。未分类（含旧记录）用空字符串。"
             },
             "after": {
               "type": "array",
@@ -97,6 +103,10 @@
               "type": "string",
               "maxLength": 120
             },
+            "exactBehavior": {
+              "type": "boolean",
+              "description": "家长指明具体行为的完整名称时，随 behavior 传 true，仅统计同名流水及同名模板的历史流水。按关键词查看相关行为时省略。"
+            },
             "after": {
               "type": "array",
               "items": {
@@ -108,6 +118,29 @@
               "maxItems": 6,
               "uniqueItems": true
             }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "read_category_trends",
+        "description": "按上海家庭日期汇总分类加分和笔数。today、yesterday、dayBeforeYesterday 各查一天。week 查本周至今天，与上周同期比较。lastWeek 查上个完整自然周。month 查本月至今天，lastMonth 查上个完整自然月，均与此前等长天数比较。last7 查近七天，其他最近 N 天仅传 days。超出这些范围时向家长说明并询问。指定分类时只填 categoryName、categoryId 或 categoryIds，保留完整分类名，未分类用空 ID。rankBy 可按本期积分、笔数或相对上期的积分增量排名。逐笔行为流水使用 read_ledger。after 可等待指定草稿确认后再查。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "categoryId": { "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$" },
+            "categoryIds": { "type": "array", "items": { "type": "string", "maxLength": 200, "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$" }, "minItems": 2, "maxItems": 12, "uniqueItems": true },
+            "categoryName": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "period": { "type": "string", "enum": ["today", "yesterday", "dayBeforeYesterday", "week", "lastWeek", "month", "lastMonth", "last7"] },
+            "rankBy": { "type": "string", "enum": ["points", "count", "growth"], "description": "points 为本期获得积分，count 为本期加分笔数，growth 为本期比上期多出的积分。" },
+            "rankGrowth": { "type": "boolean", "description": "兼容已有查询。true 等同 rankBy=growth。" },
+            "days": { "type": "integer", "minimum": 1, "maximum": 365 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "after": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 5 }, "minItems": 1, "maxItems": 6, "uniqueItems": true }
           },
           "required": [],
           "additionalProperties": false
@@ -155,6 +188,11 @@
         "parameters": {
           "type": "object",
           "properties": {
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
             "rewardId": {
               "type": "string",
               "maxLength": 200,
@@ -345,6 +383,18 @@
         "parameters": {
           "type": "object",
           "properties": {
+            "categoryId": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
+              "description": "可选，填写 context.pointCategories 中的启用分类 ID。家长明确选未分类时传空字符串，无法判断时省略，由应用参考已有行为。"
+            },
+            "newCategoryName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "description": "本笔适合的新分类名称，与 categoryId 只选一个。家长明确要求创建并用于这笔加分时，两者在同一张草稿确认。仅提出名称时，应用只展示可选建议。"
+            },
             "itemId": {
               "type": "string",
               "maxLength": 200,
@@ -373,11 +423,32 @@
     {
       "type": "function",
       "function": {
+        "name": "draft_point_category",
+        "description": "家长单独要求创建家庭积分分类时，准备一个等待确认的分类草稿。同名在用分类可以直接选用。需要给同一笔加分建分类时，使用 draft_award 的 newCategoryName。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 24 }
+          },
+          "required": ["name"],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "draft_rule",
         "description": "家长明确要建立或修改以后反复使用的常用行为规则时使用，支持改名、改分、预设原因、启用停用；id只用于真实现有项。普通行为加分值默认用draft_award准备本次加分。已确定是在建规则但缺名称或分值时，可填写新建表单。",
         "parameters": {
           "type": "object",
           "properties": {
+            "categoryId": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,199})$",
+              "description": "可选，填写 context.pointCategories 中的启用分类 ID。家长明确选未分类时传空字符串。编辑已有规则时，只在要求改分类时填写。"
+            },
             "id": {
               "type": "string",
               "maxLength": 200,
@@ -460,6 +531,11 @@
         "parameters": {
           "type": "object",
           "properties": {
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
             "rewardId": {
               "type": "string",
               "maxLength": 200,
@@ -519,7 +595,7 @@
       "type": "function",
       "function": {
         "name": "draft_direct_redemption",
-        "description": "整理真实礼品的直接兑换候选，应用取最新价格并要求家长确认验证。一般先申请；只查不兑时禁止调用。",
+        "description": "家长要当场兑换礼品并扣分时，准备一张按数量合计扣分的确认卡。rewardId 和 rewardName 二选一。已有礼品按现价核对；新礼品需要完整名称和家长指定的合计分数。确认时才创建缺少的礼品并兑换。只查资格用 read_rewards。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -527,11 +603,27 @@
               "type": "string",
               "maxLength": 200,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$"
+            },
+            "rewardName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "家长说的完整礼品名，不含数量、量词和价格"
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "兑换件数，默认为 1"
+            },
+            "totalPoints": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "家长指定的本笔总扣分。若已有礼品且未指定，按目录单价乘以件数"
             }
           },
-          "required": [
-            "rewardId"
-          ],
+          "required": [],
           "additionalProperties": false
         }
       }

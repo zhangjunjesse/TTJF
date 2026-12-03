@@ -90,7 +90,7 @@ test('named local awards accept an omitted reason without borrowing a template p
     ]) {
       const result = A.interpret(sentence, state, now, {context});
       assert.equal(result.kind, 'action', sentence + ': ' + JSON.stringify(result));
-      assert.deepEqual(result.action.payload, {name, points: 5, reason});
+      assert.deepEqual(result.action.payload, {name, points: 5, reason, ...(name.includes('阅读') ? {categoryId:'study'} : {})});
       assert.doesNotMatch(result.summary, /undefined|null|·\s*$/);
     }
   }
@@ -350,12 +350,12 @@ test('new-template context treats a description as a fresh draft even when its n
   ]) {
     const result = A.interpret(sentence, state, now, options);
     assert.equal(result.kind, 'action', JSON.stringify(result));
-    assert.deepEqual(result.action, {type:'pointItem.save',payload:{item:{name,points:5}}});
+    assert.deepEqual(result.action, {type:'pointItem.save',payload:{item:{name,points:5,categoryId:'study'}}});
   }
   const reading = A.interpret('每天阅读20分钟', state, now, options);
   assert.equal(reading.kind, 'form');
   assert.equal(reading.form, 'pointItem');
-  assert.deepEqual(reading.fields, {name:'每天阅读20分钟'});
+  assert.deepEqual(reading.fields, {name:'每天阅读20分钟',categoryId:'study'});
   assert.deepEqual(reading.missing, ['points']);
   assert.match(reading.question, /多少分/);
   const amount = A.interpret('5分', state, now, options);
@@ -369,7 +369,7 @@ test('new-template normalization checks partial fields and never borrows an exis
   const state = seed(), before = JSON.stringify(state), options = {context:'pointItemCreate',sourceText:'每天阅读20分钟'};
   const partial = A.normalize({kind:'form',form:'pointItem',fields:{name:'  每天阅读20分钟  ',reason:' 手动约定的原因 ',grant:'fake'},missing:[],question:'已保存'}, state, now, options);
   assert.equal(partial.kind, 'form');
-  assert.deepEqual(partial.fields, {name:'每天阅读20分钟',reason:'手动约定的原因'});
+  assert.deepEqual(partial.fields, {name:'每天阅读20分钟',reason:'手动约定的原因',categoryId:'study'});
   assert.deepEqual(partial.missing, ['points']);
   assert.doesNotMatch(partial.question, /已保存/);
   const patches = [{id:state.pointItems[0].id}, {id:''}, {name:{}}, {name:'x'.repeat(121)},
@@ -386,11 +386,11 @@ test('new-template normalization checks partial fields and never borrows an exis
   assert.equal(A.normalize({kind:'form',form:'pointItem',fields:{name:'阅读'}}, state, now, {...options,targetId:state.pointItems[0].id}).kind, 'clarify');
   const explicit = A.normalize({kind:'form',form:'pointItem',fields:{name:'阅读',points:5,reason:'约定的原因',enabled:false}}, state, now, {context:'pointItemCreate',sourceText:'阅读每次5分，原因：约定的原因，暂不启用'});
   assert.equal(explicit.kind, 'action');
-  assert.deepEqual(explicit.action.payload.item, {name:'阅读',points:5,reason:'约定的原因',enabled:false});
+  assert.deepEqual(explicit.action.payload.item, {name:'阅读',points:5,reason:'约定的原因',enabled:false,categoryId:'study'});
   assert.equal(JSON.stringify(state), before);
 });
 
-test('configured new-template task sends only the instruction and fixed form context', async () => {
+test('configured new-template task sends only the instruction and active category choices', async () => {
   const state = seed();
   state.childName = 'PRIVATE_CHILD_MARKER';
   state.pointItems[0].reason = 'PRIVATE_PRESET_MARKER';
@@ -404,14 +404,14 @@ test('configured new-template task sends only the instruction and fixed form con
       assert.equal(request.messages.length, 2);
       assert.match(request.messages[0].content, /固定任务/);
       assert.match(request.messages[0].content, /20分钟/);
-      assert.deepEqual(JSON.parse(request.messages[1].content), {context:{inputMode:'pointItemCreate'},instruction:text});
+      assert.deepEqual(JSON.parse(request.messages[1].content), {context:{inputMode:'pointItemCreate',pointCategories:M.pointCategories(state).map(({id,name})=>({id,name}))},instruction:text});
       assert.doesNotMatch(options.body, /PRIVATE_|childName|familyId|pointItems|seed-p1|seed-r1/);
     }
   )});
   const result = await service.interpret(text, state, now, {context:'pointItemCreate'});
   assert.equal(result.mode, 'connected');
   assert.equal(result.kind, 'action');
-  assert.deepEqual(result.action, {type:'pointItem.save',payload:{item:{name:'自己读书满20分钟',points:5}}});
+  assert.deepEqual(result.action, {type:'pointItem.save',payload:{item:{name:'自己读书满20分钟',points:5,categoryId:'study'}}});
   assert.equal(JSON.stringify(state), before);
 });
 
@@ -431,7 +431,7 @@ test('configured new-template output fills known fields but cannot invent a scor
     const service = createAssistantService({apiKey:'test-key',fetch:provider({kind:'form',form:'pointItem',fields})});
     const result = await service.interpret(text, state, now, {context:'pointItemCreate'});
     assert.equal(result.kind, 'form', JSON.stringify(result));
-    assert.deepEqual(result.fields, expected);
+    assert.deepEqual(result.fields, {...expected,categoryId:'study'});
     assert.deepEqual(result.missing, ['points']);
     assert.equal(result.mode, 'connected');
   }
@@ -505,7 +505,7 @@ test('form-only configuration sends new-template inputs to the provider while ot
   const created = await service.interpret('以后自己读书满二十分钟，奖励五分', state, now, {context:'pointItemCreate'});
   assert.equal(created.kind, 'action');
   assert.equal(created.mode, 'connected');
-  assert.deepEqual(created.action.payload.item, {name:'自己读书满20分钟',points:5});
+  assert.deepEqual(created.action.payload.item, {name:'自己读书满20分钟',points:5,categoryId:'study'});
   assert.equal(calls, 1);
   assert.equal(JSON.stringify(state), before);
   assert.deepEqual(createAssistantService({apiKey:'',formOnly:true}).status(), {mode:'local',label:'指令演示'});

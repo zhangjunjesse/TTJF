@@ -71,11 +71,11 @@ async function setup() {
   await page.waitForFunction(() => window.FamilyDemo.getUI().parentConfigured === true); await Q.home(page); currentPin = PIN;
 }
 async function credit(points, reason = '合成业务事实') {
-  await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new'));
+  await Q.pointsHome(page); await click(page, a('add-points'));
   await form({ name: '合成自定义加分', points, reason }); return authorize('points.add ' + points);
 }
-async function templates() { await Q.home(page); await click(page, a('all-behaviors')); await click(page, a('point-list')); }
-async function gifts() { await Q.home(page); await click(page, a('jump-rewards')); }
+async function templates() { await Q.pointsHome(page); await click(page, a('add-points')); await click(page, a('point-list')); }
+async function gifts() { await Q.pointsHome(page); await click(page, a('jump-rewards')); }
 async function reminders() { await Q.home(page); await B.navigate(page, 'reminders'); }
 async function preferences(target) { await Q.home(page); await click(page, a('preferences')); if (target) await click(page, a(target)); }
 async function saasSubmit(method, route, values, expected = 200) {
@@ -171,21 +171,22 @@ async function run() {
       await form({ name: '合成整理书包', points: 7, reason: '主动整理好书包' }); await authorize('create point template');
       id = (await state()).pointItems.find(item => item.name === '合成整理书包').id;
       assert.equal((await totals(page)).earned, 0);
-      await Q.home(page); await click(page, a('choose-point', id));
+      await Q.pointsHome(page); await click(page, a('add-points')); await click(page, a('choose-point', id));
+      assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false);
       assert.equal(await page.$eval('[name="reason"]', node => node.value), '主动整理好书包');
       await authorize('award from template'); assert.equal((await totals(page)).earned, 7);
       await templates(); await click(page, a('point-item-edit', id));
       await form({ name: '合成整理书包改', points: 11, reason: '自己分类整理书本', enabled: 'false' }); await authorize('disable edited template');
       assert.equal((await state()).points[0].points, 7); assert.equal((await state()).points[0].name, '合成整理书包');
-      await Q.home(page); assert.equal(await page.$(a('choose-point', id)), null);
+      await Q.pointsHome(page); await click(page, a('add-points')); assert.equal(await page.$(a('choose-point', id)), null);
       await templates(); await click(page, a('point-item-edit', id)); await form({ enabled: 'true' }); await authorize('re-enable template');
-      await Q.home(page); assert.ok(await page.$(a('choose-point', id))); await Q.shot(page, 'points-template-updated');
+      await Q.pointsHome(page); await click(page, a('add-points')); assert.ok(await page.$(a('choose-point', id))); await Q.shot(page, 'points-template-updated');
     });
     await Q.check('Custom award validation, save-as-template, record display and history use real persisted amounts', async () => {
-      await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new'));
-      const before = await sql(); await form({ name: '合成独立完成', points: 13, reason: '' }); await click(page, save);
+      await Q.pointsHome(page); await click(page, a('add-points'));
+      const before = await sql(); await form({ name: '合成独立完成', points: 0, reason: '' }); await click(page, save);
       assert.equal((await ui(page)).auth, false); assert.deepEqual(await sql(), before);
-      await form({ reason: '独立完成今天的拼图' });
+      await form({ points: 13, reason: '独立完成今天的拼图' });
       await page.$eval('[name="saveAsTemplate"]', node => { node.checked = true; node.dispatchEvent(new Event('change', { bubbles: true })); });
       await authorize('custom award saves template'); assert.equal((await totals(page)).earned, 20);
       assert.ok((await state()).pointItems.some(item => item.name === '合成独立完成'));
@@ -281,7 +282,8 @@ async function run() {
       const image = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 48; c.height = 48; const g = c.getContext('2d'); g.fillStyle = '#356644'; g.fillRect(0, 0, 48, 48); return c.toDataURL('image/png').split(',')[1]; });
       const file = path.join(OUT, 'synthetic-avatar.png'); fs.writeFileSync(file, Buffer.from(image, 'base64'));
       async function choose(selected = file) { const pending = page.waitForFileChooser(); await click(page, a('avatar-choose')); await (await pending).accept([selected]); await page.waitForFunction(() => document.querySelector('#avatar-status') && document.querySelector('#avatar-status').textContent === '头像已选定'); }
-      assert.equal(await page.$eval('.home-behavior-heading h2', el => el.textContent), '棒棒哒');
+      await Q.pointsHome(page);
+      assert.equal(await page.$eval('#points-behaviors-heading', el => el.textContent), '快捷加分');
       assert.equal(await page.$eval('.profile-edit-hint', el => el.textContent), '上传头像');
       assert.match(await page.$eval(a('profile-edit'), el => el.getAttribute('aria-label')), /上传头像/);
       await click(page, a('profile-edit')); await choose(); await form({ childName: '合成新昵称' }); const before = await sql(); await Q.home(page); assert.deepEqual(await sql(), before);
@@ -318,44 +320,51 @@ async function run() {
       await Q.home(page); assert.equal(await page.$('.child-avatar img'), null);
       assert.equal(await page.$eval('.profile-edit-hint', el => el.textContent), '上传头像');
     });
-    await Q.check('Two partners, farm preview/place/remove, free care and daily animal record preserve ledger', async () => {
-      await credit(500); await Q.home(page); await click(page, a('farm-open')); await publicClick('farm start', a('farm-start'));
-      await click(page, a('farm-open')); await publicClick('welcome harvest', a('farm-harvest'));
+    await Q.check('Two partners in an archived family retain their recorded kinds and ledger', async () => {
+      await credit(500); await Q.seedLegacyFarm(page, 'legacy partner and farm management');
+      await Q.legacyFarm(page); await publicClick('welcome harvest', a('farm-harvest'));
       await click(page, a('farm-tab', 'collection')); await click(page, a('pet-config'));
       await click(page, a('pet-kind', 'capybara')); await form({ petName: '合成水豚' }); await publicClick('switch partner capybara', save); assert.equal((await ui(page)).petKind, 'capybara');
       await Q.home(page); await Q.shot(page, 'capybara-family-home');
-      await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection')); await click(page, a('pet-config'));
+      await Q.legacyFarm(page); await click(page, a('farm-tab', 'collection')); await click(page, a('pet-config'));
       await click(page, a('pet-kind', 'plant')); await form({ petName: '合成晶叶龙' }); await publicClick('switch partner plant', save); assert.equal((await ui(page)).petKind, 'plant');
-      await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-tab', 'build')); const beforePreview = await sql();
+      assert.deepEqual(await totals(page), { earned: 500, spent: 0, available: 500 });
+    });
+    await Q.check('Archived farm preview/place/remove, free care and daily animal record preserve ledger', async () => {
+      if ((await state()).farm === null) {
+        await credit(500); await Q.seedLegacyFarm(page, 'legacy farm management regression');
+        await Q.legacyFarm(page); await publicClick('welcome harvest', a('farm-harvest'));
+      }
+      await Q.legacyFarm(page); await click(page, a('farm-tab', 'build')); const beforePreview = await sql();
       await click(page, a('farm-item', 'flowerpot')); assert.deepEqual(await sql(), beforePreview, 'Preview is not a purchase');
       await publicClick('exchange flowerpot', a('farm-exchange', 'flowerpot')); await publicClick('place flowerpot', a('farm-place', 'flowerpot'));
       await publicClick('remove flowerpot', a('farm-remove', 'entry')); assert.equal((await state()).farm.placements.entry, null);
       await publicClick('replace flowerpot freely', a('farm-place', 'flowerpot')); assert.equal((await ui(page)).farmStatus.inventory.carrot, 0);
-      await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-care')); const beforePlay = await sql(); await click(page, a('farm-pet-play', 'feed')); assert.deepEqual(await sql(), beforePlay);
+      await Q.legacyFarm(page); await click(page, a('farm-care')); const beforePlay = await sql(); await click(page, a('farm-pet-play', 'feed')); assert.deepEqual(await sql(), beforePlay);
       await click(page, a('farm-animal', 'rabbit')); await publicClick('daily rabbit care', a('farm-animal-care', 'rabbit'));
       assert.equal((await state()).farm.animalCare.length, 1); const daily = await sql(); await click(page, a('farm-animal-care', 'rabbit')); assert.deepEqual(await sql(), daily);
       assert.deepEqual(await totals(page), { earned: 500, spent: 0, available: 500 });
-      await Q.audit(page, 'phone-animal-care'); await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-tab', 'collection')); await click(page, a('pet-hub')); await click(page, a('pet-tab', 'explore')); await Q.shot(page, 'legacy-exploration-preserved');
+      await Q.audit(page, 'phone-animal-care'); await Q.legacyFarm(page); await click(page, a('farm-tab', 'collection')); await click(page, a('pet-hub')); await click(page, a('pet-tab', 'explore')); await Q.shot(page, 'legacy-exploration-preserved');
     });
   });
 
   await group('farm-catalog', async () => {
     await Q.check('Every crop is planted and harvested through UI; all catalog exchanges and house levels persist without spending points', async () => {
-      await credit(500); await Q.home(page); await click(page, a('farm-open')); await publicClick('catalog farm start', a('farm-start'));
-      await click(page, a('farm-open')); await publicClick('catalog welcome harvest', a('farm-harvest'));
+      await credit(500); await Q.seedLegacyFarm(page, 'legacy crop and decoration catalog');
+      await Q.legacyFarm(page); await publicClick('catalog welcome harvest', a('farm-harvest'));
       for (const [crop, rounds] of [['carrot', 5], ['strawberry', 4], ['sunflower', 3]]) {
         for (let round = 0; round < rounds; round++) {
-          await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-seeds')); await click(page, a('farm-crop', crop));
+          await Q.legacyFarm(page); await click(page, a('farm-seeds')); await click(page, a('farm-crop', crop));
           await publicClick('plant ' + crop + ' round ' + round, a('farm-plant'));
           assert.equal((await state()).farm.plots.filter(plot => plot.cropId === crop).length, 6);
           const previous = (await state()).farm.inventory[crop]; await env.setClock(env.now() + 8 * 3600000 + 1);
           await page.reload({ waitUntil: 'load' }); await selectAfterReload();
-          await click(page, a('farm-open')); await publicClick('harvest ' + crop + ' round ' + round, a('farm-harvest'));
+          await Q.legacyFarm(page); await publicClick('harvest ' + crop + ' round ' + round, a('farm-harvest'));
           assert.equal((await state()).farm.inventory[crop], previous + 18);
         }
       }
       for (const [itemId, slot] of [['flowerpot', 'entry'], ['picnic', 'center'], ['rabbitstatue', 'center'], ['mailbox', 'entry'], ['trellis', 'edge'], ['windmill', 'edge'], ['house2', 'house'], ['house3', 'house']]) {
-        await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-tab', 'build')); await click(page, a('farm-item', itemId));
+        await Q.legacyFarm(page); await click(page, a('farm-tab', 'build')); await click(page, a('farm-item', itemId));
         const before = await sql(); await Q.shot(page, 'catalog-preview-' + itemId); assert.deepEqual(await sql(), before);
         await publicClick('exchange catalog ' + itemId, a('farm-exchange', itemId));
         if (slot !== 'house') { await publicClick('place catalog ' + itemId, a('farm-place', itemId)); assert.equal((await state()).farm.placements[slot], itemId); }
@@ -366,12 +375,12 @@ async function run() {
     });
     await Q.check('Both animals record one care per family day and expose third/seventh-day milestones', async () => {
       if ((await state()).farm === null) {
-        await credit(500); await Q.home(page); await click(page, a('farm-open')); await publicClick('animal-care farm start', a('farm-start'));
+        await credit(500); await Q.seedLegacyFarm(page, 'legacy seven-day animal care');
       }
       for (let index = 0; index < 7; index++) {
         if (index) { await env.setClock(env.now() + DAY); await page.reload({ waitUntil: 'load' }); await selectAfterReload(); }
         for (const animal of ['chicken', 'rabbit']) {
-          await Q.home(page); await click(page, a('farm-open')); await click(page, a('farm-care')); await click(page, a('farm-animal', animal)); await publicClick('care ' + animal + ' day ' + index, a('farm-animal-care', animal));
+          await Q.legacyFarm(page); await click(page, a('farm-care')); await click(page, a('farm-animal', animal)); await publicClick('care ' + animal + ' day ' + index, a('farm-animal-care', animal));
           const before = await sql(); await click(page, a('farm-animal-care', animal)); assert.deepEqual(await sql(), before, 'Same-day play is free and adds no duplicate record');
         }
       }
@@ -521,7 +530,7 @@ async function run() {
       await authorize('restored draft explicitly saved');
     });
     await Q.check('Parent answers and grants do not survive suspension or auto-submit after resume', async () => {
-      await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new')); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
+      await Q.pointsHome(page); await click(page, a('add-points')); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
       const before = await sql(); await click(page, save); await B.confirmPoints(page); await page.waitForSelector('#parent-form [name="answer"]'); await type(page, '#parent-form [name="answer"]', '246');
       await visibility(true); await visibility(false); await Q.ready(page, familyId);
       assert.equal((await ui(page)).auth, false); assert.equal(await page.$('#parent-form'), null); assert.deepEqual(await sql(), before);
@@ -559,7 +568,7 @@ async function run() {
           await publicClick('Shanghai date eligible request', save); const request = (await state()).requests.find(row => row.status === 'pending').id;
           await gifts(); await click(page, a('redemption-approve', request)); await authorize('Shanghai date eligible approval');
         }
-        await Q.home(page); await click(page, a('add-points')); await click(page, a('points-new')); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
+        await Q.pointsHome(page); await click(page, a('add-points')); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
         assert.equal((await state()).points.at(-1).at, '2026-11-27T16:01:00.000Z'); assert.deepEqual(await totals(page), { earned: 21, spent: 5, available: 16 });
         await Q.shot(page, 'los-angeles-shanghai-calendar-complete');
       });

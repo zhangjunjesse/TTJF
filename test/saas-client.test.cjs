@@ -11,6 +11,7 @@ const source = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
 const APP = source('app.js'), CLIENT = source('saas-client.js'), FARM = source('farm-ui.js'), HOME = source('home-points.js');
 const HOME_PREFERENCE = 'ttjf-device-home-v1';
 const NOW = new Date('2026-11-16T08:00:00Z');
+const { createAssistantService } = require('../assistant-service.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const USER = { id: 'user-one', email: 'owner@example.test', verified: true };
 const FAMILIES = [{ id: 'family-a', name: '甲家庭', role: 'owner' }, { id: 'family-b', name: '乙家庭', role: 'owner' }];
@@ -323,6 +324,16 @@ test('v13 runtime flag is explicit and legacy bootstrap still accepts its local 
 function hide(h) { h.document.hidden = true; h.emitDocument('visibilitychange'); }
 function show(h) { h.document.hidden = false; h.emitDocument('visibilitychange'); }
 function completeResume(h, revision = 1, mutate) { h.session(); const value = snapshot('family-a', revision); if (mutate) mutate(value.state); h.pending('/api/state').respond(200, value); }
+function selectPointCategory(h, formId, value) {
+  const input = h.element(), form = h.element(formId), confirm = h.element();
+  form.querySelector = selector => selector === '[data-action="points-confirm"]' ? confirm : null;
+  input.name = 'categoryId'; input.value = value; input.form = form;
+  h.emitDocument('change', { type: 'change', target: input });
+  if (formId === 'parent-form') {
+    assert.ok(confirm.textContent, '分类变动后可以读到确认按钮名称');
+    assert.equal(confirm.disabled, false);
+  }
+}
 
 test('a later family refresh confirms an award sent before two visibility changes without submitting it again', () => {
   const h = harness(); h.login();
@@ -346,6 +357,152 @@ test('a later family refresh confirms an award sent before two visibility change
   h.api.sync(); h.pending('/api/state').respond(200, after);
   assert.equal(h.ui().form, null, 'the family refresh closes the completed award draft');
   assert.match(h.elements.get('toast').textContent, /已记好.*独立订正两道题.*\+7/);
+  assert.equal(h.xhrs.filter(request => request.url === '/api/action').length, 1);
+});
+
+test('templates with the same name and score show their categories before selection in the award form', () => {
+  const h = harness(); h.login();
+  const current = snapshot('family-a', 2);
+  current.state = M.createEmptyFamily({ childName: '小乐' }, NOW);
+  current.state.pointItems = [
+    ['book', 3, 'study'], ['uncategorized', 3, ''], ['ball', 3, 'exercise'], ['longer', 5, 'study']
+  ].map(([id, points, categoryId]) => ({ id, name: '五分钟挑战', points, categoryId, enabled: true, reason: '' }));
+  h.api.sync(); h.pending('/api/state').respond(200, current);
+  h.click('home-view', 'points', true);
+  function card(css, id) {
+    const matches = [...h.html().matchAll(/<button ([^>]+)>([\s\S]*?)<\/button>/g)];
+    const result = matches.find(([, attrs]) => attrs.includes(css) && attrs.includes('data-id="' + id + '"'));
+    assert.ok(result, css + ': ' + id);
+    return { spoken: result[1].match(/aria-label="([^"]+)"/)[1], visible: result[2].replace(/<[^>]+>/g, ' ') };
+  }
+  assert.doesNotMatch(h.html(), /data-action="choose-point"/);
+  h.click('add-points', null, true);
+  for (const id of ['book', 'uncategorized', 'ball']) {
+    const label = { book: '学习', uncategorized: '未分类', ball: '运动' }[id];
+    const { spoken, visible } = card('data-action="book-preset"', id);
+    assert.ok(spoken.includes(label) && visible.includes(label), 'Both labels distinguish ' + id);
+  }
+  const separate = card('data-action="book-preset"', 'longer');
+  assert.ok(!separate.spoken.includes('学习') && !separate.visible.includes('学习'));
+  const legacy = { id: 'old', name: '跳绳五分钟', enabled: true, points: 3, reason: '' };
+  current.state.pointItems = [legacy, { ...legacy, id: 'manual-none', categoryId: '' }];
+  h.click('form-close', null, true);
+  h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 3 });
+  h.click('add-points', null, true);
+  assert.match(card('data-action="book-preset"', 'old').visible, /运动/);
+  assert.match(card('data-action="book-preset"', 'manual-none').visible, /未分类/);
+  current.state.pointItems = [legacy, { ...legacy, id: 'sport', categoryId: 'exercise' }, { ...legacy, id: 'disabled', enabled: false, categoryId: '' }];
+  h.click('form-close', null, true);
+  h.api.sync(); h.pending('/api/state').respond(200, { ...current, revision: 4 });
+  h.click('add-points', null, true);
+  assert.doesNotMatch(card('data-action="book-preset"', 'old').visible, /运动/);
+  assert.doesNotMatch(card('data-action="book-preset"', 'sport').visible, /运动/);
+});
+
+test('editing template scores preserves missing, uncategorized and archived choices while a new award uses active categories', () => {
+  const h = harness(); h.login();
+  const current = snapshot('family-a', 2);
+  current.state.pointCategories = M.pointCategories(current.state).map(c => ({ ...c, archived: c.id === 'study' }));
+  const templates = [
+    { id: 'unassigned-template', name: '课间跳绳' },
+    { id: 'uncategorized-template', name: '课间跑步', categoryId: '' },
+    { id: 'archived-template', name: '课后阅读', categoryId: 'study' }
+  ].map(t => ({ ...t, points: 3, reason: '', enabled: true }));
+  current.state.pointItems.push(...templates);
+  h.api.sync(); h.pending('/api/state').respond(200, current);
+  for (const template of templates) {
+    h.api.open('pointItem', template);
+    const edit = h.api.get().ui.form;
+    const saved = h.api.makeAction(edit, { ...template, points: 5, enabled: 'true' });
+    assert.equal(saved.item.categoryId, template.categoryId);
+    assert.equal(Object.hasOwn(saved.item, 'categoryId'), Object.hasOwn(template, 'categoryId'));
+    if (template.categoryId) assert.match(h.html(), /value="study" selected>学习（已归档）/);
+    h.api.open('points', { itemId: template.id, name: template.name, points: template.points });
+    const award = h.api.get().ui.form;
+    const action = h.api.makeAction(award, award.data);
+    const next = M.apply(current.state, { ...action, id: 'quick-' + template.id }, NOW, 'Asia/Shanghai');
+    const record = next.points.at(-1);
+    assert.equal(record.categoryId, template.categoryId === 'study' ? undefined : template.categoryId === '' ? '' : 'exercise');
+  }
+});
+
+test('a new category can match earlier unidentified awards and templates when the parent leaves matching automatic', () => {
+  const h = harness(); h.login();
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  const before = snapshot('family-a');
+  h.api.open('points', { name: '观星', points: 3, saveAsTemplate: true });
+  const award = h.api.get().ui.form;
+  h.api.action(h.api.makeAction(award, award.data));
+  assert.equal(h.ui().authPhase, 'confirm');
+  selectPointCategory(h, 'parent-form', '');
+  selectPointCategory(h, 'parent-form', '@auto');
+  h.api.parent({});
+  const sent = h.pending('/api/action');
+  let stored = M.apply(before.state, sent.body.action, NOW, 'Asia/Shanghai');
+  sent.respond(200, { ...before, revision: 2, state: stored });
+  const point = stored.points.at(-1);
+  assert.ok(!Object.hasOwn(point, 'categoryId'));
+  assert.ok(!Object.hasOwn(stored.pointItems.find(item => item.id === point.itemId), 'categoryId'));
+
+  h.api.open('pointItem', { name: '观星', points: 4, enabled: true });
+  const template = h.api.get().ui.form;
+  const create = h.api.makeAction(template, { ...template.data, enabled: 'true' });
+  stored = M.apply(stored, { ...create, id: 'new-star-template' }, NOW, 'Asia/Shanghai');
+  assert.ok(!Object.hasOwn(stored.pointItems.at(-1), 'categoryId'));
+  stored = M.apply(stored, { type: 'pointCategory.save', id: 'stars', category: { name: '观星' } }, NOW, 'Asia/Shanghai');
+  h.api.sync(); h.pending('/api/state').respond(200, { ...before, revision: 4, state: stored });
+  h.api.open('points', { name: '观星', points: 3 });
+  assert.match(h.html(), /value="category-stars" selected>观星/);
+  h.click('add-points', null, true); h.click('choose-point', point.itemId, true);
+  assert.match(h.html(), /value="category-stars" selected>观星/);
+  assert.ok(!Object.hasOwn(h.state().points.at(-1), 'categoryId'));
+});
+
+test('a delayed automatic award receipt preserves a later explicit unclassified draft', () => {
+  const h = harness(); h.login();
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  const before = snapshot('family-a');
+  h.api.open('points', { name: '观星', points: 3 });
+  const editor = h.api.get().ui.form;
+  h.api.action(h.api.makeAction(editor, editor.data)); h.api.parent({});
+  const original = h.pending('/api/action').body.action;
+  assert.ok(!Object.hasOwn(original, 'categoryId'));
+  hide(h); show(h); h.session(); h.pending('/api/state').respond(200, before);
+  selectPointCategory(h, 'editor-form', '');
+  h.api.sync();
+  h.pending('/api/state').respond(200, { ...before, revision: 2, state: M.apply(before.state, original, NOW, 'Asia/Shanghai') });
+  assert.equal(h.ui().form, 'points');
+  const draft = h.api.get().ui.form;
+  assert.equal(h.api.makeAction(draft, draft.data).categoryId, '');
+  assert.equal(h.xhrs.filter(request => request.url === '/api/action').length, 1);
+});
+
+test('a late award receipt keeps the original classification and the newly edited category draft', () => {
+  const h = harness(); h.login();
+  const before = snapshot('family-a');
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  function review() {
+    const f = h.api.get().ui.form;
+    h.api.action(h.api.makeAction(f, f.data));
+    assert.equal(h.ui().authPhase, 'confirm');
+  }
+  h.api.open('points', { name: '课后阅读', points: 3, saveAsTemplate: true });
+  review(); assert.match(h.html(), /value="study" selected/);
+  selectPointCategory(h, 'parent-form', '');
+  h.click('parent-cancel', null, true);
+  review(); h.api.parent({});
+  const sent = h.pending('/api/action').body.action;
+  assert.equal(sent.categoryId, '');
+
+  hide(h); show(h); h.session(); h.pending('/api/state').respond(200, before);
+  selectPointCategory(h, 'editor-form', 'exercise');
+  const after = { ...before, revision: 2, state: M.apply(before.state, sent, NOW, 'Asia/Shanghai') };
+  h.api.sync(); h.pending('/api/state').respond(200, after);
+  assert.equal(h.state().points.find(row => row.id === 'points-' + sent.id).categoryId, '');
+  assert.equal(h.state().pointItems.find(row => row.id === 'item-' + sent.id).categoryId, '');
+  assert.equal(h.ui().form, 'points');
+  const draft = h.api.get().ui.form;
+  assert.equal(h.api.makeAction(draft, draft.data).categoryId, 'exercise');
   assert.equal(h.xhrs.filter(request => request.url === '/api/action').length, 1);
 });
 
@@ -432,6 +589,7 @@ test('v14 same-session recovery restores ordinary drafts only after fresh state 
   assert.equal(h.ui().authPhase, 'confirm');
   assert.equal(h.xhrs.some(x => x.url === '/api/parent/challenge'), false);
   h.api.parent({});
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: false });
   const auth = h.api.get().ui.auth, challenge = h.pending('/api/parent/challenge'); assert.ok(auth);
   auth.autoPin = '123456'; auth.tx.grant = 'old-grant';
   const writesBefore = h.xhrs.filter(x => x.method !== 'GET').length;
@@ -623,4 +781,36 @@ test('v14 BroadcastChannel logout lock still works when localStorage is blocked'
   initiator.pending('/api/auth/logout').respond(200, { ok: true }); observer.pending('/api/session').respond(200, { authenticated: false }); assert.equal(observer.window.FamilySaas.status().view, 'login');
 });
 
+test('adding a reason to the same template keeps the category already selected in the editor',async()=>{
+  const h=harness(), service=createAssistantService({apiKey:''});
+  h.login();
+  h.api.open('pointItem',{points:'',enabled:true});
+  for (const text of ['观星每次3分，归为运动','原因：第一次找到北斗星']) {
+    h.api.get().ui.form.data.aiText=text;
+    h.api.ai('pointItemCreate');
+    const request=h.pending('/api/assistant');
+    const result=await service.interpret(text,h.state(),NOW,{context:request.body.context});
+    request.respond(200,{familyId:'family-a',userId:'user-one',result});
+  }
+  assert.match(h.html(),/value="exercise" selected>运动/);
+  const form=h.api.get().ui.form;
+  const item=h.api.makeAction(form,form.data).item;
+  assert.deepEqual([item.name,item.points,item.categoryId,item.reason],['观星',3,'exercise','第一次找到北斗星']);
+});
 
+test('form instructions detach a prior template when the parent describes another behavior',async()=>{
+  const h=harness(), service=createAssistantService({apiKey:''});
+  h.login();
+  h.api.get().state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  h.api.open('points',{name:'',points:''});
+  for (const text of ['按阅读模板加分','观星加2分']) {
+    h.api.get().ui.form.data.aiText=text;
+    h.api.ai('points');
+    const request=h.pending('/api/assistant');
+    const result=await service.interpret(text,h.state(),NOW,{context:'points'});
+    request.respond(200,{familyId:'family-a',userId:'user-one',result});
+  }
+  const form=h.api.get().ui.form, action=h.api.makeAction(form,form.data);
+  assert.equal(action.name,'观星'); assert.equal(action.points,2);
+  assert.ok(!action.itemId); assert.equal(action.categoryId,undefined);
+});

@@ -1,5 +1,7 @@
 # Local family records and credentials
 /data/
+/.runtime/
+/.worktrees/
 .env
 .env.*
 **/.env

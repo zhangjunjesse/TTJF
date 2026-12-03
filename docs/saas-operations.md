@@ -152,6 +152,14 @@ docker compose --env-file .env.saas.production -f compose.production.yml up -d
 
 Compose 强制库路径为 `/app/data/ttjf.sqlite`，端口默认只发布到主机 `127.0.0.1:4180`。容器恢复后需要通过 Compose override 把 `environment.SQLITE_FILE` 改为同一持久卷内的恢复文件路径；仅修改 `.env.saas.production` 的同名变量不会覆盖 Compose 的强制值。桥接代理地址配置要与实际入口一致，生产镜像应固定经过审查的摘要。本轮未运行容器，不能把模板存在或配置语法检查称作部署通过。
 
+## 伙伴游戏运营
+
+在运行配置中用 `PARTNER_GAME_OPERATOR_EMAILS` 指定已验证账号的邮箱，多个邮箱用逗号分隔。重启服务后，这些账号可登录同站点的 `/operator/partner-games` 查看、预览和选择已打包的游戏。空目录时家庭页显示暂无开放游戏。家庭所有者需要单独取得运营权限。
+
+每个游戏是可独立打开的单文件 HTML，入口为 `/games/<id>/index.html`。标识符最多 80 个字符，使用小写英文字母或数字，词之间可用单个连字符。将受审文件随服务打包，并把标识符、标题和入口登记到 `saas/partner-games.cjs` 的目录。运营试玩、直接保存和家庭页都等待同一条启动通知。异步初始化的游戏在可以操作时调用 `parent.postMessage({channel: 'ttjf-partner-game-v1', type: 'ready'}, location.origin)`，启动失败时发送 `type: 'error'`。缺少通知时，宿主页在 20 秒后提示打开失败。
+
+普通单文件游戏如果在文档加载完成时即可操作，在目录项中设置 `readyOnLoad: true`，服务会在游戏脚本执行前监听错误，待加载事件处理完成后发送就绪通知。启动期间抛出未捕获异常时，试玩和直接保存都会提示打开失败。需要等待异步操作才能开始的游戏使用上一段的显式就绪通知。升级时，已有自定义目录中的普通游戏也需要补上这个字段。内置目录当前为空。
+
 ## 原有业务及运维边界
 
 - 家庭日固定上海；浏览器设备时区不改变兑换日与积分日期。作物按经过时长成熟。

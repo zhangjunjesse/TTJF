@@ -4,7 +4,7 @@ const path = require('node:path');
 const S = require('./security.cjs');
 const { createDatabase } = require('./sqlite.cjs');
 
-const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql'];
+const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql'];
 const REQUIRED_COLUMNS = {
   saas_schema_migrations: ['version', 'applied_at'],
   saas_users: ['id', 'email', 'password_hash', 'verified_at', 'created_at'],
@@ -24,9 +24,10 @@ const REQUIRED_COLUMNS = {
   saas_assistant_turns: ['family_id', 'user_id', 'generation', 'turn_id', 'sequence', 'input_digest', 'text', 'context', 'result', 'actions', 'source_revision', 'family_day', 'created_at', 'completed_at', 'failed_at', 'failure_code'],
   saas_award_photos: ['family_id', 'id', 'uploaded_by', 'data', 'action_id', 'created_at', 'expires_at', 'committed_at'],
   saas_award_photo_discards: ['family_id', 'id', 'uploaded_by', 'expires_at'],
+  saas_partner_game_settings: ['singleton', 'game_id', 'revision', 'updated_by', 'updated_at'],
   saas_rate_limits: ['scope', 'count', 'expires_at']
 };
-const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5 };
+const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5, saas_partner_game_settings: 6 };
 async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   const names = new Set((await database.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows.map(row => row.name));
   if (!names.has('saas_schema_migrations')) throw new Error('SQLite schema is missing or incomplete. Start the application once to initialize it, or select a complete existing SQLite database.');
@@ -34,13 +35,42 @@ async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   if (!versions.length || versions.length > MIGRATIONS.length || (!allowOlder && versions.length !== MIGRATIONS.length) || versions.some((version, index) => version !== index + 1)) {
     throw new Error('SQLite schema version is unsupported. Use the matching application version or select a compatible existing SQLite database.');
   }
-  const requiredTables = Object.entries(REQUIRED_COLUMNS).filter(([table]) => (TABLE_VERSION[table] || 1) <= versions.length);
+  const version = versions.length;
+  const prefix = allowOlder ? officialPrefix(names, version) : version;
+  const requiredTables = Object.entries(REQUIRED_COLUMNS).filter(([table]) => (TABLE_VERSION[table] || 1) <= prefix);
+  if (prefix < version) {
+    for (const [table, columns] of Object.entries({
+      saas_partner_gardens: ['family_id', 'revision', 'state', 'clock', 'created_at', 'updated_at'],
+      saas_partner_garden_actions: ['family_id', 'action_id', 'input_digest', 'revision', 'created_at'],
+      saas_partner_game_settings: REQUIRED_COLUMNS.saas_partner_game_settings,
+      saas_partner_seed_policies: ['crop_id', 'task_enabled', 'suggested_points', 'earned_threshold']
+    })) if (names.has(table)) requiredTables.push([table, columns]);
+  }
   if (requiredTables.some(([name]) => !names.has(name))) throw new Error('SQLite schema is missing or incomplete. Start the application once to initialize it, or select a complete existing SQLite database.');
   for (const [table, required] of requiredTables) {
     const columns = new Set((await database.query('PRAGMA table_info(' + table + ')')).rows.map(row => row.name));
     if (required.some(column => !columns.has(column))) throw new Error('SQLite schema is missing required columns in ' + table + '. Use a complete matching backup.');
   }
   if ((await database.query('PRAGMA foreign_key_check')).rowCount) throw new Error('SQLite database contains broken foreign key relationships. Restore a consistent private backup.');
+}
+function migrationSql(name) {
+  return fs.readFileSync(path.join(__dirname, 'migrations', name), 'utf8');
+}
+
+// Return the last official migration present in a known local prototype file.
+function officialPrefix(names, version) {
+  if (version < 4) return version;
+  const garden = names.has('saas_partner_gardens'), settings = names.has('saas_partner_game_settings');
+  const policies = names.has('saas_partner_seed_policies'), devices = names.has('saas_parent_devices');
+  const photos = names.has('saas_award_photos');
+  if (names.has('saas_partner_garden_actions') !== garden || names.has('saas_award_photo_discards') !== photos) {
+    throw new Error('SQLite schema is missing or incomplete.');
+  }
+  if (garden && !devices && !photos && settings === (version >= 5) && policies === (version >= 6)) return 3;
+  // The old loader could finish its suffix on a public v4 or v5 before
+  // reporting a schema error and leaving that file with a version 6 marker.
+  if (version === 6 && !garden && devices && policies && photos !== settings) return photos ? 5 : 4;
+  return version;
 }
 async function migrate(database) {
   await database.transaction(async client => {
@@ -56,11 +86,24 @@ async function migrate(database) {
     if (versions.some((version, index) => version !== index + 1 || version > MIGRATIONS.length)) {
       throw new Error('SQLite schema version is unsupported. Use the application version that created this database.');
     }
-    for (let index = versions.length; index < MIGRATIONS.length; index++) {
-      await client.exec(fs.readFileSync(path.join(__dirname, 'migrations', MIGRATIONS[index]), 'utf8'));
+    const names = new Set(tables.map(row => row.name));
+    const version = versions.length, prefix = officialPrefix(names, version);
+    if (prefix < version) {
+      await assertDatabaseSchema(client, { allowOlder: true });
+      if (prefix === 3 && version === 5) await client.exec(migrationSql('legacy-garden/006-partner-seed-policies.sql'));
+      // Only version markers are replaced. Keep garden saves, policies and the
+      // compatible selection table (including its revision and publisher).
+      await client.query('DELETE FROM saas_schema_migrations WHERE version > $1', [prefix]);
     }
+    for (let index = prefix; index < MIGRATIONS.length; index++) {
+      if (prefix < version && index === 5 && names.has('saas_partner_game_settings')) {
+        await client.query('INSERT INTO saas_schema_migrations(version) VALUES (6)');
+      } else {
+        await client.exec(migrationSql(MIGRATIONS[index]));
+      }
+    }
+    await assertDatabaseSchema(client);
   });
-  await assertDatabaseSchema(database);
 }
 async function createStore(options = {}) {
   const ownsDatabase = !options.database;

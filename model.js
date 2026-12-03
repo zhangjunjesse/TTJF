@@ -11,6 +11,17 @@
 
   var MAX_INTEGER = 9007199254740991;
   var own = Object.prototype.hasOwnProperty;
+  var POINT_CATEGORY_DEFAULTS = [
+    { id: 'study', name: '学习', archived: false, words: /学习|阅读|读书|作业|写字|练字|背诵|背单词|复习|预习|练习题|数学|语文|英语/ },
+    { id: 'exercise', name: '运动', archived: false, words: /运动|锻炼|跑步|跳绳|游泳|骑车|骑行|打球|篮球|足球|羽毛球|乒乓球|体操/ },
+    { id: 'chores', name: '家务', archived: false, words: /家务|扫地|拖地|打扫卫生|打扫房间|洗碗|刷碗|洗衣|晾衣|叠衣|叠被|倒垃圾|擦桌|收拾房间|整理房间|浇花/ },
+    { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
+  ];
+  var PARENT_DEVICE_ACTIONS = ['points.add', 'points.categorize', 'pointCategory.save', 'pointItem.save', 'pointItem.delete',
+    'reward.save', 'reward.redeem', 'redemption.approve', 'task.save', 'task.delete', 'task.restore', 'pet.buy'];
+
+  function allowsParentDevice(type) { return PARENT_DEVICE_ACTIONS.indexOf(type) >= 0; }
+
   var GROWTH_THRESHOLDS = [0, 30, 100, 250, 500];
   var STAGE_NAMES = {
     plant: ['晶卵初醒', '晶叶幼龙', '踏星小龙', '星翼飞龙', '星辉守护龙'],
@@ -261,6 +272,60 @@
       validate(rows[i]);
     }
   }
+  function pointCategoryCatalog(state) {
+    return state.pointCategories === undefined ? POINT_CATEGORY_DEFAULTS : state.pointCategories;
+  }
+  function pointCategories(state) {
+    return pointCategoryCatalog(state).map(function (row) {
+      return { id: row.id, name: row.name, archived: row.archived };
+    });
+  }
+  function categoryName(value) {
+    var name = text(value, '分类名称', true, 24);
+    if (name === '未分类') { fail('“未分类”是保留名称'); }
+    return name;
+  }
+  function categoryIndex(state) {
+    var names = Object.create(null), byId = Object.create(null);
+    validateRows(pointCategoryCatalog(state), '加分分类', function (row) {
+      var name = categoryName(row.name).toLowerCase();
+      if (names[name]) { fail('分类名称已使用，可编辑或恢复原分类'); }
+      names[name] = true;
+      bool(row.archived, '分类停用状态');
+      byId[row.id] = row;
+    });
+    return byId;
+  }
+  function checkStoredCategory(byId, value) {
+    if (value !== undefined && value !== '' && !byId[id(value, '加分分类标识')]) { fail('加分分类不存在'); }
+  }
+  function setPointCategory(categories, record, value) {
+    if (value === '') { record.categoryId = ''; return; }
+    var category = find(categories, id(value, '加分分类标识'));
+    if (!category) { fail('加分分类不存在'); }
+    if (category.archived && category.id !== record.categoryId) { fail('该分类已停用，请重新选择'); }
+    record.categoryId = category.id;
+  }
+  function savePointCategory(categories, action) {
+    actionFields(action, ['category']);
+    var input = object(action.category, '加分分类');
+    if (Object.keys(input).some(function (key) { return ['id', 'name', 'archived'].indexOf(key) < 0; })) { fail('加分分类包含无效字段'); }
+    var key = optionalId(input.id, '加分分类标识');
+    var previous = key ? find(categories, key) : null;
+    if (key && !previous) { fail('加分分类不存在'); }
+    var record = { id: key || id('category-' + action.id, '加分分类标识'), name: categoryName(field(input, previous, 'name')),
+      archived: bool(field(input, previous, 'archived', false), '分类停用状态') };
+    if (previous) { categories[categories.indexOf(previous)] = record; }
+    else { categories.push(record); }
+    return record;
+  }
+  function awardCategoryByName(categories, action) {
+    if (own.call(action, 'categoryId')) { fail('请选择已有分类或新建一个分类'); }
+    var name = categoryName(action.newCategoryName), normalized = name.toLowerCase();
+    var existing = categories.find(function (row) { return row.name.toLowerCase() === normalized; });
+    if (existing && existing.archived) { fail('同名分类已归档，请先恢复或换个名称'); }
+    return existing || savePointCategory(categories, { id: action.id, type: 'pointCategory.save', category: { name: name } });
+  }
   function farmInitialized(state) { return !!(state.farm && state.farm.initialized); }
   function farmBatchId(value) {
     // Prefix plus plot suffix must still fit when the public action ID is 200 characters.
@@ -399,10 +464,12 @@
       if (row.ackAt !== undefined && row.ackAt !== '') { storedTimestamp(row.ackAt); }
       if (row.snoozeUntil !== undefined && row.snoozeUntil !== '') { storedTimestamp(row.snoozeUntil); }
     });
+    var categoriesById = categoryIndex(state);
     validateRows(state.pointItems, '加分项', function (row) {
       text(row.name, '加分项名称', true, 120);
       integer(row.points, '加分项分值', 1);
       text(row.reason, '预设原因', false);
+      checkStoredCategory(categoriesById, row.categoryId);
       bool(row.enabled, '启用状态');
     });
     validateRows(state.rewards, '奖励', function (row) {
@@ -418,6 +485,7 @@
       integer(row.points, '加分分值', 1);
       text(row.reason, '加分原因', false);
       optionalId(row.itemId, '加分项标识');
+      checkStoredCategory(categoriesById, row.categoryId);
       storedTimestamp(row.at);
       if (row.photoIds !== undefined) {
         awardPhotoIds(row.photoIds).forEach(function (photoId) {
@@ -430,6 +498,7 @@
       id(row.rewardId, '奖励标识');
       text(row.name, '奖励名称', true, 120);
       integer(row.points, '兑换分值', 1);
+      if (row.quantity !== undefined && row.points % integer(row.quantity, '兑换数量', 1) !== 0) { fail('兑换记录的礼品单价无效'); }
       member(row.category, ['daily', 'weekend', 'outing'], '奖励类别');
       text(row.note, '兑换备注', false);
       storedTimestamp(row.at);
@@ -467,6 +536,7 @@
       if (!find(state.rewards, row.rewardId)) { fail('申请对应奖励不存在'); }
       text(row.name, '奖励名称', true, 120);
       integer(row.points, '申请分值', 1);
+      if (row.quantity !== undefined && row.points % integer(row.quantity, '申请数量', 1) !== 0) { fail('申请单价无效'); }
       member(row.category, ['daily', 'weekend', 'outing'], '奖励类别');
       member(row.status, ['pending', 'cancelled', 'approved'], '申请状态');
       storedTimestamp(row.createdAt);
@@ -746,6 +816,108 @@
     });
     return ranked.map(function (row) { return row.item; });
   }
+  function behaviorText(value) {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+  }
+  function historicalCategory(points, activeIds, matches) {
+    var votes = Object.create(null), most = 0, suggested;
+    points.forEach(function (row) {
+      if (!own.call(row, 'categoryId') || !matches(row)) { return; }
+      var choice = activeIds[row.categoryId] ? row.categoryId : '';
+      votes[choice] = (votes[choice] || 0) + 1;
+    });
+    Object.keys(votes).forEach(function (categoryId) {
+      if (votes[categoryId] > most) { most = votes[categoryId]; suggested = categoryId; }
+      else if (votes[categoryId] === most) { suggested = ''; }
+    });
+    return suggested;
+  }
+  // A complete activity can match a more specific family category. A mention in
+  // an unrelated activity (e.g. “读了关于吃饭的绘本”) is insufficient.
+  var ACTIVITY_CATEGORIES = [
+    { names: ['饮食习惯', '用餐习惯', '饮食'], broader: '生活习惯',
+      activity: /^(?:(?:给|孩子|今天|每天|这次|自己|自主|独立|主动|自觉|按时|准时|认真|好好|安静|很快|已经|能))*(?:吃(?:完了?|了)?(?:饭|早饭|午饭|晚饭|早餐|午餐|晚餐)|用餐|进餐)(?:(?:时|的时候)?(?:很快|速度快|快了?|快多了|比较快|按时|不磨蹭|没有磨蹭|没磨蹭|不挑食|光盘|吃得干净|吃得很好))?[了。！!]?$/ },
+    { names: ['音乐', '器乐'], broader: '艺术',
+      activity: /^(?:(?:今天|每天|坚持|认真|自己|独立|主动|练习))*(?:练琴|弹钢琴|拉小提琴|弹吉他|吹长笛)(?:\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分钟|小时|遍|次))?[了。！!]?$/ },
+    { names: ['绘画', '美术'], broader: '艺术',
+      activity: /^(?:(?:今天|每天|坚持|认真|自己|独立|主动|练习))*(?:画画|画水彩画|画素描|画国画)(?:\s*[零〇一二两三四五六七八九十百\d]+\s*(?:分钟|小时|张|幅))?[了。！!]?$/ }
+  ];
+  function pointCategorySuggestion(state, input) {
+    var active = pointCategories(state).filter(function (category) { return !category.archived; });
+    var activeIds = Object.create(null);
+    active.forEach(function (category) { activeIds[category.id] = true; });
+    var name = behaviorText(input.name), reason = behaviorText(input.reason);
+    if (input.itemId) {
+      var item = find(state.pointItems, input.itemId);
+      if (!item || !item.enabled) { return {categoryId:''}; }
+      if (own.call(item, 'categoryId')) { return {categoryId:activeIds[item.categoryId] ? item.categoryId : ''}; }
+      if (!name) { name = behaviorText(item.name); }
+      var byItem = historicalCategory(state.points, activeIds, function (row) { return row.itemId === item.id; });
+      if (byItem !== undefined) { return {categoryId:byItem}; }
+    } else if (name) {
+      var templates = state.pointItems.filter(function (entry) {
+        return entry.enabled && own.call(entry, 'categoryId') && behaviorText(entry.name) === name;
+      });
+      if (templates.length) {
+        var choice = templates[0].categoryId;
+        return {categoryId:activeIds[choice] && templates.every(function (entry) { return entry.categoryId === choice; }) ? choice : ''};
+      }
+    }
+    if (name) {
+      var byName = historicalCategory(state.points, activeIds, function (row) {
+        return (!input.itemId || !row.itemId) && behaviorText(row.name) === name;
+      });
+      if (byName !== undefined) { return {categoryId:byName}; }
+    }
+    var exact = active.filter(function (category) {
+      var label = behaviorText(category.name);
+      return label === name || label === reason;
+    });
+    if (exact.length) { return {categoryId:exact.length === 1 ? exact[0].id : ''}; }
+    var words = name + ' ' + reason;
+    var matches = active.filter(function (category) {
+      return POINT_CATEGORY_DEFAULTS.some(function (rule) { return category.name === rule.name && rule.words.test(words); });
+    });
+    var topics = ACTIVITY_CATEGORIES.filter(function (topic) { return topic.activity.test(name) || topic.activity.test(reason); });
+    if (topics.length > 1) { return {categoryId:''}; }
+    if (topics.length) {
+      var topic = topics[0];
+      var specific = active.filter(function (row) { return topic.names.indexOf(row.name) >= 0; });
+      var relevant = specific.length ? specific : active.filter(function (row) { return row.name === topic.broader; });
+      if (matches.some(function (row) { return row.name !== topic.broader; })) { return {categoryId:''}; }
+      if (relevant.length) { return {categoryId:relevant.length === 1 ? relevant[0].id : ''}; }
+      if (!pointCategoryCatalog(state).some(function (row) { return topic.names.indexOf(row.name) >= 0; })) {
+        return {suggestedCategoryName:topic.names[0]};
+      }
+    }
+    return matches.length ? {categoryId:matches.length === 1 ? matches[0].id : ''} : {};
+  }
+  function suggestPointCategory(state, input) {
+    return pointCategorySuggestion(state, input).categoryId || '';
+  }
+  function categoryAnalysis(state, now, days, zone, previousOffsetDays) {
+    days = integer(days === undefined ? 7 : days, '统计天数', 1);
+    previousOffsetDays = integer(previousOffsetDays === undefined ? days : previousOffsetDays, '对比间隔天数', days);
+    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
+    var to = dateKey(now, zone), from = addDays(to, 1 - days, zone);
+    var previousTo = addDays(to, -previousOffsetDays, zone), previousFrom = addDays(from, -previousOffsetDays, zone);
+    var categories = pointCategories(state).concat([{ id: '', name: '未分类' }]);
+    var byId = Object.create(null);
+    var rows = categories.map(function (category) {
+      var row = { categoryId: category.id, name: category.name, points: 0, count: 0, previousPoints: 0, previousCount: 0 };
+      byId[category.id] = row;
+      return row;
+    });
+    state.points.forEach(function (record) {
+      var day = dateKey(record.at, zone);
+      if (day < previousFrom || day > to) { return; }
+      var row = byId[record.categoryId || ''];
+      if (day <= previousTo) { row.previousPoints += record.points; row.previousCount += 1; }
+      else if (day >= from) { row.points += record.points; row.count += 1; }
+    });
+    return { from: from, to: to, previousFrom: previousFrom, previousTo: previousTo,
+      rows: rows.filter(function (row) { return row.count || row.previousCount; }) };
+  }
   function growthStages(kind) {
     kind = member(kind === undefined ? 'plant' : kind, ['plant', 'capybara'], '伙伴种类');
     return STAGE_NAMES[kind].map(function (name, index) { return { stage: index + 1, at: GROWTH_THRESHOLDS[index], name: name }; });
@@ -769,9 +941,15 @@
       previousAt: previousAt, nextAt: nextAt, remaining: nextAt - xp,
       progress: (xp - previousAt) / (nextAt - previousAt), stars: stars };
   }
-  function availability(state, rewardId, now, zone) {
-    var balance = totals(state);
+  function availability(state, rewardId, now, zone, quantity) {
     var reward = find(state.rewards, rewardId);
+    var count = integer(quantity === undefined ? 1 : quantity, '兑换数量', 1);
+    var cost = reward && reward.points * count;
+    if (cost > MAX_INTEGER) { return { allowed: false, reason: '兑换总分过大，请核对数量' }; }
+    return redemptionAvailability(state, reward, cost, now, zone);
+  }
+  function redemptionAvailability(state, reward, cost, now, zone) {
+    var balance = totals(state);
     var parts = calendarParts(now, zone);
     var last = calendarKey(parts.date);
     if (!reward) { return { allowed: false, reason: '奖励不存在' }; }
@@ -783,10 +961,67 @@
     if (reward.category === 'outing' && parts.day < last.getUTCDate() - state.settings.monthEndDays + 1) {
       return { allowed: false, reason: '月度出游在每月最后' + state.settings.monthEndDays + '天可兑换' };
     }
-    if (balance.available < reward.points) {
-      return { allowed: false, reason: '还差 ' + (reward.points - balance.available) + ' 分' };
+    if (balance.available < cost) {
+      return { allowed: false, reason: '还差 ' + (cost - balance.available) + ' 分' };
     }
     return { allowed: true, reason: '' };
+  }
+  function rewardRecord(key, input, previous) {
+    var record = {
+      id: key,
+      name: text(field(input, previous, 'name', ''), '奖励名称', true, 120),
+      points: integer(field(input, previous, 'points'), '兑换分值', 1),
+      category: member(field(input, previous, 'category', 'daily'), ['daily', 'weekend', 'outing'], '奖励类别'),
+      enabled: bool(field(input, previous, 'enabled', true), '启用状态'),
+      icon: field(input, previous, 'icon', '')
+    };
+    if (!record.icon) { record.icon = { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[record.category]; }
+    member(record.icon, ['pencil', 'burger', 'mountain'], '奖励图标');
+    return record;
+  }
+  function namedRedemptionReward(state, action, quantity, expectedPoints) {
+    if (own.call(action, 'rewardId')) { fail('请只提供礼品标识或名称'); }
+    var name = text(action.rewardName, '礼品名称', true, 120);
+    var matches = state.rewards.filter(function (reward) { return reward.name.trim() === name; });
+    if (matches.length > 1) { fail('有多件同名礼品，请选择具体礼品'); }
+    if (matches.length === 1) { return matches[0]; }
+    if (expectedPoints % quantity !== 0) { fail('礼品单价须为整数，请核对数量和总扣分'); }
+    var key = id('reward-' + action.id, '奖励标识');
+    if (find(state.rewards, key)) { fail('礼品标识已被使用，请重新核对'); }
+    var reward = rewardRecord(key, { name: name, points: expectedPoints / quantity }, null);
+    state.rewards.push(reward);
+    return reward;
+  }
+  function redeemReward(state, action, now, zone, at) {
+    var byName = own.call(action, 'rewardName'), hasQuantity = own.call(action, 'quantity');
+    var approval = action.type === 'redemption.approve';
+    if (approval && (byName || hasQuantity)) { fail('兑换申请须按原礼品和数量批准'); }
+    var quantity = hasQuantity ? integer(action.quantity, '兑换数量', 1) : 1;
+    var expectedPoints = approval || byName || hasQuantity || own.call(action, 'expectedPoints') ? integer(action.expectedPoints, '确认分值', 1) : null;
+    var request, reward;
+    if (approval) {
+      request = find(state.requests, id(action.requestId, '申请标识'));
+      if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
+      quantity = request.quantity || 1;
+      reward = find(state.rewards, request.rewardId);
+    } else if (byName) {
+      reward = namedRedemptionReward(state, action, quantity, expectedPoints);
+    } else {
+      reward = find(state.rewards, id(action.rewardId, '奖励标识'));
+    }
+    if (!reward) { fail('奖励不存在'); }
+    var cost = integer(reward.points * quantity, '兑换总分', 1);
+    if (expectedPoints !== null && expectedPoints !== cost) { fail('礼品价格已变化，请按最新分值重新确认'); }
+    var permission = redemptionAvailability(state, reward, cost, now, zone);
+    if (!permission.allowed) { fail(permission.reason); }
+    var record = {
+      id: id('redeem-' + action.id, '兑换记录标识'), rewardId: reward.id,
+      name: reward.name, points: cost, category: reward.category,
+      note: text(action.note, '兑换备注', false), at: at
+    };
+    if (byName || hasQuantity || quantity > 1) { record.quantity = quantity; }
+    state.redemptions.push(record);
+    if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
   }
   function normalize(state) {
     totals(state);
@@ -798,6 +1033,7 @@
     if (next.petCare === undefined) { next.petCare = []; }
     if (next.petScene === undefined) { next.petScene = 'home'; }
     if (next.farm === undefined) { next.farm = null; }
+    if (next.pointCategories === undefined) { next.pointCategories = pointCategories(next); }
     next.tasks.forEach(function (task) {
       if (task.ackAt === undefined) { task.ackAt = ''; }
       if (task.snoozeUntil === undefined) { task.snoozeUntil = ''; }
@@ -914,6 +1150,13 @@
         previous.ackAt = '';
         previous.snoozeUntil = timestamp(current.getTime() + 10 * 60000);
       }
+    } else if (action.type === 'pointCategory.save') {
+      savePointCategory(next.pointCategories, action);
+    } else if (action.type === 'points.categorize') {
+      actionFields(action, ['pointId', 'categoryId']);
+      record = find(next.points, id(action.pointId, '加分记录标识'));
+      if (!record) { fail('加分记录不存在'); }
+      setPointCategory(next.pointCategories, record, action.categoryId);
     } else if (action.type === 'points.add') {
       key = optionalId(action.itemId, '加分项标识');
       previous = key ? find(next.pointItems, key) : null;
@@ -934,27 +1177,37 @@
         reason: text(action.reason, '加分原因', false),
         at: at
       };
+      if (own.call(action, 'newCategoryName')) { record.categoryId = awardCategoryByName(next.pointCategories, action).id; }
+      else if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, record, action.categoryId); }
+      else if (previous && own.call(previous, 'categoryId') && (!previous.categoryId || !find(next.pointCategories, previous.categoryId).archived)) {
+        record.categoryId = previous.categoryId;
+      }
       if (own.call(action, 'photoIds')) { record.photoIds = awardPhotoIds(action.photoIds); }
       if (action.saveAsTemplate) {
         record.itemId = id('item-' + action.id, '加分项标识');
         if (find(next.pointItems, record.itemId)) { fail('新常用项标识已存在，请重新确认'); }
-        next.pointItems.push({ id: record.itemId, name: record.name, points: record.points, reason: record.reason, enabled: true });
+        var template = { id: record.itemId, name: record.name, points: record.points, reason: record.reason, enabled: true };
+        if (own.call(record, 'categoryId')) { template.categoryId = record.categoryId; }
+        next.pointItems.push(template);
       }
       next.points.push(record);
     } else if (action.type === 'redemption.request') {
       key = id(action.rewardId, '奖励标识');
-      permission = availability(next, key, current, zone);
+      var requestQuantity = own.call(action, 'quantity') ? integer(action.quantity, '兑换数量', 1) : 1;
+      permission = availability(next, key, current, zone, requestQuantity);
       if (!permission.allowed) { fail(permission.reason); }
       previous = find(next.rewards, key);
       request = null;
       next.requests.forEach(function (item) {
-        if (item.status === 'pending' && item.rewardId === key) { request = item; }
+        if (item.status === 'pending' && item.rewardId === key && (item.quantity || 1) === requestQuantity) { request = item; }
         else if (item.status === 'pending') { item.status = 'cancelled'; item.updatedAt = at; }
       });
       if (!request) {
-        next.requests.push({ id: id('request-' + action.id, '申请标识'), rewardId: key,
-          name: previous.name, points: previous.points, category: previous.category,
-          status: 'pending', createdAt: at, updatedAt: at, redemptionId: '' });
+        request = { id: id('request-' + action.id, '申请标识'), rewardId: key,
+          name: previous.name, points: previous.points * requestQuantity, category: previous.category,
+          status: 'pending', createdAt: at, updatedAt: at, redemptionId: '' };
+        if (requestQuantity > 1) { request.quantity = requestQuantity; }
+        next.requests.push(request);
       }
     } else if (action.type === 'redemption.cancel') {
       request = find(next.requests, id(action.requestId, '申请标识'));
@@ -962,27 +1215,7 @@
       if (request.status === 'approved') { fail('已经确认的兑换不能取消'); }
       request.status = 'cancelled'; request.updatedAt = at;
     } else if (action.type === 'reward.redeem' || action.type === 'redemption.approve') {
-      request = null;
-      if (action.type === 'redemption.approve') {
-        request = find(next.requests, id(action.requestId, '申请标识'));
-        if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
-        key = request.rewardId;
-      } else { key = id(action.rewardId, '奖励标识'); }
-      previous = find(next.rewards, key);
-      if (!previous) { fail('奖励不存在'); }
-      if (request || own.call(action, 'expectedPoints')) {
-        integer(action.expectedPoints, '确认分值', 1);
-        if (action.expectedPoints !== previous.points) { fail('礼品价格已变化，请按最新分值重新确认'); }
-      }
-      permission = availability(next, key, current, zone);
-      if (!permission.allowed) { fail(permission.reason); }
-      record = {
-        id: id('redeem-' + action.id, '兑换记录标识'), rewardId: previous.id,
-        name: previous.name, points: previous.points, category: previous.category,
-        note: text(action.note, '兑换备注', false), at: at
-      };
-      next.redemptions.push(record);
-      if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
+      redeemReward(next, action, current, zone, at);
     } else if (action.type === 'pointItem.save') {
       input = object(action.item, '加分项');
       key = optionalId(input.id, '加分项标识') || id('item-' + action.id, '加分项标识');
@@ -994,6 +1227,8 @@
         reason: text(field(input, previous, 'reason', ''), '预设原因', false),
         enabled: bool(field(input, previous, 'enabled', true), '启用状态')
       };
+      if (previous && own.call(previous, 'categoryId')) { record.categoryId = previous.categoryId; }
+      if (own.call(input, 'categoryId')) { setPointCategory(next.pointCategories, record, input.categoryId); }
       if (previous) { next.pointItems[next.pointItems.indexOf(previous)] = record; }
       else { next.pointItems.push(record); }
     } else if (action.type === 'pointItem.delete') {
@@ -1006,16 +1241,7 @@
       input = object(action.reward, '奖励');
       key = optionalId(input.id, '奖励标识') || id('reward-' + action.id, '奖励标识');
       previous = find(next.rewards, key);
-      record = {
-        id: key,
-        name: text(field(input, previous, 'name', ''), '奖励名称', true, 120),
-        points: integer(field(input, previous, 'points'), '兑换分值', 1),
-        category: member(field(input, previous, 'category', 'daily'), ['daily', 'weekend', 'outing'], '奖励类别'),
-        enabled: bool(field(input, previous, 'enabled', true), '启用状态'),
-        icon: field(input, previous, 'icon', '')
-      };
-      if (!record.icon) { record.icon = { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[record.category]; }
-      member(record.icon, ['pencil', 'burger', 'mountain'], '奖励图标');
+      record = rewardRecord(key, input, previous);
       if (previous) { next.rewards[next.rewards.indexOf(previous)] = record; }
       else { next.rewards.push(record); }
     } else if (action.type === 'settings.update') {
@@ -1040,6 +1266,7 @@
       childAvatar: '',
       pet: { kind: 'plant', name: '芽芽' },
       tasks: [],
+      pointCategories: pointCategories({}),
       pointItems: [],
       rewards: [],
       points: [],
@@ -1082,6 +1309,7 @@
         task('task-plant', '给小植物浇水', 2, '09:00', '看看它有没有长出新叶子', false),
         task('event-birthday', '妈妈生日', 7, '', '一起准备一张亲手做的贺卡', false, 'event')
       ],
+      pointCategories: pointCategories({}),
       pointItems: [
         { id: 'point-reading', name: '自主阅读', points: 5, reason: '今天主动读了一会儿自己选的书', enabled: true },
         { id: 'point-focus', name: '专心完成作业', points: 8, reason: '把今天的作业认真完成了', enabled: true },
@@ -1119,5 +1347,7 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, totals: totals,
-    availability: availability, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems, petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
+    availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
+    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis,
+    petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));
