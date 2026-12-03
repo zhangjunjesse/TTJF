@@ -133,13 +133,13 @@ function namedRewardQuantity(text,reward) {
   const index=text.indexOf(reward.name);
   if (index<0) return undefined;
   const before=text.slice(0,index).trimEnd(), after=text.slice(index+reward.name.length).trimStart();
-  const clause=after.replace(/^[，,。\s]+/,'').split(/[，,？?。！!]/,1)[0].trim();
+  const clause=after.replace(/^[，,。\s]+/,'').split(/[，,？?。！!；;]|(?=够不够|够吗|还差|差多少|可以吗|能换吗)/,1)[0].trim();
   const marked=markedCount.exec(clause);
   const count=afterReward.exec(before) || beforeReward.exec(after) || detachedCount.exec(clause);
   if (quantityRange.test(before) || quantityRange.test(after)) return 0;
   if (marked?.index===0) return redemptionInteger(marked[1] || marked[2]);
   if (count) return redemptionInteger(count[1]);
-  if (endsWithUnparsedCount.test(before) || startsWithUnparsedCount.test(after)) return 0;
+  if (/^[×＊*xXｘＸ]/.test(clause) || endsWithUnparsedCount.test(before) || startsWithUnparsedCount.test(after)) return 0;
 }
 function rewardInquiryResult(text,state,now,context,readArgs={}) {
   const matches=T.namedMatches(state.rewards,text,'name');

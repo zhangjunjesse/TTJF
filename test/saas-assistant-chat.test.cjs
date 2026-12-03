@@ -1215,6 +1215,9 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'eligibilit
     } else if (scenario.endsWith('-inquiry')) {
       const before=await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
       const text=scenario==='marked-inquiry'?'我想兑换玩具车×2，够不够？':'我想兑换玩具车，能换两辆吗？还差多少分？';
+      const spoken=await say(text.replace(/[，？]/g,''));
+      assert.match(spoken.messages.at(-1).text,/2 件共 14 分.*差 7 分/);
+      assert.equal(spoken.draft,undefined);
       const reply=await say(text);
       assert.match(reply.messages.at(-1).text,/2 件共 14 分.*差 7 分/);
       assert.equal(reply.draft,undefined);
