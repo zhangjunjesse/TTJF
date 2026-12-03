@@ -1155,3 +1155,57 @@ test('calendar asks which day midnight belongs to and keeps noon distinct',async
   }
   assert.equal((await service.chat('明天中午十二点提醒我交费',state,clock,{})).action.payload.task.time,'12:00');
 });
+
+test('calendar separates query, new reminder and change dates independently of tool order',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00');
+  let state=M.createSeed(clock);
+  for (const date of ['2026-11-17','2026-11-18']) {
+    state=M.apply(state,{id:date,type:'task.save',task:{title:'郊游',date,time:'09:00'}},clock,T.ZONE);
+  }
+  const read=['read_tasks',{date:'2026-11-17'}];
+  const cancel=date=>['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate:date}];
+  const text='看看明天有什么安排，再取消后天的郊游';
+  for (const service of [local(),tools([read,cancel('2026-11-18')]),tools([cancel('2026-11-18'),read])]) {
+    const {steps}=await service.chat(text,state,clock,{context:{view:'reminders'}});
+    assert.equal(steps.find(s=>s.query)?.query.date,'2026-11-17');
+    assert.equal(steps.find(s=>s.action)?.action.payload.taskId,'task-2026-11-18');
+  }
+  for (const prompt of [text,'取消后天的郊游，然后看看明天的安排','看看明天有什么安排再取消后天的郊游','取消明天或后天的郊游']) {
+    const result=await tools([cancel('2026-11-17')]).chat(prompt,state,clock);
+    assert.equal(result.kind,'clarify',prompt);
+  }
+  const add=date=>tools([read,['draft_reminder',{date,title:'家长会',time:''}]]);
+  const request='看看明天有什么安排，再帮我后天加个家长会';
+  assert.equal((await add('2026-11-18').chat(request,state,clock)).steps[1].action.payload.task.date,'2026-11-18');
+  assert.equal((await add('2026-11-17').chat(request,state,clock)).steps[1].kind,'clarify');
+  assert.equal((await add('2026-11-18').chat('看看明天有什么安排，再帮我那天加个家长会',state,clock)).steps[1].kind,'clarify');
+});
+
+test('calendar matches spaced numeric years for local and connected requests',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'), state=M.createSeed(clock);
+  const add=date=>tools([['draft_reminder',{date,title:'买菜',time:''}]]);
+  for (const date of ['2028年 12月20日','2028 年 12 月 20 日','2028年　12月20号']) {
+    const text=date+'提醒我买菜';
+    for (const service of [local(),add('2028-12-20')]) {
+      const task=(await service.chat(text,state,clock)).action?.payload.task;
+      assert.deepEqual([task?.date,task?.title],['2028-12-20','买菜'],text);
+    }
+    assert.equal((await add('2026-12-20').chat(text,state,clock)).kind,'clarify');
+    assert.equal((await tools([['read_tasks',{date:'2026-12-20'}]]).chat(date+'有什么安排',state,clock)).kind,'clarify');
+  }
+  assert.equal((await local().chat('提醒我明年下个月5号买书',state,clock)).kind,'clarify');
+});
+
+test('calendar keeps zero hours distinct from afternoon corrections and ambiguous midnight',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'), state=M.createSeed(clock), service=local();
+  const draft=await service.chat('明天下午三点提醒我交费',state,clock);
+  const options={draft,draftStatus:{actions:[{index:0,type:'task.save',status:'pending'}]}};
+  for (const [text,time] of [['改到零点','00:00'],['改到0点半','00:30'],['改到四点','16:00']]) {
+    assert.equal((await service.chat(text,state,clock,options)).action?.payload.task.time,time,text);
+  }
+  const noon=tools([['draft_calendar_change',{operation:'move',reference:'last',time:'12:00'}]]);
+  assert.equal((await noon.chat('改到零点',state,clock,options)).kind,'clarify');
+  for (const client of [service,tools([['draft_reminder',{title:'带水',date:'2026-11-17',time:'12:00'}]])]) {
+    assert.equal((await client.chat('明天半夜十二点提醒我带水',state,clock)).kind,'clarify');
+  }
+});

@@ -918,3 +918,54 @@ test('calendar clearing chat removes date references before cancellation and kee
   assert.equal(after.find(t=>t.title==='买菜').date,'2027-01-05');
   assert.equal(after.find(t=>t.title==='交费').date,'2027-12-20');
 });
+
+test('calendar only cancels the requested date after a different date was queried',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  let calls;
+  const assistantService=createAssistantService({apiKey:'test-key',chatEnabled:true,fetch:async()=>{
+    const tool_calls=calls.map(([name,args],i)=>({id:'call-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}}));
+    return Response.json({choices:[{message:{tool_calls}}]});
+  }});
+  const f=await H.fixture(t,{assistantService});
+  const owner=await H.family(f,await H.register(f,'calendar-two-dates@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation}=(await read(f,owner)).body;
+  const ask=async text=>(await turn(f,owner,generation,text)).body;
+  const tasks=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  async function save(draft,index) {
+    const body=command(draft,index);
+    assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
+  }
+  for (const date of ['2026-11-17','2026-11-18']) {
+    calls=[['draft_reminder',{title:'郊游',date,time:'09:00'}]];
+    await save((await ask(date+'上午九点提醒我郊游')).draft);
+  }
+  const before=await tasks(), text='看看明天有什么安排，再取消后天的郊游';
+  const plan=sourceDate=>[['read_tasks',{date:'2026-11-17'}],['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate}]];
+  calls=plan('2026-11-17');
+  const wrong=await ask(text);
+  assert.equal(wrong.draft,undefined);
+  assert.equal(wrong.messages.at(-1).result.steps[1].kind,'clarify');
+  assert.deepEqual(await tasks(),before);
+  calls=plan('2026-11-18');
+  const right=await ask(text);
+  assert.deepEqual(await tasks(),before);
+  await save(right.draft,1);
+  const after=await tasks();
+  assert.deepEqual(after.find(t=>t.date==='2026-11-17'),before.find(t=>t.date==='2026-11-17'));
+  assert.equal(after.find(t=>t.date==='2026-11-18').deleted,true);
+});
+
+test('calendar keeps zero hours and spaced years after approval in SQLite',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-zero@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation}=(await read(f,owner)).body;
+  for (const text of ['明天下午三点提醒我交费','改到零点','2028年 12月20日提醒我买菜']) {
+    const body=command((await turn(f,owner,generation,text)).body.draft);
+    assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
+  }
+  const tasks=(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  assert.deepEqual(tasks.map(t=>[t.title,t.date,t.time]).sort(),[['交费','2026-11-17','00:00'],['买菜','2028-12-20','']].sort());
+});
