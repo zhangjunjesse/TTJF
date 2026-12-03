@@ -1237,6 +1237,13 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-
       assert.equal(M.totals(after).available,24);
     } else if (scenario.endsWith('-inquiry')) {
       const before=await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
+      if (scenario==='detached-inquiry') {
+        for (const question of ['我想兑换玩具车，能换两辆吗我还差多少分？','我想兑换玩具车，能换两辆不？','我想兑换玩具车，能换2辆车吗？']) {
+          const answer=await say(question);
+          assert.match(answer.messages.at(-1).text,/2 件共 14 分.*差 7 分/,question);
+          assert.equal(answer.draft,undefined);
+        }
+      }
       const text=redemptionInquiries[scenario];
       const spoken=await say(text.replace(/[，？]/g,''));
       assert.match(spoken.messages.at(-1).text,/2 件共 14 分.*差 7 分/);
