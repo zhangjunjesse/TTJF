@@ -715,6 +715,17 @@ test('model reward tools preserve the explicit quantity in a conversational elig
   }
 });
 
+test('gift inquiries distinguish a requested count from points and unrelated quantities',async()=>{
+  const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+  for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:1}]])]) {
+    for (const text of ['我想兑换玩具车，我有两个孩子，够吗？','我想兑换玩具车，我再做两次家务就够吗？','我想兑换玩具车，现在能换两乘吗？']) {
+      assert.equal((await service.chat(text,state,now)).kind,'clarify',text);
+    }
+    const reply=await service.chat('我想兑换玩具车，我有14个积分，够换两辆吗？',state,now);
+    assert.equal(reply.query.quantity,2);
+  }
+});
+
 test('catalog quantities in purchase notation override a model-created gift name',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
   for (const mark of ['×2','＊２','（两辆）','(2辆)',' x 2']) {
