@@ -1107,3 +1107,46 @@ test('calendar never silently drops unclear dates or additional destination time
     assert.equal((await partial.chat(text,state,clock,options)).kind,'clarify',text);
   }
 });
+
+test('calendar needs a resolved day even when only one task matches the name',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00');
+  const state=M.apply(M.createSeed(clock),{id:'outing',type:'task.save',task:{title:'郊游',date:'2026-11-17',time:'09:00'}},clock,T.ZONE);
+  const options={context:{view:'points'}};
+  for (const service of [local(),tools([['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate:'2026-11-17'}]])]) {
+    assert.equal((await service.chat('取消那天的郊游',state,clock,options)).kind,'clarify');
+    assert.equal((await service.chat('取消那天的郊游',state,clock,{context:{selectedDate:'2026-11-18'}})).kind,'clarify');
+  }
+  const service=local();
+  for (const text of ['那天有什么安排','把当天的郊游改到下午三点','把郊游改到那天下午三点','这天提醒我带水']) {
+    assert.equal((await service.chat(text,state,clock,options)).kind,'clarify',text);
+  }
+  const result=await service.chat('明天有什么安排',state,clock,options);
+  const next=await service.chat('取消那天的郊游',state,clock,{messages:[{role:'assistant',result}]});
+  assert.equal(next.action.payload.taskId,'task-outing');
+});
+
+test('calendar consumes the complete relative month and year across year boundaries',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'), service=local(), state=M.createSeed(clock);
+  const options={context:{view:'reminders',selectedDate:'2026-11-20'}};
+  for (const [when,date] of [['下下个月5号','2027-01-05'],['明年12月20日','2027-12-20'],['后年2月29日','2028-02-29']]) {
+    const reply=await service.chat(when+'提醒我交费',state,clock,options);
+    assert.deepEqual(reply.action?.payload.task,{title:'交费',type:'task',time:'',date},when);
+    assert.equal((await service.chat(when+'有什么安排',state,clock,options)).query.date,date);
+  }
+  for (const when of ['下下下个月5号','明年2月29日','明年下个月5号']) {
+    assert.equal((await service.chat(when+'提醒我带水',state,clock,options)).kind,'clarify',when);
+  }
+});
+
+test('calendar asks which day midnight belongs to and keeps noon distinct',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'), service=local();
+  const state=M.apply(M.createSeed(clock),{id:'art',type:'task.save',task:{title:'画画课',date:'2026-11-17',time:'09:00'}},clock,T.ZONE);
+  const text='把明天的画画课改到后天晚上十二点';
+  for (const client of [service,tools([['draft_calendar_change',{operation:'move',title:'画画课',date:'2026-11-18',time:'12:00'}]])]) {
+    assert.equal((await client.chat(text,state,clock,{})).kind,'clarify');
+  }
+  for (const when of ['今晚12:00','明晚十二点半','后天晚上12点']) {
+    assert.equal((await service.chat(when+'提醒我交费',state,clock,{})).kind,'clarify',when);
+  }
+  assert.equal((await service.chat('明天中午十二点提醒我交费',state,clock,{})).action.payload.task.time,'12:00');
+});

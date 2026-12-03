@@ -888,3 +888,33 @@ test('calendar keeps both saved tasks intact on unmatched evenings and batch mov
   const outing=after.find(row=>row.title==='郊游');
   assert.deepEqual([outing.id,outing.date,outing.time,outing.deleted],[before.find(row=>row.title==='郊游').id,'2026-12-05','16:00',false]);
 });
+
+test('calendar clearing chat removes date references before cancellation and keeps persisted dates exact',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-reference@example.test'));
+  await H.setup(f,owner,'math');
+  let {generation}=(await read(f,owner)).body;
+  const ask=async text=>(await turn(f,owner,generation,text,crypto.randomUUID(),{view:'points'})).body;
+  const tasks=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  async function save(text) {
+    const body=command((await ask(text)).draft);
+    assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
+  }
+  await save('明天上午九点提醒我郊游');
+  await ask('明天有什么安排');
+  generation=(await clear(f,owner,generation)).body.generation;
+  const before=await tasks();
+  for (const text of ['取消那天的郊游','把明天的郊游改到后天晚上十二点']) {
+    const reply=await ask(text);
+    assert.equal(reply.draft,undefined,text);
+    assert.equal(reply.messages.at(-1).result.kind,'clarify',text);
+    assert.deepEqual(await tasks(),before);
+  }
+  await save('下下个月5号提醒我买菜');
+  await save('明年12月20日提醒我交费');
+  const after=await tasks();
+  assert.deepEqual(after.find(t=>t.title==='郊游'),before.find(t=>t.title==='郊游'));
+  assert.equal(after.find(t=>t.title==='买菜').date,'2027-01-05');
+  assert.equal(after.find(t=>t.title==='交费').date,'2027-12-20');
+});
