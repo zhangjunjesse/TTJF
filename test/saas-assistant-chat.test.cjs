@@ -1136,6 +1136,10 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
 const redemptionInquiries = {
+  'quoted-question-inquiry': '我能兑换「玩具车」×2吗？',
+  'subject-inquiry': '玩具车我能换两辆吗？',
+  'repeated-inquiry': '我想兑换玩具车，换两辆够吗？',
+  'time-inquiry': '我想兑换玩具车，现在能换两辆吗？',
   'marked-inquiry': '我想兑换玩具车×2，够不够？',
   'detached-inquiry': '我想兑换玩具车，能换两辆吗？还差多少分？',
   'quoted-inquiry': '我想兑换「玩具车」×2，够不够？',
@@ -1237,6 +1241,16 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-
       assert.equal(M.totals(after).available,24);
     } else if (scenario.endsWith('-inquiry')) {
       const before=await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
+      if (scenario==='comma-inquiry') {
+        const total=await say('我想兑换玩具车，一共要多少分？');
+        assert.match(total.messages.at(-1).text,/玩具车：7 分/);
+        assert.equal(total.draft,undefined);
+      }
+      if (scenario==='marked-inquiry') {
+        const choice=await say('我想兑换玩具车，能换两辆还是一辆？');
+        assert.equal(choice.messages.at(-1).result.kind,'clarify');
+        assert.equal((await say('申请')).draft,undefined);
+      }
       if (scenario==='detached-inquiry') {
         for (const question of ['我想兑换玩具车，能换两辆吗我还差多少分？','我想兑换玩具车，能换两辆不？','我想兑换玩具车，能换2辆车吗？']) {
           const answer=await say(question);
