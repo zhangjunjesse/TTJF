@@ -1504,6 +1504,9 @@
   function reminderPage() {
     var date = selectedReminderDate(), events = ui.reminderMode === 'events';
     var dayItems = M.reminderDay(state.tasks, date, calendarZone());
+    var overdue = !events && date === today() ? state.tasks.filter(function (t) {
+      return t.type === 'task' && !t.deleted && !t.done && t.date < date;
+    }).sort(function (a, b) { return (a.date + a.time).localeCompare(b.date + b.time); }) : [];
     var all = events ? state.tasks.filter(function (t) { return t.type === 'event' && !t.deleted && (t.date >= today() || !t.done); })
       .sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }) : dayItems.scheduled;
     var active = all.filter(function (t) { return !t.done; }), done = all.filter(function (t) { return t.done; });
@@ -1514,7 +1517,8 @@
       '</div>' + button('reminder-mode', events ? '回到日历' : '重要事件', 'text-button', events ? 'near' : 'events') + '</div>';
     return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + ask + add + '</div></div>' + toolbar +
       (events ? '' : reminderCalendar(date) + '<h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>') +
-      '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
+      '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length && !overdue.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
+      (overdue.length ? '<section data-region="overdue-tasks"><h3 class="calendar-agenda-heading">之前未完成</h3><div class="reminder-list">' + overdue.map(taskRow).join('') + '</div></section>' : '') +
       (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
       (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '') + '</section>';
   }
