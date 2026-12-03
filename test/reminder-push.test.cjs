@@ -27,7 +27,7 @@ async function fixture(t) {
     t.after(() => worker.close());
     return worker;
   }
-  return { ...f, owner, db, addDevice, setTasks, service };
+  return { ...f, owner, db, store, addDevice, setTasks, service };
 }
 
 // Fixture clock starts at 22:30 Shanghai.
@@ -141,4 +141,73 @@ test('provider retries stop after five attempts and expired sessions stay silent
   f.clock.value += 60 * 60_000;
   await worker.tick();
   assert.equal(calls.length, 5);
+});
+
+async function localProvider(t, handle) {
+  const http = require('node:http');
+  const server = http.createServer((req, res) => { req.resume(); handle(req, res); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  t.mock.method(require('node:https'), 'request', (options, callback) =>
+    http.request({ ...options, hostname: '127.0.0.1', port: server.address().port }, callback));
+  const { publicKey, privateKey } = require('web-push').generateVAPIDKeys();
+  return require('../saas/web-push-transport.cjs').webPushFromEnv({
+    WEB_PUSH_PUBLIC_KEY: publicKey, WEB_PUSH_PRIVATE_KEY: privateKey, WEB_PUSH_SUBJECT: 'mailto:operator@example.test'
+  }).send;
+}
+
+test('a truncated push response retries just that device and the next device receives its reminder', { timeout: 4500 }, async t => {
+  const f = await fixture(t);
+  await f.addDevice('phone');
+  await f.addDevice('tablet');
+  await f.setTasks([task]);
+  f.clock.value += 60_000;
+  const paths = [];
+  const send = await localProvider(t, (req, res) => {
+    paths.push(req.url);
+    if (paths.length === 1) {
+      res.writeHead(201, { 'Content-Length': 20 });
+      res.write('x', () => res.destroy());
+    } else {
+      res.writeHead(paths.length === 2 ? 201 : 410);
+      res.end();
+    }
+  });
+  const worker = createReminderPush({ store: f.store, now: () => new Date(f.clock.value), send });
+  await worker.tick();
+  assert.deepEqual([...paths].sort(), ['/fcm/send/phone', '/fcm/send/tablet']);
+  const receipts = (await f.db.query('SELECT attempts,retry_at FROM saas_push_deliveries ORDER BY retry_at')).rows;
+  assert.deepEqual(receipts, [{ attempts: 1, retry_at: null }, { attempts: 1, retry_at: f.clock.value + 60_000 }]);
+  await worker.tick();
+  assert.equal(paths.length, 2);
+  f.clock.value += 60_000;
+  await worker.tick();
+  assert.deepEqual(paths.slice(2), [paths[0]]);
+  assert.deepEqual((await f.db.query('SELECT endpoint FROM saas_push_subscriptions')).rows,
+    [{ endpoint: 'https://fcm.googleapis.com' + paths[1] }]);
+  await worker.close();
+});
+
+test('a provider that continuously streams a response cannot hold shutdown past the send deadline', { timeout: 12_000 }, async t => {
+  const f = await fixture(t);
+  await f.addDevice('stream');
+  await f.setTasks([task]);
+  f.clock.value += 60_000;
+  const started = Promise.withResolvers(), disconnected = Promise.withResolvers();
+  const send = await localProvider(t, (_req, res) => {
+    res.writeHead(201);
+    res.write('x');
+    started.resolve();
+    const interval = setInterval(() => res.write('x'), 100);
+    res.once('close', () => { clearInterval(interval); disconnected.resolve(); });
+  });
+  const worker = createReminderPush({ store: f.store, now: () => new Date(f.clock.value), send });
+  const tick = worker.tick();
+  await started.promise;
+  await Promise.all([worker.close(), tick, disconnected.promise]);
+  assert.deepEqual((await f.db.query('SELECT attempts,retry_at FROM saas_push_deliveries')).rows,
+    [{ attempts: 1, retry_at: f.clock.value + 60_000 }]);
 });
