@@ -169,7 +169,7 @@
   function cleanPhrase(value) { return trim(value).replace(/^[\s，,。:：;；“”「」"']+|[\s，,。:：;；“”「」"']+$/g, ''); }
   function numberTokens(s) {
     var pattern = /([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分(?!钟))/g, found = [], match;
-    while ((match = pattern.exec(s))) { found.push({value:num(match[1]),text:match[0],index:match.index}); }
+    while ((match = pattern.exec(s))) { found.push({value:exactAwardPoints(match[1]),text:match[0],index:match.index}); }
     return found;
   }
   function creationPointTokens(s) {
@@ -179,7 +179,7 @@
       value = match[1] || match[2]; numberAt = match.index + match[0].lastIndexOf(value);
       if (/[.．点]/.test(s.charAt(numberAt - 1)) || /[.．点]/.test(s.charAt(numberAt + value.length)) ||
           /(?:[-－]|负)\s*$/.test(s.slice(0, numberAt)) || /^\s*分钟/.test(s.slice(numberAt + value.length))) { continue; }
-      found.push({value:num(value),text:match[0],index:match.index});
+      found.push({value:exactAwardPoints(value),text:match[0],index:match.index});
     }
     return found;
   }
@@ -190,6 +190,7 @@
     if (invalidAmount(s) || /(?:扣|减)(?:除|去)?\s*[零〇一二两三四五六七八九十百\d]+\s*分(?!钟)/.test(s)) { return clarify('当前支持正整数加分；请核对分值，不会自动扣分。'); }
     var tokens = numberTokens(s), match, reason, name;
     if (tokens.length !== 1) { return clarify(tokens.length ? '听到了多个分值，这次确认加多少分？' : '这次加多少分？请填写行为名称和分值，例如“行为：阅读，加 5 分”。'); }
+    if (!Number.isSafeInteger(tokens[0].value)) { return clarify('这次加多少分？请给出一个明确的正整数。'); }
     match = new RegExp('(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子|' + escapeRegExp(state.childName) + ')?[，,：:\\s]*[零〇一二两三四五六七八九十百\\d]+\\s*(?:个)?(?:积分|分(?!钟))').exec(s);
     reason = match ? s.replace(match[0], '') : s.slice(0, tokens[0].index) + s.slice(tokens[0].index + tokens[0].text.length);
     reason = cleanPhrase(reason.replace(/^(请)?(帮我)?/, '').replace(new RegExp('^(?:给)?(?:孩子|他|她|' + escapeRegExp(state.childName) + ')[，,：: ]*(?=$|[，,：: ])'), '').replace(/^(?:因为|原因是|原因[:：])/, '').replace(/(?:，|,)?(?:谢谢|就好|就行)[。！!]?$/, ''));
@@ -505,6 +506,15 @@
     }
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
+  function exactAwardPoints(token) {
+    if (/^\d+$/.test(token)) { return Number(token); }
+    var hundreds = /^([一二两三四五六七八九])百(.*)$/.exec(token);
+    var rest = hundreds ? hundreds[2] : token;
+    if (hundreds && (!rest || /^[零〇][一二三四五六七八九]$/.test(rest))) { return num(token); }
+    if (!hundreds && /^[一二两三四五六七八九]$/.test(rest)) { return num(token); }
+    var tens = /^([一二三四五六七八九]?)十[一二三四五六七八九]?$/.exec(rest);
+    return tens && (!hundreds || tens[1]) ? num(token) : NaN;
+  }
   function requestedTemplateAward(text, state) {
     var clauses = text.split(/[，,；;]/).map(trim).filter(Boolean);
     var substantive = clauses.filter(function (part) {
@@ -529,7 +539,7 @@
     var amount = trim(operation[1]).normalize('NFKC'), points;
     if (!/^(?:分|一笔)$/.test(amount)) {
       var score = /^([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分)$/.exec(amount);
-      points = score && num(score[1]);
+      points = score && exactAwardPoints(score[1]);
       if (!Number.isSafeInteger(points) || points < 1) { return clarify('这次按模板加多少分？请给出正整数。'); }
     }
     var items = state.pointItems.filter(function (row) { return row.enabled && row.name === trim(match[1]); });
@@ -538,5 +548,5 @@
     if (points !== undefined) { payload.points = points; }
     return {kind:'action',action:{type:'points.add',payload:payload}};
   }
-  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, requestedTemplateAward:requestedTemplateAward, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
+  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, requestedTemplateAward:requestedTemplateAward, exactAwardPoints:exactAwardPoints, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

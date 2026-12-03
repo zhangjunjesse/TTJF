@@ -9,8 +9,9 @@ const reviewCategory = '#parent-form select[name="categoryId"]';
 const chatApply = '[data-assistant-action="apply"]';
 const now = Date.parse('2026-11-29T06:00:00Z');
 let env, page, family;
-const livePoints = scenario === 'live-guarded' ? 8 : scenario === 'live-amount' ? 5 : 3;
+const livePoints = scenario === 'live-chinese' ? 120 : scenario === 'live-guarded' ? 8 : scenario === 'live-amount' ? 5 : 3;
 const compoundInstruction = scenario === 'live-guarded' ? '用阅读模板给孩子加8分，这次归为运动，不修改模板，然后查看余额' :
+  scenario === 'live-chinese' ? '按阅读模板加一百二十分，这次归为运动，然后查看余额' :
   '按阅读模板加' + (scenario === 'live-amount' ? livePoints : '') + '分，这次归为运动，然后查看余额';
 
 function liveService() {
@@ -196,6 +197,22 @@ async function liveCompound() {
   const template = before.pointItems.find(item => item.name === '阅读');
   await Q.check('The live chat books exercise and then reads the committed balance', async () => {
     await click(page, action('assistant-open'));
+    if (scenario === 'live-chinese') {
+      for (const text of ['按阅读模板加一百二分，这次归为运动','按阅读模板加一两分，这次归为运动，然后查看余额']) {
+        await B.fill(page,'#assistant-chat-input',text);
+        const [reply] = await Promise.all([
+          page.waitForResponse(r => r.request().method()==='POST' && new URL(r.url()).pathname==='/api/assistant/chat/turn'),
+          click(page,'#assistant-chat-send')
+        ]);
+        const body = await reply.json(), result = body.messages.at(-1).result;
+        assert.equal(reply.status(),200);
+        assert.ok(!body.draft);
+        assert.ok((result.steps || [result]).some(step => step.kind==='clarify'));
+        assert.equal(result.source,'local');
+        assert.deepEqual((await stored()).points,before.points);
+      }
+      assert.deepEqual(Q.report.providerStatus,[]);
+    }
     await B.fill(page, '#assistant-chat-input',compoundInstruction);
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
@@ -295,7 +312,7 @@ async function matching() {
 }
 
 Q.execute(async () => {
-  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'live-guarded':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'live-guarded':liveCompound, 'live-chinese':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
   assert.ok(Object.hasOwn(cases, scenario));
   await setup();
   await cases[scenario]();

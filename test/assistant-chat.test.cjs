@@ -1406,6 +1406,14 @@ test('ambiguous Chinese template amounts require an exact number before any awar
   }
 });
 
+test('local one-time awards and plus notation also require an exact Chinese amount',async()=>{
+  const state=seed();
+  for (const text of ['读书加一两分','读书+一百二分']) {
+    assert.equal((await local().chat(text,state,now)).kind,'clarify',text);
+  }
+  assert.equal((await local().chat('读书+一百零二分',state,now)).action.payload.points,102);
+});
+
 test('template award restrictions apply across chat and the award and template forms',async()=>{
   const state=seed(), item={id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'};
   state.pointItems.push(item);
