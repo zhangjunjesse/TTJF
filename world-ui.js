@@ -36,9 +36,9 @@
     authorization: ['家长守护屋', '请家长确认这一步，再一起继续。', '安心地向前']
   };
   var formPlaces = {
-    behaviorPicker: 'points', points: 'points', 'point-list': 'points', pointItem: 'points',
+    behaviorPicker: 'points', points: 'points', 'point-list': 'points', pointItem: 'points', pointCategories: 'points', pointCategory: 'points',
     rewards: 'rewards', 'reward-list': 'rewards', reward: 'rewards', request: 'rewards', approve: 'rewards',
-    records: 'history', recordDetail: 'history', homeWeek: 'history', petGrowth: 'history', homeInbox: 'reminders', task: 'reminders', taskAction: 'reminders',
+    records: 'history', recordDetail: 'history', awardCategory: 'history', homeWeek: 'history', petGrowth: 'history', homeInbox: 'reminders', task: 'reminders', taskAction: 'reminders',
     petHub: 'companion', petBuy: 'companion', petConfig: 'companion',
     preferences: 'settings', profile: 'family', familySettings: 'family', parentConfig: 'authorization', parentDevice: 'authorization', voice: 'voice'
   };

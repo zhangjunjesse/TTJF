@@ -37,7 +37,8 @@ function modelContext(state,now,context,text) {
     return chosen.slice(0,limit).map(row=>T.copy(row,keys));
   }
   return {familyDay:parts.date,localTime:parts.time,view:context.view || '',form:context.form || '',targetId:context.targetId || '',
-    pointItems:project(state.pointItems,['id','name','points','enabled'],'name','pointItems'),rewards:project(state.rewards,['id','name','points','category','enabled'],'name','rewards'),
+    pointCategories:T.modelPointCategories(state,text,context.form==='points' || context.form==='pointItem'),
+    pointItems:project(state.pointItems,['id','name','points','enabled','categoryId'],'name','pointItems'),rewards:project(state.rewards,['id','name','points','category','enabled'],'name','rewards'),
     tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done'],'title','tasks'),
     requests:project((state.requests || []).filter(row=>row.status==='pending'),['id','rewardId','name','points','status'],'name','requests'),
     disclosure:{candidateLimit:limit,truncated,ambiguous,note:'仅列本轮明确匹配或选定的对象；其余内容由本地 read 工具查询。'}};
@@ -167,8 +168,25 @@ function localAwardNotation(text,state,now) {
   const score=amount[2].replace(/[０-９]/g,char=>String.fromCharCode(char.charCodeAt(0)-0xFEE0));
   return T.executeTool('draft_award',{name:behavior,points:T.numericValues(score+'分')[0]},state,now);
 }
+function withPointCategory(original,categoryId,state,now) {
+  const type=original?.kind==='form' && original.form==='pointItem'?'pointItem.save':original?.action?.type;
+  if (type!=='points.add' && type!=='pointItem.save') return null;
+  if (categoryId===null) return T.clarify('请选择当前家庭启用的积分分类，或选未分类。');
+  const fields=original.fields || original.action.payload.item || original.action.payload;
+  const edited={...fields,categoryId};
+  return T.normalizeAction({type,payload:type==='pointItem.save'?{item:edited}:edited},state,now);
+}
 function localSingle(text,state,now,options={}) {
   const fixed=preflight(text); if (fixed) return fixed;
+  const selection=A.pointCategoryClause(text,state);
+  if (selection) {
+    if (selection.question) return T.clarify(selection.question);
+    const original=selection.text?localSingle(selection.text,state,now,options):T.activeDraft(options);
+    const result=withPointCategory(original,selection.categoryId,state,now);
+    if (result) return result;
+    if (original?.kind==='clarify' && A.requestedTemplateAward(selection.text,state)) return original;
+    if (!selection.text) return T.clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
+  }
   const period=T.periodFromText(text);
   const reminderCommand=/提醒(?:我|我们|孩子|他|她)/.test(text) ||
     /提醒/.test(text) && A.interpret(text,state,legacyNow(now)).action?.type==='task.save';
@@ -179,7 +197,7 @@ function localSingle(text,state,now,options={}) {
   if (withoutGreeting!==text) return localSingle(withoutGreeting,state,now,{...options,text:withoutGreeting});
   const query=T.readQueryFromText(text,state); if (query) return T.queryResult(query,state,now);
   const correction=applyCorrection(text,state,now,options); if (correction) return correction;
-  if (/该(?:给|加|奖)|(?:给|加)几分|(?:给|加).*多少分.*(?:合适|好)|分值.*(?:建议|合适)/.test(text)) return T.executeTool('read_guidance',{topic:'points',behavior:text.slice(0,120)},state,now);
+  if (T.pointGuidanceFromText(text)) return T.executeTool('read_guidance',{topic:'points',behavior:text.slice(0,120)},state,now);
   if (weekGuidance) return T.executeTool('read_guidance',{topic:'week',...(period?{period}:{})},state,now);
   if (/七日|7日|七天|7天|最近一周|本周.*(?:小结|总结)|一周.*(?:小结|总结)/.test(text) && !/规则|每次|提醒/.test(text)) return T.executeTool('read_week_summary',{},state,now);
   if (/流水|积分记录|加分记录|消费记录|收支|积分历史/.test(text) && !/添加|新增|修改|删除/.test(text)) return T.executeTool('read_ledger',{},state,now);
@@ -215,6 +233,8 @@ function localSingle(text,state,now,options={}) {
     const matches=T.namedMatches(state.pointItems,text,'name');
     return matches.length===1?T.executeTool('draft_rule_delete',{itemId:matches[0].id},state,now):T.clarify('要删除哪个常用行为？请说完整名称。');
   }
+  const templateAward=A.requestedTemplateAward(text,state);
+  if (templateAward) return templateAward.kind==='action'?T.normalizeAction(templateAward.action,state,now):templateAward;
   const recurring=/以后|每天|每日|每次|规则|常用行为|常用项|常用加分|模板/.test(text) && !/不是规则|不要规则|只(?:加|记)这次|只(?:加|记)一次/.test(text);
   if (recurring && !/今天.*(?:加|给)|这次.*(?:加|给)/.test(text)) {
     const selected=options.context && options.context.targetId;
@@ -236,8 +256,9 @@ function localSingle(text,state,now,options={}) {
     if (result.action.type==='points.add') {
       const payload=result.action.payload;
       if (!/(?:原因|理由)(?:是|为|[:：])|因为/.test(text)) delete payload.reason;
-      const described=text.replace(/(?:[，,]\s*)?(?:原因|理由)(?:是|为|[:：]).*$/,'').replace(/(?:加|给|奖励|记)(?:上|积分)?(?:孩子|他|她)?\s*[零〇一二两三四五六七八九十百\d]+\s*(?:积分|分(?!钟))/g,'').replace(/[零〇一二两三四五六七八九十百\d]+\s*(?:积分|分(?!钟))/g,'').replace(/^(?:请)?(?:帮我)?(?:给)?(?:孩子|他|她)?\s*(?:今天|这次|刚才|行为[:：]|名称[:：])*/,'').replace(/^[，,。:：\s]+|[，,。:：\s]+$/g,'');
+      const described=text.replace(/(?:[，,]\s*)?(?:原因|理由)(?:是|为|[:：]).*$/,'').replace(/(?:加(?:分|上|积分)?|给|奖励|记)(?:孩子|他|她)?[，,：:\s]*[零〇一二两三四五六七八九十百\d]+\s*(?:个)?(?:积分|分(?!钟))/g,'').replace(/[零〇一二两三四五六七八九十百\d]+\s*(?:个)?(?:积分|分(?!钟))/g,'').replace(/^(?:请)?(?:帮我)?(?:给)?(?:孩子|他|她)?\s*(?:记一(?:次|笔)|今天|这次|刚才|行为[:：]|名称[:：])*/,'').replace(/^[，,。:：\s]+|[，,。:：\s]+$/g,'');
       if (described && described.length<=120) payload.name=described;
+      delete payload.categoryId;
     }
     return T.normalizeAction(result.action,state,now);
   }
@@ -250,9 +271,34 @@ function localSingle(text,state,now,options={}) {
   }
   return {kind:'clarify',question:result.question && !/当前是本地指令演示/.test(result.question)?result.question:'可以帮你查积分、设置常用行为、整理本次加分、核对礼品或提醒。请说具体想做什么。'};
 }
-function localChat(text,state,now,options={}) {
+function instructionParts(text) {
   const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
-  const parts=sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(clean).filter(Boolean);
+  return sequenced.split(/(?:然后|另外|顺便|同时|并且|[；;]|[，,]\s*再)/).map(part=>clean(part).replace(/[，,]$/,'').trim()).filter(Boolean);
+}
+const balanceVerb='(?:查看|查询|核对|看看|看|查)(?:一下)?(?:积分)?余额[。？！!?\\s]*$';
+const balanceRequest=new RegExp('^(?:再)?'+balanceVerb);
+const skippedBalance=new RegExp('^(?:不要|不用|无需|不必|别)(?:再)?'+balanceVerb);
+function bindTemplateAward(args,templates,templateOnly,state,now) {
+  if (!templates.length) return templateOnly?T.clarify('本次指令中的模板加分已整理。'):null;
+  const matches=templates.filter(({template})=>{
+    const id=template.action?.payload.itemId;
+    return id && (args.itemId===id || !args.itemId && state.pointItems.some(row=>row.id===id && row.name===args.name));
+  });
+  const candidates=matches.length?matches:templateOnly?templates:[];
+  if (!candidates.length) return null;
+  const first=candidates[0];
+  if (first.template.kind!=='action') return first.template;
+  const payload=first.template.action.payload;
+  if (candidates.some(other=>other.category?.categoryId!==first.category?.categoryId ||
+      other.template.action?.payload.itemId!==payload.itemId || other.template.action?.payload.points!==payload.points)) {
+    return T.clarify('同一指令有多笔加分，请分别描述模板、分值和分类。');
+  }
+  templates.splice(templates.indexOf(first),1);
+  return T.executeTool('draft_award',payload,state,now,{requestedCategory:first.category});
+}
+function localChat(text,state,now,options={}) {
+  const parts=instructionParts(text);
+  if (parts.length===2 && skippedBalance.test(parts[1])) return localSingle(parts[0],state,now,options);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
   return T.deferFollowups(T.joinSteps(parts.map(part=>localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,text:part}))),text);
 }
@@ -271,6 +317,30 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
     const now=suppliedNow===undefined?new Date():new Date(suppliedNow), context=T.plain(inputOptions)?contextOf(inputOptions):null;
     if (!context || !Number.isFinite(+now)) return tagged(T.clarify('请从当前家庭重新打开助手后再试。'),'local');
     const options={...inputOptions,context,text:text.trim()};
+    const categoryQuery=T.categoryQueryFromText(text,state);
+    if (categoryQuery) return T.fitResult(tagged(T.queryResult(categoryQuery,state,now),'local'),state,now);
+    const parts=instructionParts(text), choices=parts.map(part=>A.pointCategoryClause(part,state));
+    const missingChoice=choices.find(choice=>choice?.question);
+    if (missingChoice) return tagged(T.clarify(missingChoice.question),'local');
+    const bindings=parts.map((part,index)=>{
+      const category=choices[index], instruction=category?.text || part;
+      return {template:A.requestedTemplateAward(instruction,state),category,instruction};
+    });
+    // A declined or unresolved template operation cannot authorize a provider write.
+    if (bindings.some(binding=>binding.template?.kind==='clarify')) {
+      const prior=draftState(options.draft,options.draftStatus);
+      return T.fitResult(tagged(localChat(text,state,now,{...options,draft:prior.draft,draftStatus:prior.status}),'local'),state,now);
+    }
+    const categoryEdit=parts.length===1?choices[0]:null;
+    if (categoryEdit) {
+      const prior=draftState(options.draft,options.draftStatus);
+      const localOptions={...options,draft:prior.draft,draftStatus:prior.status};
+      if (!categoryEdit.text) return tagged(localSingle(text,state,now,localOptions),'local');
+      const requested=localSingle(categoryEdit.text,state,now,localOptions);
+      const selected=withPointCategory(requested,categoryEdit.categoryId,state,now);
+      if (selected) return T.fitResult(tagged(selected,'local'),state,now);
+      if (requested.kind==='clarify' && A.requestedTemplateAward(categoryEdit.text,state)) return tagged(requested,'local');
+    }
     if (enabled && !apiKey) throw new Error('ASSISTANT_UNAVAILABLE');
     if (!enabled) {
       const prior=draftState(options.draft,options.draftStatus), localOptions={...options,draft:prior.draft,draftStatus:prior.status}, fixed=preflight(text);
@@ -300,12 +370,38 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       let result;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
-        const steps=message.tool_calls.map(call=>{
+        const templates=bindings.filter(binding=>binding.template);
+        const templateOnly=templates.length>0 && bindings.every(binding=>
+          binding.template || balanceRequest.test(binding.instruction) || skippedBalance.test(binding.instruction));
+        let steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
-          return T.executeTool(call.function.name,args,state,now);
+          if (templateOnly && call.function.name.startsWith('draft_') && call.function.name!=='draft_award') {
+            return T.clarify('这是一次按模板加分，请核对加分草稿。');
+          }
+          let requestedCategory=categoryEdit;
+          if (call.function.name==='draft_award') {
+            const award=bindTemplateAward(args,templates,templateOnly,state,now);
+            if (award) return award;
+          }
+          if (call.function.name==='draft_rule' && args.id) {
+            const edits=bindings.filter(binding=>binding.category && !binding.template &&
+              T.namedMatches(state.pointItems,binding.instruction,'name').some(row=>row.id===args.id));
+            if (edits.length===1) requestedCategory=edits[0].category;
+          }
+          return T.executeTool(call.function.name,args,state,now,{requestedCategory});
         });
+        if (parts.length===2 && skippedBalance.test(parts[1]) && steps.some(step=>step.action?.type==='points.add')) {
+          steps=steps.filter(step=>step.query?.type!=='balance');
+        }
+        const balanceAfterAward=parts.length===2 && balanceRequest.test(parts[1]);
+        if (balanceAfterAward && steps.length<=2) {
+          const award=steps.find(step=>step.action?.type==='points.add');
+          if (award && (steps.length===1 || steps.some(step=>step.query?.type==='balance'))) {
+            steps=[award,T.executeTool('read_balance',{after:[0]},state,now)];
+          }
+        }
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
           if (typeof message.content!=='string' || message.content.length>18000) throw new Error('INVALID_MODEL_OUTPUT');

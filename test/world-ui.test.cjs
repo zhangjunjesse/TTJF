@@ -71,9 +71,9 @@ function business(kind, extra = {}) {
 test('world host maps every supported business and account state to its required presentation', () => {
   const f = fixture();
   const forms = {
-    points: ['behaviorPicker', 'points', 'point-list', 'pointItem'],
+    points: ['behaviorPicker', 'points', 'point-list', 'pointItem', 'pointCategories', 'pointCategory'],
     reminders: ['homeInbox', 'task', 'taskAction'], rewards: ['rewards', 'reward-list', 'reward', 'request', 'approve'],
-    history: ['records', 'recordDetail', 'homeWeek', 'petGrowth'], companion: ['petHub', 'petBuy', 'petConfig'],
+    history: ['records', 'recordDetail', 'awardCategory', 'homeWeek', 'petGrowth'], companion: ['petHub', 'petBuy', 'petConfig'],
     settings: ['preferences', 'unknown-form'], family: ['profile', 'familySettings'],
     voice: ['voice'], authorization: ['parentConfig'], farm: ['farm']
   };

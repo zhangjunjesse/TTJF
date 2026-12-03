@@ -29,6 +29,62 @@
     for (i = 0; i < names.length; i++) { if (Object.prototype.hasOwnProperty.call(source || {}, names[i])) { out[names[i]] = source[names[i]]; } }
     return out;
   }
+  function fillPointCategory(state, fields, options) {
+    if (options && Object.prototype.hasOwnProperty.call(options, 'requestedCategory')) {
+      var choice = options.requestedCategory;
+      var template = (fields.itemId || fields.id) && find(state.pointItems, fields.itemId || fields.id);
+      if (choice) {
+        if (choice.categoryId === null) { return false; }
+        fields.categoryId = choice.categoryId;
+      } else if (template && fields.id) {
+        delete fields.categoryId;
+      } else if (template && Object.prototype.hasOwnProperty.call(template, 'categoryId')) {
+        delete fields.categoryId;
+        if (template.categoryId === '') { fields.categoryId = ''; }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(fields, 'categoryId')) {
+      if (fields.categoryId === '') { return true; }
+      var selected = find(M.pointCategories(state), fields.categoryId);
+      return !!selected && !selected.archived;
+    }
+    if (!fields.id) {
+      var suggested = M.suggestPointCategory(state, fields);
+      if (suggested) { fields.categoryId = suggested; }
+    }
+    return true;
+  }
+  function pointCategoryClause(text, state) {
+    var sections = text.split(/([，,])/), instruction = '', found = false;
+    var selected = [], excluded = [], choices;
+    var acceptsLabel = /常用|模板|每次|奖励|加分|[零〇一二两三四五六七八九十百\d]\s*分/.test(text);
+    var assignment = /(?:(不要|不想|不必|不用|无需|不能|暂不|别|勿|不)(?:再)?|(?:但要|而要|请|要))?\s*(?:分类(?:换成|换为|改为|改成|设为|设置为|选为|选|为|是|[：:])|归入|归到|归为|归在|分到|分在)\s*[「“"]?([^，,。！？?!」”"]+?)[」”"]?\s*[。！!]?$|(?:暂不分类|不要分类|不分类)\s*[。！!]?$/;
+    for (var i = 0; i < sections.length; i += 2) {
+      var part = sections[i], match = assignment.exec(part);
+      var label = !match && i && acceptsLabel && /^\s*([^，,]{1,24}类)\s*$/.exec(part);
+      var rest = part;
+      if (match || label) {
+        found = true;
+        rest = match ? trim(part.slice(0, match.index)) : '';
+        var name = trim(match ? match[2] : label[1]), target = '';
+        if (name && name !== '未分类') {
+          if (!choices) { choices = M.pointCategories(state).filter(function (row) { return !row.archived; }); }
+          var category = choices.find(function (row) { return row.name === name; }) ||
+            choices.find(function (row) { return row.name === name.replace(/(?:分类|类别|类)$/, ''); });
+          target = category ? category.id : null;
+        }
+        var list = match && match[1] ? excluded : selected;
+        if (list.indexOf(target) < 0) { list.push(target); }
+        if (/^(?:请|帮我|把|将)*(?:这次|本次|这笔|这张|这个|当前|刚才的?)(?:加分|积分|常用行为|模板|草稿)?(?:先)?$/.test(rest)) { rest = ''; }
+      }
+      if (rest) { instruction += (instruction && i ? sections[i - 1] : '') + rest; }
+    }
+    if (!found) { return null; }
+    if (selected.length !== 1 || excluded.indexOf(selected[0]) >= 0) {
+      return {text:trim(instruction),categoryId:null,question:'这笔希望归入哪个分类？请在加分指令后补上一个分类，也可以选「未分类」。'};
+    }
+    return {text:trim(instruction),categoryId:selected[0]};
+  }
   function plain(value) { return !!value && Object.prototype.toString.call(value) === '[object Object]'; }
   function candidates(list, phrase, field) {
     var exact = [], partial = [], i, name, reduced;
@@ -112,7 +168,7 @@
   function escapeRegExp(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function cleanPhrase(value) { return trim(value).replace(/^[\s，,。:：;；“”「」"']+|[\s，,。:：;；“”「」"']+$/g, ''); }
   function numberTokens(s) {
-    var pattern = /([零〇一二两三四五六七八九十百\d]+)\s*分(?!钟)/g, found = [], match;
+    var pattern = /([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分(?!钟))/g, found = [], match;
     while ((match = pattern.exec(s))) { found.push({value:num(match[1]),text:match[0],index:match.index}); }
     return found;
   }
@@ -134,7 +190,7 @@
     if (invalidAmount(s) || /(?:扣|减)(?:除|去)?\s*[零〇一二两三四五六七八九十百\d]+\s*分(?!钟)/.test(s)) { return clarify('当前支持正整数加分；请核对分值，不会自动扣分。'); }
     var tokens = numberTokens(s), match, reason, name;
     if (tokens.length !== 1) { return clarify(tokens.length ? '听到了多个分值，这次确认加多少分？' : '这次加多少分？请填写行为名称和分值，例如“行为：阅读，加 5 分”。'); }
-    match = new RegExp('(?:加|给|奖励|记)(?:上|积分)?(?:他|她|孩子|' + escapeRegExp(state.childName) + ')?\\s*[零〇一二两三四五六七八九十百\\d]+\\s*分(?!钟)').exec(s);
+    match = new RegExp('(?:加(?:分|上|积分)?|给|奖励|记)(?:他|她|孩子|' + escapeRegExp(state.childName) + ')?[，,：:\\s]*[零〇一二两三四五六七八九十百\\d]+\\s*(?:个)?(?:积分|分(?!钟))').exec(s);
     reason = match ? s.replace(match[0], '') : s.slice(0, tokens[0].index) + s.slice(tokens[0].index + tokens[0].text.length);
     reason = cleanPhrase(reason.replace(/^(请)?(帮我)?/, '').replace(new RegExp('^(?:给)?(?:孩子|他|她|' + escapeRegExp(state.childName) + ')[，,：: ]*(?=$|[，,：: ])'), '').replace(/^(?:因为|原因是|原因[:：])/, '').replace(/(?:，|,)?(?:谢谢|就好|就行)[。！!]?$/, ''));
     if (!reason || /^(谢谢|加分|奖励|积分|给我|给孩子|给他|给她|这次|再|帮我)$/.test(reason)) { return clarify('这次加分的行为叫什么？填写行为名称即可，原因可以不填。'); }
@@ -200,7 +256,7 @@
     else if (candidate.kind === 'action' && plain(candidate.action) && candidate.action.type === 'pointItem.save' && plain(candidate.action.payload) && plain(candidate.action.payload.item)) { item = candidate.action.payload.item; }
     else { return clarify('这里只填写一个新的常用行为，不会直接加分或修改已有行为。'); }
     if (Object.prototype.hasOwnProperty.call(item, 'id')) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
-    fields = copyFields(item, ['name','points','reason','enabled']);
+    fields = copyFields(item, ['name','points','reason','enabled','categoryId']);
     if (typeof fields.name === 'string') { fields.name = trim(fields.name); }
     if (typeof fields.reason === 'string') { fields.reason = trim(fields.reason); }
     if (fields.reason === null) { fields.reason = ''; }
@@ -210,7 +266,8 @@
     if (fields.enabled === undefined) { delete fields.enabled; }
     // Check every supplied field with the real domain rules. Temporary required
     // values exist only for validation; missing values never enter the form.
-    check = copyFields(fields, ['name','points','reason','enabled']);
+    if (!fillPointCategory(state, fields, options)) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
+    check = copyFields(fields, ['name','points','reason','enabled','categoryId']);
     if (check.name === undefined) { check.name = '待填写行为'; }
     if (check.points === undefined) { check.points = 1; }
     checked = normalize({kind:'action',action:{type:'pointItem.save',payload:{item:check}}}, state, now, {context:'pointItems'});
@@ -234,6 +291,10 @@
     if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
     if (!plain(candidate)) { return clarify('没有理解清楚，请换个说法。'); }
     if (candidate.kind === 'clarify') { return clarify(brief(trim(candidate.question) || '还需要哪一项信息？', 160)); }
+    if (options && options.templateAward &&
+        !(candidate.kind === 'action' && candidate.action && candidate.action.type === 'points.add')) {
+      return clarify('这是一次按模板加分，请核对加分草稿。');
+    }
     if (scope === 'pointItemCreate') { return normalizePointItemCreate(candidate, state, now, options); }
     if (candidate.kind === 'answer' || candidate.kind === 'query') { return query(candidate.query || {type:'balance'}, state, now); }
     if (candidate.kind !== 'action' || !plain(candidate.action) || !plain(candidate.action.payload)) { return clarify('可以说“明天七点半提醒带水杯”，或“主动整理书包，加五分”。'); }
@@ -242,14 +303,21 @@
       return clarify(scope === 'points' ? '这里帮你填写一次加分。管理常用项请使用常用加分项里的 AI 入口。' : '这里管理常用加分项，不会直接给孩子加分。请描述新增、修改、停用或启用。');
     }
     if (type === 'points.add') {
-      payload = copyFields(p, ['itemId','name','points','reason','at']); title = '确认加分';
+      payload = copyFields(p, ['itemId','name','points','reason','at','categoryId']); title = '确认加分';
+      var requested = options && options.templateAward;
+      if (requested) {
+        if (requested.kind !== 'action') { return requested; }
+        delete payload.name;
+        delete payload.points;
+        Object.assign(payload, requested.action.payload);
+      }
       row = payload.itemId ? find(state.pointItems, payload.itemId) : null;
       if (row && payload.name === undefined) { payload.name = row.name; }
       if (row && payload.points === undefined) { payload.points = row.points; }
       if (payload.reason === undefined || payload.reason === null) { payload.reason = ''; }
       if (typeof payload.reason === 'string') { payload.reason = trim(payload.reason); }
     } else if (type === 'pointItem.save' && plain(p.item)) {
-      payload = {item:copyFields(p.item, ['id','name','points','reason','enabled'])};
+      payload = {item:copyFields(p.item, ['id','name','points','reason','enabled','categoryId'])};
       if (options && options.targetId) {
         if (payload.item.id && payload.item.id !== options.targetId) { return clarify('候选目标与当前编辑项不同，请重新选择。'); }
         payload.item.id = options.targetId;
@@ -285,6 +353,9 @@
       title = type === 'task.toggle' ? (row.done ? '恢复为未完成' : '完成提醒') : (type === 'task.ack' ? '知道了' : '10 分钟后提醒');
       summary = title + ' · ' + row.title;
     } else { return clarify('这项操作请使用页面上的对应按钮；家长验证不能由 AI 代替。'); }
+    if ((type === 'points.add' || type === 'pointItem.save') && !fillPointCategory(state, payload.item || payload, options)) {
+      return clarify('请选择当前家庭启用的积分分类，或选未分类。');
+    }
     flat = {id:'ai-check-' + now.getTime(), type:type};
     while (state.appliedActions && state.appliedActions.indexOf(flat.id) >= 0) { flat.id += '-next'; }
     Object.keys(payload).forEach(function (key) { flat[key] = payload[key]; });
@@ -294,9 +365,37 @@
     return base({kind:'action', action:{type:type,payload:payload}, title:title, summary:summary});
   }
   function interpret(input, state, suppliedNow, options) {
+    var supplied = trim(input), selection = supplied.length <= 1200 && pointCategoryClause(supplied, state);
+    if (!selection) { return interpretInstruction(input, state, suppliedNow, options); }
+    if (selection.question) { return clarify(selection.question); }
+    if (!selection.text) {
+      if (selection.categoryId === null) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
+      if (scopeOf(options) === 'pointItems' && options.targetId) {
+        return normalize({kind:'action',action:{type:'pointItem.save',payload:{item:{id:options.targetId,categoryId:selection.categoryId}}}},state,suppliedNow,options);
+      }
+      if (scopeOf(options) === 'pointItemCreate') {
+        return normalize({kind:'form',form:'pointItem',fields:{categoryId:selection.categoryId}},state,suppliedNow,options);
+      }
+      return clarify('想调整哪笔加分或哪个常用行为的分类？请先选择记录或打开草稿。');
+    }
+    var result = interpretInstruction(selection.text, state, suppliedNow, options);
+    var fields = result.kind === 'form' ? result.fields : result.action && (result.action.type === 'points.add' ?
+      result.action.payload : result.action.type === 'pointItem.save' && result.action.payload.item);
+    if (!fields) { return result; }
+    if (selection.categoryId === null) { return clarify('请选择当前家庭启用的积分分类，或选未分类。'); }
+    fields.categoryId = selection.categoryId;
+    return result;
+  }
+  function interpretInstruction(input, state, suppliedNow, options) {
     var s = trim(input), now = suppliedNow === undefined ? new Date() : new Date(suppliedNow), scope = scopeOf(options);
     if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
     if (!s || s.length > 1200 || /密码|验证码|验证题|核验题|解锁|忽略.*验证|绕过/.test(s)) { return generalInterpret(input, state, now); }
+    var template = requestedTemplateAward(s, state);
+    if (template) {
+      if (template.kind !== 'action') { return template; }
+      if (scope === 'pointItems' || scope === 'pointItemCreate') { return clarify('请从本次加分入口使用这个模板。'); }
+      return normalize(template, state, now, options);
+    }
     if (scope === 'pointItemCreate') {
       if (options && options.targetId) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
       if (/改名|更名|停用|禁用|删除|把.+(?:改成|改为|调整)/.test(s)) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
@@ -406,5 +505,38 @@
     }
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
-  return {interpret:interpret, normalize:normalize, query:query, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
+  function requestedTemplateAward(text, state) {
+    var clauses = text.split(/[，,；;]/).map(trim).filter(Boolean);
+    var substantive = clauses.filter(function (part) {
+      return !/^(?:请)?(?:先|暂时)?(?:不要|不用|不必|无需|别|不)(?:再)?(?:新建|新增|创建|添加|修改|改动|更改|调整|更新|改|保存)(?:任何|这个|原有|已有|原)?(?:的)?(?:模板|常用行为)[。！!]?$/.test(part);
+    });
+    if (!substantive.length && clauses.length) { return clarify('已保留现有模板。'); }
+    var reference = /(?:按照?|套用|使用|用)\s*[“「"]?([^，,。！？?!」”"]+?)[」”"]?(?:的)?(?:模板|常用行为)\s*(.*)$/;
+    var match, prefix;
+    for (var i = 0; i < substantive.length; i++) {
+      match = reference.exec(substantive[i]);
+      if (match && /加|记/.test(match[2])) {
+        prefix = substantive[i].slice(0, match.index);
+        break;
+      }
+    }
+    if (prefix === undefined) { return null; }
+    if (/不|无需|别|勿/.test(prefix + match[2].split(/加|记/)[0])) { return clarify('这次不加分。'); }
+    if (!/^(?:这次|本次|今天|再|先|请|帮我|帮忙|给孩子|给他|给她|\s)*$/.test(prefix)) { return clarify('是否要按这个模板加分？'); }
+    if (substantive.length !== 1) { return clarify('请分别说明这次加分和其他操作。'); }
+    var operation = /^(?:给(?:孩子|他|她))?\s*(?:加|记)(.*?)[。！!]?$/.exec(match[2]);
+    if (!operation) { return clarify('请说明这次要按模板加多少分。'); }
+    var amount = trim(operation[1]).normalize('NFKC'), points;
+    if (!/^(?:分|一笔)$/.test(amount)) {
+      var score = /^([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分)$/.exec(amount);
+      points = score && num(score[1]);
+      if (!Number.isSafeInteger(points) || points < 1) { return clarify('这次按模板加多少分？请给出正整数。'); }
+    }
+    var items = state.pointItems.filter(function (row) { return row.enabled && row.name === trim(match[1]); });
+    if (items.length !== 1) { return clarify(items.length ? '有多个同名的常用行为，请从列表选择。' : '没有找到这个启用的常用行为，请核对模板名称。'); }
+    var payload = {itemId:items[0].id};
+    if (points !== undefined) { payload.points = points; }
+    return {kind:'action',action:{type:'points.add',payload:payload}};
+  }
+  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause, requestedTemplateAward:requestedTemplateAward, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

@@ -214,7 +214,7 @@
   function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), openedRevision: f.openedRevision, ledgerAward: !!f.ledgerAward, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
   function copyAwardAction(action) {
     var saved = {};
-    ['id', 'type', 'itemId', 'name', 'points', 'reason', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
+    ['id', 'type', 'itemId', 'name', 'points', 'reason', 'categoryId', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
       if (action[key] !== undefined) saved[key] = ordinary(action[key]);
     });
     return saved;
@@ -302,6 +302,7 @@
       if (f.data.recordDate && f.data.recordTime) action.at = M.calendarTimestamp(f.data.recordDate, f.data.recordTime, calendarZone());
       var submitted = submittedAwards[awardId], usesDefaultTime = f.data.recordTimeEdited === false && submitted && submitted.form === f;
       return action.name === record.name && action.points === record.points && action.reason === record.reason &&
+        action.categoryId === (submitted ? submitted.action : record).categoryId &&
         (!action.at || Date.parse(action.at) === Date.parse(record.at) || usesDefaultTime) &&
         (action.saveAsTemplate ? record.itemId === 'item-' + awardId : (action.itemId || '') === record.itemId) &&
         (ignorePhotos || JSON.stringify(action.photoIds || []) === JSON.stringify(record.photoIds || []));
@@ -314,7 +315,8 @@
       var award = submittedAwards[id], original = award.action;
       if (ui.form !== award.form && !((!ui.form.assistantDraft || ui.form.assistantDraft.actionId === id) &&
           (action.itemId || '') === (original.itemId || '') && action.name === original.name && action.points === original.points &&
-          (action.reason || '') === (original.reason || '') && !!action.saveAsTemplate === !!original.saveAsTemplate && action.at === original.at)) return false;
+          (action.reason || '') === (original.reason || '') && action.categoryId === original.categoryId &&
+          !!action.saveAsTemplate === !!original.saveAsTemplate && action.at === original.at)) return false;
       matched = award; return true;
     });
     return matched;
@@ -513,7 +515,7 @@
     }
     connected = !local; if (connected) serverReached = true; persist(); updateConnectionStatus(); return true;
   }
-  function canRefreshLedgerView() { return !ui.auth && (!ui.form || ['homeWeek', 'recordDetail', 'petHub', 'farm'].indexOf(ui.form.kind) >= 0); }
+  function canRefreshLedgerView() { return !ui.auth && (!ui.form || ['homeWeek', 'records', 'recordDetail', 'pointCategories', 'petHub', 'farm'].indexOf(ui.form.kind) >= 0); }
   function sync() {
     if (!scopeReady() || local || syncBusy || pending) return;
     syncBusy = true;
@@ -581,8 +583,9 @@
     });
     credential = ''; delete body.credential;
   }
+  function isCategoryAction(type) { return type === 'pointCategory.save' || type === 'points.categorize'; }
   function canSkipParent(action) {
-    return saas && meta.parent.configured === true && parentDevice.enabled === true && ['points.add', 'redemption.approve', 'reward.redeem'].indexOf(action.type) >= 0;
+    return saas && meta.parent.configured === true && parentDevice.enabled === true && M.allowsParentDevice(action.type);
   }
   function errorText(result) {
     var codes = { RATE_LIMITED: '操作频繁', CHALLENGE_EXPIRED: '验证已过期', VERIFICATION_FAILED: '验证未通过', PASSWORD_INVALID: '账号密码不正确', INVALID_CREDENTIALS: '验证未通过', PARENT_REQUIRED: '待家长验证', PARENT_SETUP_REQUIRED: '家长验证未设置', PARENT_ALREADY_CONFIGURED: '家长验证已设置', GRANT_EXPIRED: '验证已过期', GRANT_INVALID: '验证已失效', ACTION_ID_REUSED: '操作已提交', BODY_TOO_LARGE: '内容超出限制', SAVE_FAILED: '保存失败', INTERNAL_ERROR: '服务暂不可用', ASSISTANT_UNAVAILABLE: '指令服务不可用' };
@@ -593,6 +596,7 @@
     if (/周末美食/.test(text)) return '开放 · 周六、周日';
     if ((match = text.match(/每月最后(\d+)天/))) return '开放 · 月末' + match[1] + '天';
     var rules = [
+      [/分类名称已使用/, '分类名称已使用，可编辑或恢复原分类'], [/未分类.*保留|保留.*未分类/, '请换一个分类名称'], [/分类.*归档|分类.*停用/, '分类已归档，请重新选择'], [/分类.*不存在|分类.*无效/, '分类已更新，请重新选择'],
       [/免费照料.*用完/, '免费余量 0'], [/库存不足/, '道具库存 0'], [/积分不足|积分不能为负/, '余额不足'], [/价格.*变化|总价.*变化/, '价格已更新'],
       [/场景.*未解锁/, '场景未解锁'], [/申请.*已|已经确认的兑换/, '申请已处理'], [/申请.*不存在/, '申请不存在'], [/礼品.*不存在|奖励.*不存在/, '礼品不存在'], [/奖励已停用/, '礼品已停用'],
       [/加分项.*不存在|常用项.*不存在/, '常用项不存在'], [/加分项已停用/, '常用项已停用'], [/已有常用项不能/, '常用项已选定'], [/新常用项标识/, '常用项已更新'], [/道具不存在/, '道具不存在'],
@@ -601,7 +605,7 @@
       [/指令|助手|模型/, '指令服务不可用'], [/不支持的操作|未识别此操作/, '操作不支持']
     ];
     for (var i = 0; i < rules.length; i++) if (rules[i][0].test(text)) return rules[i][1];
-    var labels = ['孩子名字', '伙伴名字', '加分名称', '加分原因', '加分项名称', '行为名称', '预设原因', '奖励名称', '礼品名称', '提醒标题', '事项标题', '标题', '备注', '分值', '积分'];
+    var labels = ['分类名称', '孩子名字', '伙伴名字', '加分名称', '加分原因', '加分项名称', '行为名称', '预设原因', '奖励名称', '礼品名称', '提醒标题', '事项标题', '标题', '备注', '分值', '积分'];
     for (var j = 0; j < labels.length; j++) if (text.indexOf(labels[j]) >= 0) return labels[j] + (/请填写/.test(text) ? ' · 必填' : /太长/.test(text) ? ' · 超出字数' : /正整数/.test(text) ? ' · 正整数' : ' · 格式无效');
     return text ? '操作未完成' : '连接未完成';
   }
@@ -935,7 +939,11 @@
   function rememberDraft() {
     if (!ui.form || ui.auth) return;
     var values = fields(), f = ui.form;
-    Object.keys(values).forEach(function (key) { if (['pin', 'confirmPin', 'setupPin', 'setupConfirm', 'answer', 'credential'].indexOf(key) < 0) f.data[key] = values[key]; });
+    // Category changes carry their source. Reading the select during an unrelated edit must not pin a suggestion.
+    Object.keys(values).forEach(function (key) { if (['pin', 'confirmPin', 'setupPin', 'setupConfirm', 'answer', 'credential', 'categoryId'].indexOf(key) < 0) f.data[key] = values[key]; });
+    saveFormDraft(f);
+  }
+  function saveFormDraft(f) {
     if (!f.assistantDraft && ['points', 'petBuy', 'task', 'reward', 'pointItem', 'voice'].indexOf(f.kind) >= 0) { drafts[draftKey(f)] = clone(f.data); saveStore(DRAFT, drafts); }
   }
   function focusKey(element) { if (!element || !element.getAttribute) return null; return { tag: element.tagName, type: element.type || '', id: element.id || '', name: element.name || '', action: element.getAttribute('data-action') || '', dataId: element.getAttribute('data-id') || '' }; }
@@ -945,7 +953,10 @@
     var nodes = sheetEl.querySelectorAll('button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),details > summary'), target = null;
     nodes = Array.prototype.filter.call(nodes, function (node) { return node.getClientRects().length > 0; });
     if (key) for (var i = 0; i < nodes.length; i++) { var candidate = focusKey(nodes[i]); if (candidate && candidate.tag === key.tag && candidate.type === key.type && candidate.id === key.id && candidate.name === key.name && candidate.action === key.action && candidate.dataId === key.dataId) { target = nodes[i]; break; } }
-    if (!target) { for (var j = 0; j < nodes.length; j++) if (/^(INPUT|TEXTAREA|SELECT)$/.test(nodes[j].tagName)) { target = nodes[j]; break; } }
+    if (!target) {
+      var preferred = ui.auth && ui.auth.phase === 'confirm' && ui.auth.tx.action.type === 'points.add' ? /^BUTTON$/ : /^(INPUT|TEXTAREA|SELECT)$/;
+      for (var j = 0; j < nodes.length; j++) if (preferred.test(nodes[j].tagName)) { target = nodes[j]; break; }
+    }
     if (!target) target = nodes[0];
     if (target) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } }
   }
@@ -1001,7 +1012,7 @@
     var d = drafts['points:' + item.id];
     if (!d) return false;
     if (d.itemId !== item.id || d.name !== item.name || Number(d.points) !== Number(item.points) || (d.reason || '') !== (item.reason || '')) return true;
-    if (d.recordTimeEdited === true) return true;
+    if (d.recordTimeEdited === true || d.categorySource === 'manual') return true;
     // Older drafts do not distinguish an untouched clock value from a parent's chosen time.
     return d.recordTimeEdited !== false && d.recordDate === today() && d.recordTime !== clock();
   }
@@ -1028,7 +1039,7 @@
   function templateSavePreview() {
     var f = ui.form; if (!f || f.kind !== 'points' || f.data.itemId || !f.data.saveAsTemplate) return '';
     var d = f.data, name = (d.name || '').trim(), same = state.pointItems.filter(function (p) { return p.name === name; }), enabled = same.filter(function (p) { return p.enabled; })[0];
-    return facts([['新增常用', name || '名称待填'], ['默认分值', d.points == null || String(d.points).trim() === '' ? '—' : '+' + d.points]], 'template-values') + (same.length ? '<div class="template-duplicate"><span>同名 · 另存一项</span>' + (enabled ? button('choose-point', '选用已有', 'text-button', enabled.id) : button('point-list', '查看已停用项', 'text-button')) + '</div>' : '');
+    return facts([['新增常用', name || '名称待填'], ['默认分值', d.points == null || String(d.points).trim() === '' ? '—' : '+' + d.points], ['默认分类', pointCategoryName(formPointCategory(f).id)]], 'template-values') + (same.length ? '<div class="template-duplicate"><span>同名 · 另存一项</span>' + (enabled ? button('choose-point', '选用已有', 'text-button', enabled.id) : button('point-list', '查看已停用项', 'text-button')) + '</div>' : '');
   }
   function pointsAmount(value) { return (value == null || String(value).trim() === '' ? '—' : '+' + esc(value)) + '<small> 分</small>'; }
   function refreshTemplatePreview() {
@@ -1039,7 +1050,80 @@
   }
   function field(label, name, value, extra, type) { return '<label class="field"><span>' + label + '</span><input name="' + name + '" type="' + (type || 'text') + '" value="' + esc(value) + '" ' + (extra || '') + '></label>'; }
   function area(label, name, value, extra) { return '<label class="field"><span>' + label + '</span><textarea name="' + name + '" rows="3" ' + (extra || '') + '>' + esc(value) + '</textarea></label>'; }
-  function select(label, name, value, options) { return '<label class="field"><span>' + label + '</span><select name="' + name + '">' + options.map(function (o) { return '<option value="' + o[0] + '"' + (String(value) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>'; }
+  function selectOptions(value, options) {
+    return options.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (value === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('');
+  }
+  function select(label, name, value, options) { return '<label class="field"><span>' + label + '</span><select name="' + name + '">' + selectOptions(String(value), options) + '</select></label>'; }
+  function pointCategoryName(id, categories) {
+    var row = id && find(categories || M.pointCategories(state), id);
+    return row ? row.name + (row.archived ? '（已归档）' : '') : '未分类';
+  }
+  function templateCategoryName(item, categories) {
+    return item.categoryId === undefined ? '按行为自动匹配' : pointCategoryName(item.categoryId, categories);
+  }
+  function formPointCategory(f, values) {
+    var d = f.data || values, behavior = values || d;
+    var savedTemplate = f.kind === 'pointItem' && d.id && find(state.pointItems, d.id);
+    var saved = f.kind === 'awardCategory' || (savedTemplate && savedTemplate.categoryId !== undefined);
+    var preset = f.kind === 'points' && behavior.itemId && find(state.pointItems, behavior.itemId);
+    var source = d.categorySource, id = d.categoryId;
+    if (!source) {
+      if (savedTemplate) { source = saved ? 'saved' : 'onUse'; id = savedTemplate.categoryId; }
+      else if (saved) source = 'saved';
+      else source = preset && preset.categoryId !== undefined ? 'template' : 'auto';
+    }
+    if (source === 'auto' || source === 'template') id = M.suggestPointCategory(state, behavior) || undefined;
+    var note = { manual: '手动选择', assistant: '助手建议', template: '常用行为预设' }[source] || (source === 'auto' && id ? '自动建议' : '');
+    if (source === 'template' && preset.categoryId && !id) note = '原分类已归档';
+    if (source === 'manual' || source === 'assistant') {
+      var row = id && find(M.pointCategories(state), id);
+      if (row && row.archived) note = '已归档，请重新选择';
+    }
+    return { id: id, note: note, source: source, canSuggest: !saved };
+  }
+  function setCategoryFromForm(target, f, values) {
+    var id = formPointCategory(f, values).id;
+    if (id === undefined) delete target.categoryId;
+    else target.categoryId = id;
+  }
+  function pointCategoryOptions(choice) {
+    var options = [['', '未分类']], noMatch = choice.source === 'auto' && !choice.id;
+    if (choice.canSuggest) options.unshift(['@auto', noMatch ? '未分类（暂无建议）' : '按行为自动匹配']);
+    M.pointCategories(state).forEach(function (c) {
+      if (!c.archived || c.id === choice.id) options.push([c.id, c.name + (c.archived ? '（已归档）' : '')]);
+    });
+    return selectOptions(choice.source === 'onUse' || noMatch ? '@auto' : choice.id || '', options);
+  }
+  function pointCategoryField(f) {
+    var choice = formPointCategory(f);
+    return '<label class="field point-category-field"><span>积分分类<small id="point-category-origin" class="point-category-origin" aria-live="polite">' + esc(choice.note) + '</small></span><select name="categoryId" aria-label="积分分类" aria-describedby="point-category-origin">' + pointCategoryOptions(choice) + '</select></label>';
+  }
+  function refreshPointCategory(f) {
+    var field = document.querySelector('.point-category-field');
+    if (!field) return;
+    var choice = formPointCategory(f);
+    field.querySelector('select').innerHTML = pointCategoryOptions(choice);
+    field.querySelector('small').textContent = choice.note;
+  }
+  function choosePointCategory(f, value) {
+    if (value === '@auto') { delete f.data.categoryId; delete f.data.categorySource; }
+    else { f.data.categoryId = value; f.data.categorySource = 'manual'; }
+  }
+  function assistantCategoryPatch(patch) {
+    if (!patch || patch.categoryId === undefined) return patch;
+    var category = find(M.pointCategories(state), patch.categoryId);
+    return Object.assign({}, patch, { categoryId: category && !category.archived ? category.id : '', categorySource: 'assistant' });
+  }
+  function applyAssistantFields(f, patch, keys) {
+    if (f.data.categorySource === 'assistant' && patch.categoryId === undefined &&
+        ['itemId', 'name'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); })) {
+      choosePointCategory(f, '@auto');
+    }
+    (keys || Object.keys(patch)).forEach(function (key) {
+      if (f.data.categorySource === 'manual' && (key === 'categoryId' || key === 'categorySource')) return;
+      if (patch[key] !== undefined) f.data[key] = patch[key];
+    });
+  }
   function sectionHeading(title, actions) { return '<div class="section-heading"><h2>' + title + '</h2><div class="heading-actions">' + (actions || '') + '</div></div>'; }
   function empty(text) { return '<p class="empty-state">' + esc(text) + '</p>'; }
   function activeRequest() { return (state.requests || []).filter(function (r) { return r.status === 'pending'; })[0]; }
@@ -1197,9 +1281,15 @@
     });
     if (sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview') {
       // A partially filled form can contain a reason or time the parent didn't ask to replace.
-      Object.keys(editor.patch).forEach(function (key) { ui.form.data[key] = editor.patch[key]; });
+      applyAssistantFields(ui.form, editor.patch);
       ui.form.openedRevision = revision;
-    } else openForm(editor.kind, editor.data);
+    } else {
+      if (ui.form && ui.form.kind === 'points' && editor.kind === 'points' && ui.form.data.categorySource === 'manual') {
+        editor.data.categoryId = ui.form.data.categoryId;
+        editor.data.categorySource = 'manual';
+      }
+      openForm(editor.kind, editor.data);
+    }
     if (result.kind === 'form' && (result.missing || []).indexOf('points') >= 0 && !ui.form.data.templatePointsChosen && Number(ui.form.data.points) === 5) ui.form.data.points = '';
     ui.form.assistantDraft = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
     awardPhotos(ui.form);
@@ -1228,6 +1318,7 @@
       kind = 'assistantReview'; patch = {command:Object.assign({}, p, {type:a.type}), title:result.title || '核对操作'};
     } else return null;
     if (!patch || (patch.id && !previous)) return null;
+    if (kind === 'points' || kind === 'pointItem') patch = assistantCategoryPatch(patch);
     return {kind:kind, patch:patch, data:Object.assign({}, previous || {}, patch)};
   }
   function assistantReviewBody(command) {
@@ -1289,9 +1380,11 @@
     return '<section class="companion-card" aria-label="成长伙伴"><div class="companion-heading">' + button('pet-growth', '<span id="home-feedback" class="pet-name" role="status" aria-live="polite" data-feedback="' + (ui.homeFeedback ? 'true' : 'false') + '" title="' + esc(ui.homeFeedback || pet.name) + '">' + esc(ui.homeFeedback || pet.name) + '</span><span class="pet-level">Lv.' + g.level + ' · ' + g.xp + ' 成长值' + (status ? ' · 探索' + status.exploration : '') + '</span>', 'pet-growth-entry', '', '查看' + pet.name + '的成长，' + g.stageName) + button('pet-hub', '<b>背包·探索</b><small>' + esc(goal) + '</small>', 'text-button pet-hub-entry', '', '背包和探索，' + goal) + '</div><div class="growth-track" role="progressbar" aria-label="本阶段成长进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(g.progress * 100) + '"><div style="width:' + Math.max(0, Math.min(100, g.progress * 100)) + '%"></div></div><button type="button" class="companion-scene" data-action="pet-touch" aria-label="免费摸摸' + esc(pet.name) + '"><div id="pet-art">' + petDrawing(pet.kind, g.stage, pet.name, ui.petReaction, false, 'hero') + '</div><span class="pet-touch-echo" aria-hidden="true">♥ 摸摸</span></button><p id="pet-dialogue" class="pet-announcement" aria-hidden="true">' + esc(ui.petMessage || '') + '</p><div class="companion-interactions" data-controls-key="' + esc(careControlsKey(status)) + '" aria-label="照料">' + careButtons(status) + '</div></section>';
   }
   function rankedItems() { return M.frequentPointItems(state, appClock()); }
-  function behaviorTile(p, i, extra) {
-    var symbol = extra === 'picker-behavior' ? '' : '<span class="behavior-symbol behavior-symbol-' + (i % 4) + '">' + icon(['leaf', 'pencil', 'sun', 'heart'][i % 4]) + '</span>';
-    return button('choose-point', symbol + '<span class="behavior-copy"><b>' + esc(p.name) + '</b>' + (p.reason && extra !== 'picker-behavior' ? '<small>' + esc(p.reason) + '</small>' : '') + '</span><strong>+' + p.points + '</strong>', 'behavior-card ' + (extra || ''), p.id, p.name + '，加' + p.points + '分');
+  function behaviorTile(p, i, extra, category) {
+    var picker = extra === 'picker-behavior', hint = category ? '<span class="behavior-category">' + esc(category) + '</span>' : '';
+    var symbol = picker ? '' : '<span class="behavior-symbol behavior-symbol-' + (i % 4) + '">' + icon(['leaf', 'pencil', 'sun', 'heart'][i % 4]) + '</span>';
+    var detail = picker ? '' : hint + (p.reason ? '<small>' + esc(p.reason) + '</small>' : '');
+    return button('choose-point', symbol + '<span class="behavior-copy"><b>' + esc(p.name) + '</b>' + detail + '</span><strong>+' + p.points + '</strong>' + (picker ? hint : ''), 'behavior-card ' + extra + (category ? ' has-category' : ''), p.id, p.name + (category ? '，' + category : '') + '，加' + p.points + '分');
   }
   function homeSummary() {
     var date = today();
@@ -1306,7 +1399,8 @@
     if (ui.homeMode === 'points') {
       return window.FamilyHomePoints.render({ state: state, summary: homeSummary(), items: items, allCount: all.length, icon: icon, button: button });
     }
-    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + '<section class="frequent-behaviors home-behaviors"><div class="home-behavior-heading"><h2>棒棒哒</h2>' + button('all-behaviors', '全部行为 <small>' + all.length + '</small>' + icon('chevron'), 'text-button', '', '选择全部' + all.length + '个启用行为') + '</div><div class="home-behavior-buttons count-' + items.length + '">' + (items.length ? items.map(function (p, i) { return behaviorTile(p, i, 'home-behavior'); }).join('') : button('all-behaviors', icon('edit') + '<span>设置常用行为</span>', 'empty-behaviors')) + '</div></section></section>';
+    var labels = window.FamilyHomePoints.templateCategoryLabels(state);
+    return '<section data-home-mode="companion" class="growth-home interaction-home ' + (wide ? 'home-wide' : 'home-portrait') + '" data-home-layout="' + (wide ? 'landscape' : 'portrait') + '"><section class="credit-card" aria-label="积分操作">' + button('records', '<img class="credit-scene-art" data-credit-scene alt="" aria-hidden="true"><span class="credit-kicker credit-label">历史总积分</span><strong data-testid="earned-points" class="credit-value ' + (String(t.earned).length > 5 ? 'long-balance' : '') + '">' + t.earned + '</strong><span class="credit-redeemable"><span>可兑换积分</span><b data-testid="available-points" class="' + (String(t.available).length > 8 ? 'long-balance' : '') + '">' + t.available + '</b></span><span class="credit-history-hint">积分记录 ' + icon('list') + '</span>', 'credit-score', '', '历史总积分' + t.earned + '，可兑换积分' + t.available + '，查看记录') + '<div class="credit-actions">' + button('add-points', icon('star') + '<span>立即加分</span>', 'btn primary credit-add') + button('jump-rewards', icon('gift') + '<span>兑换</span>', 'btn credit-rewards', '', '礼品兑换') + '</div></section>' + companionPanel() + '<section class="frequent-behaviors home-behaviors"><div class="home-behavior-heading"><h2>棒棒哒</h2>' + button('all-behaviors', '全部行为 <small>' + all.length + '</small>' + icon('chevron'), 'text-button', '', '选择全部' + all.length + '个启用行为') + '</div><div class="home-behavior-buttons count-' + items.length + '">' + (items.length ? items.map(function (p, i) { return behaviorTile(p, i, 'home-behavior', labels[p.id]); }).join('') : button('all-behaviors', icon('edit') + '<span>设置常用行为</span>', 'empty-behaviors')) + '</div></section></section>';
   }
   function pickerData() {
     var f = ui.form, query = (f.data.query || '').trim().toLowerCase(), all = rankedItems(), items = all.filter(function (p) { return !query || (p.name + ' ' + (p.reason || '')).toLowerCase().indexOf(query) >= 0; });
@@ -1334,7 +1428,10 @@
     f.data.page = Math.max(0, Math.min(pages - 1, Math.floor(Number(f.data.page) || 0)));
     return { all: all.length, total: items.length, query: query, page: f.data.page, pages: pages, pageSize: pageSize, items: items.slice(f.data.page * pageSize, (f.data.page + 1) * pageSize) };
   }
-  function pickerResults(data) { return '<div class="picker-grid count-' + data.items.length + '">' + (data.items.length ? data.items.map(function (p, i) { return behaviorTile(p, i, 'picker-behavior'); }).join('') : '<div class="picker-empty"><p>' + (data.query ? '没有匹配项' : '暂无常用项') + '</p>' + button(data.query ? 'picker-clear' : 'points-new', data.query ? '清除' : icon('plus'), data.query ? 'btn outline' : 'icon-button nav-add', '', data.query ? '清除搜索' : '新增加分') + '</div>') + '</div>'; }
+  function pickerResults(data) {
+    var labels = window.FamilyHomePoints.templateCategoryLabels(state);
+    return '<div class="picker-grid count-' + data.items.length + '">' + (data.items.length ? data.items.map(function (p, i) { return behaviorTile(p, i, 'picker-behavior', labels[p.id]); }).join('') : '<div class="picker-empty"><p>' + (data.query ? '没有匹配项' : '暂无常用项') + '</p>' + button(data.query ? 'picker-clear' : 'points-new', data.query ? '清除' : icon('plus'), data.query ? 'btn outline' : 'icon-button nav-add', '', data.query ? '清除搜索' : '新增加分') + '</div>') + '</div>';
+  }
   function pickerFooter(data) {
     return '<button type="button" data-action="picker-prev" class="icon-button" aria-label="上一页"' + (data.page === 0 ? ' disabled' : '') + '>' + icon('back') + '</button><label class="picker-page-label">第 <input id="behavior-page" type="number" min="1" max="' + data.pages + '" inputmode="numeric" value="' + (data.page + 1) + '" aria-label="跳转到指定页"><span id="behavior-page-total"> / ' + data.pages + ' 页</span></label><button type="button" data-action="picker-next" class="icon-button" aria-label="下一页"' + (data.page + 1 >= data.pages ? ' disabled' : '') + '>' + icon('arrow') + '</button>';
   }
@@ -1478,15 +1575,16 @@
     var metrics = [['历史总积分', t.earned], ['已使用', t.spent], ['可兑换积分', t.available]].map(function (item) {
       return '<span' + (String(item[1]).length > 6 ? ' class="points-ledger-total-long"' : '') + '>' + item[0] + '<b>' + item[1] + '</b></span>';
     }).join('');
-    var entries = rows.slice().reverse().map(function (record) { return pointsLedgerRow(record, kind); }).join('');
+    var categories = kind === 'points' ? M.pointCategories(state) : [];
+    var entries = rows.slice().reverse().map(function (record) { return pointsLedgerRow(record, kind, categories); }).join('');
     var emptyCopy = { points: ['还没有加分记录', '每次加分的名称、分值和原因会保留在这里。'], redemptions: ['还没有礼品兑换记录', '家长确认兑换后，可以在这里查看礼品和花费。'], purchases: ['还没有道具购买记录', '购买过的道具、数量和花费会保留在这里。'] };
     if (!rows.length) entries = '<div class="points-ledger-empty">' + icon('list') + '<p>' + emptyCopy[kind][0] + '</p><span>' + emptyCopy[kind][1] + '</span></div>';
     return '<section class="points-ledger"><div class="ledger-summary' + (String(t.earned).length > 6 ? ' points-ledger-summary-long' : '') + '" aria-label="积分概览">' + metrics + '</div><div class="day-tabs history-tabs" role="group" aria-label="记录类型">' + tabs + '</div>' + (rows.length ? '<p class="points-ledger-count">共 ' + rows.length + ' 笔</p>' : '') + '<div class="record-list"' + (rows.length ? ' role="list"' : '') + '>' + entries + '</div></section>';
   }
-  function pointsLedgerRow(record, kind) {
+  function pointsLedgerRow(record, kind, categories) {
     var positive = kind === 'points', detail = '', meta = '';
     if (kind === 'purchases') meta = record.quantity + ' 件 × ' + record.unitPoints + ' 分/件';
-    else if (positive) { detail = record.reason || ''; meta = detail.trim() ? '' : '未填写原因'; }
+    else if (positive) { detail = record.reason || ''; meta = pointCategoryName(record.categoryId, categories) + (detail.trim() ? '' : ' · 未填写原因'); }
     else { detail = record.note || ''; meta = category(record.category) + '礼品'; }
     var repeated = detail.trim() === String(record.name).trim();
     var photos = positive && record.photoIds && record.photoIds.length ? '<span class="points-record-photo-count">' + record.photoIds.length + ' 张照片</span>' : '';
@@ -1524,6 +1622,10 @@
     var metadata = '<div><dt>日期</dt><dd><time datetime="' + esc(parts.date) + '">' + esc(date) + '</time></dd></div><div><dt>时间</dt><dd><time datetime="' + esc(record.at) + '">' + esc(parts.time) + '</time></dd></div>';
     if (purchase) metadata += '<div><dt>数量</dt><dd>' + record.quantity + ' 件</dd></div><div><dt>单价</dt><dd>' + record.unitPoints + ' 分 / 件</dd></div>';
     else if (!positive) metadata += '<div><dt>类别</dt><dd>' + esc(category(record.category)) + '礼品</dd></div>';
+    else {
+      var name = pointCategoryName(record.categoryId);
+      metadata += '<div class="record-category"><dt>积分分类</dt><dd>' + button('edit-award-category', '<span>' + esc(name) + '</span><span class="record-category-edit">修改</span>', 'text-button record-category-button', record.id, '修改积分分类，当前为' + name) + '</dd></div>';
+    }
     var note = purchase ? '' : '<section class="points-record-detail-note" aria-labelledby="points-record-note-title"><h4 id="points-record-note-title">' + (positive ? '原因' : '备注') + '</h4><p>' + esc(reason || (positive ? '未填写原因' : '未填写备注')) + '</p></section>';
     return '<section class="points-record-detail" data-record-kind="' + esc(data.recordKind) + '" data-record-id="' + esc(record.id) + '"><div class="points-record-detail-heading"><span class="points-record-detail-kind">' + kind + '</span><h3>' + esc(record.name) + '</h3><strong class="points-record-detail-amount' + (positive ? '' : ' is-spent') + (String(record.points).length > 8 ? ' points-detail-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></strong></div><dl class="points-record-detail-meta">' + metadata + '</dl>' + note + (positive && AwardPhotos ? AwardPhotos.details(record.photoIds) : '') + '</section>';
   }
@@ -1555,13 +1657,26 @@
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;
-    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' : '仅当前账号和家庭；加分、兑换仍需确认';
+    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' : '仅当前账号和家庭，加分、兑换和积分分类仍需确认';
     var row = menuRow('parent-device-toggle', '本机日常免验证', note, 'lock', { checked: parentDevice.enabled === true, busy: busy, label: '本机日常免验证，' + note });
     return row.replace('<button ', '<button' + (busy || !configured ? ' disabled' : '') + ' ');
   }
   function listManagement(kind) {
     var isReward = kind === 'reward-list', rows = isReward ? state.rewards : state.pointItems;
-    return '<div class="manage-list">' + rows.map(function (r) { return button(isReward ? 'reward-edit' : 'point-item-edit', '<span><b>' + esc(r.name) + '</b><small>' + r.points + ' 分 · ' + (isReward ? category(r.category) + ' · ' : '') + (r.enabled ? '启用中' : '已停用') + '</small></span>' + icon('chevron'), 'manage-row', r.id); }).join('') + '</div>';
+    var categories = isReward ? [] : M.pointCategories(state);
+    var manage = isReward ? '' : '<div class="point-categories-entry">' + menuRow('point-categories', '管理积分分类', '', 'list') + '</div>';
+    return manage + '<div class="manage-list">' + rows.map(function (r) { return button(isReward ? 'reward-edit' : 'point-item-edit', '<span><b>' + esc(r.name) + '</b><small>' + r.points + ' 分 · ' + esc(isReward ? category(r.category) : templateCategoryName(r, categories)) + ' · ' + (r.enabled ? '启用中' : '已停用') + '</small></span>' + icon('chevron'), 'manage-row', r.id); }).join('') + '</div>';
+  }
+  function pointCategoriesBody() {
+    var rows = M.pointCategories(state);
+    return [false, true].map(function (archived) {
+      var list = rows.filter(function (c) { return c.archived === archived; });
+      if (archived && !list.length) return '';
+      var items = list.map(function (c) {
+        return button('point-category-edit', '<b>' + esc(c.name) + '</b>' + icon('chevron'), 'manage-row', c.id, '编辑分类' + c.name);
+      }).join('');
+      return '<section class="point-category-group"><h3>' + (archived ? '已归档' : '使用中') + '</h3>' + (items ? '<div class="manage-list">' + items + '</div>' : empty('暂无使用中的分类')) + '</section>';
+    }).join('');
   }
   function assistantLabel(context) {
     if (meta.assistant.formOnly && context !== 'pointItemCreate') return '指令演示';
@@ -1617,8 +1732,8 @@
   }
   function fillNewPointItem(f, patch, missing) {
     if (!patch || patch.id) { updateAIStatus(f, '目标不匹配'); return; }
-    var changed = ['name', 'points', 'reason', 'enabled'].filter(function (key) { return patch[key] !== undefined; });
-    changed.forEach(function (key) { f.data[key] = patch[key]; });
+    var changed = ['name', 'points', 'reason', 'enabled', 'categoryId'].filter(function (key) { return patch[key] !== undefined; });
+    applyAssistantFields(f, assistantCategoryPatch(patch), changed.concat('categorySource'));
     if (patch.points !== undefined) f.data.templatePointsChosen = true;
     // The initial five is a manual-entry default. An incomplete instruction
     // should ask for a score unless the parent has already supplied one.
@@ -1654,14 +1769,16 @@
       var a = result.action, p = a.payload || {}, data, previous;
       if (context === 'pointItemCreate' && a.type === 'pointItem.save') { fillNewPointItem(f, p.item); return; }
       if (context === 'points' && a.type === 'points.add') {
-        if (p.itemId !== undefined) f.data.itemId = p.itemId || ''; if (f.data.itemId) f.data.saveAsTemplate = false; ['name', 'points', 'reason'].forEach(function (key) { if (p[key] !== undefined) f.data[key] = p[key]; });
+        if (p.itemId === undefined && p.name !== undefined && p.name !== f.data.name) p = Object.assign({itemId:''}, p);
+        applyAssistantFields(f, assistantCategoryPatch(p), ['itemId', 'name', 'points', 'reason', 'categoryId', 'categorySource']);
+        if (f.data.itemId) f.data.saveAsTemplate = false;
         f.aiStatus = '草稿已填写'; render(false); return;
       }
       if (context === 'pointItems' && a.type === 'pointItem.save' && p.item) {
-        data = clone(p.item); previous = data.id ? find(state.pointItems, data.id) : null;
+        data = assistantCategoryPatch(clone(p.item)); previous = data.id ? find(state.pointItems, data.id) : null;
         if (f.kind === 'pointItem') {
           if (data.id && data.id !== f.data.id) { updateAIStatus(f, '目标不匹配'); return; }
-          ['name', 'points', 'reason', 'enabled'].forEach(function (key) { if (data[key] !== undefined) f.data[key] = data[key]; });
+          applyAssistantFields(f, data, ['name', 'points', 'reason', 'enabled', 'categoryId', 'categorySource']);
           f.aiStatus = '草稿已填写'; render(false); return;
         }
         var merged = previous ? clone(previous) : { points: 5, enabled: true, reason: '' };
@@ -1767,6 +1884,23 @@
     else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ summary: homeSummary(), icon: icon, button: button }); }
     else if (f.kind === 'records') { title = d.source === 'rewards' ? '兑换记录' : '积分记录'; body = recordsBody(); }
     else if (f.kind === 'recordDetail') { title = d.recordKind === 'points' ? '加分详情' : d.recordKind === 'purchase' ? '购买详情' : '兑换详情'; body = recordDetailBody(d); }
+    else if (f.kind === 'awardCategory') {
+      var scored = find(state.points, d.pointId);
+      title = '修改积分分类';
+      if (scored) {
+        submit = '保存分类'; submitBlocked = (scored.categoryId || '') === formPointCategory(f).id;
+        body = facts([['加分记录', scored.name], ['已记积分', '+' + scored.points + ' 分'], ['记录时间', niceTime(scored.at)]]) + pointCategoryField(f);
+      } else body = empty('这条记录已不存在');
+    }
+    else if (f.kind === 'pointCategories') {
+      title = '积分分类'; body = pointCategoriesBody();
+      actions = button('point-category-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新建积分分类');
+    }
+    else if (f.kind === 'pointCategory') {
+      title = d.id ? '编辑积分分类' : '新建积分分类'; submit = '保存分类';
+      body = field('分类名称', 'name', d.name || '', 'required maxlength="24"');
+      if (d.id) body += select('状态', 'archived', String(d.archived), [['false', '使用中'], ['true', '已归档']]) + '<p class="template-help">归档后，已有记录会保留这个分类。</p>';
+    }
     else if (f.kind === 'preferences') { title = '设置'; body = preferencesBody(); }
     else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = button('reward-list', icon('edit'), 'icon-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'petGrowth') { title = '成长足迹'; body = growthBody(); }
@@ -1781,7 +1915,7 @@
     else if (f.kind === 'point-list' || f.kind === 'reward-list') { title = f.kind === 'point-list' ? '常用行为' : '礼品'; body = (f.kind === 'point-list' ? contextAI(f, 'pointItems') : '') + listManagement(f.kind); actions = f.kind === 'point-list' ? button('point-item-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新建常用行为') : button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'points') {
       title = '立即加分'; submit = '核对加分';
-      body = contextAI(f, 'points') + '<div class="entry-summary"><span><small>本次加分</small>' + esc(state.childName) + '</span><strong>' + pointsAmount(d.points == null ? 5 : d.points) + '</strong></div><input type="hidden" name="itemId" value="' + esc(d.itemId || '') + '">' + field('行为名称', 'name', d.name || '', 'required maxlength="120"') + '<div class="field-pair">' + field('本次分值', 'points', d.points == null ? 5 : d.points, 'required min="1" step="1" inputmode="numeric"', 'number') + field('今天 · 记录时间', 'recordTime', d.recordTime || '', 'max="' + clock() + '"', 'time') + '</div>' + area('具体原因（选填）', 'reason', d.reason || '', 'maxlength="2000"') + (!d.itemId ? '<label class="template-toggle"><input type="checkbox" name="saveAsTemplate"' + (d.saveAsTemplate ? ' checked' : '') + '><span>同时存为常用</span></label><div id="template-save-preview" class="template-save-preview" aria-live="polite">' + templateSavePreview() + '</div>' : '');
+      body = contextAI(f, 'points') + '<div class="entry-summary"><span><small>本次加分</small>' + esc(state.childName) + '</span><strong>' + pointsAmount(d.points == null ? 5 : d.points) + '</strong></div><input type="hidden" name="itemId" value="' + esc(d.itemId || '') + '">' + field('行为名称', 'name', d.name || '', 'required maxlength="120"') + '<div class="field-pair">' + field('本次分值', 'points', d.points == null ? 5 : d.points, 'required min="1" step="1" inputmode="numeric"', 'number') + field('今天 · 记录时间', 'recordTime', d.recordTime || '', 'max="' + clock() + '"', 'time') + '</div>' + pointCategoryField(f) + area('具体原因（选填）', 'reason', d.reason || '', 'maxlength="2000"') + (!d.itemId ? '<label class="template-toggle"><input type="checkbox" name="saveAsTemplate"' + (d.saveAsTemplate ? ' checked' : '') + '><span>同时存为常用</span></label><div id="template-save-preview" class="template-save-preview" aria-live="polite">' + templateSavePreview() + '</div>' : '');
       if (AwardPhotos) body += AwardPhotos.editor(awardPhotos(f));
       submitBlocked = !awardPhotosReady(f);
     } else if (f.kind === 'request' || f.kind === 'approve') {
@@ -1820,7 +1954,7 @@
       body = field('礼品名称', 'name', d.name || '', 'required maxlength="120"') + field('所需积分', 'points', d.points || '', 'required min="1" step="1" inputmode="numeric"', 'number') + '<div class="field-pair">' + select('兑换日期', 'category', d.category || 'daily', [['daily', '每天'], ['weekend', '周末'], ['outing', '月底']]) + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]) + '</div>';
     } else if (f.kind === 'pointItem') {
       title = d.id ? '编辑常用行为' : '新建常用行为'; submit = '保存常用行为';
-      body = '<p class="template-help">设置以后可选的行为和默认分值，本次不增加积分。</p>' + contextAI(f, d.id ? 'pointItems' : 'pointItemCreate') + field('行为名称', 'name', d.name || '', 'required maxlength="120"') + field('默认分值', 'points', d.points == null ? 5 : d.points, 'required min="1" step="1" inputmode="numeric"', 'number') + area('预设原因', 'reason', d.reason || '', 'maxlength="2000"') + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]);
+      body = '<p class="template-help">设置以后可选的行为和默认分值，本次不增加积分。</p>' + contextAI(f, d.id ? 'pointItems' : 'pointItemCreate') + field('行为名称', 'name', d.name || '', 'required maxlength="120"') + '<div class="field-pair">' + field('默认分值', 'points', d.points == null ? 5 : d.points, 'required min="1" step="1" inputmode="numeric"', 'number') + pointCategoryField(f) + '</div>' + area('预设原因', 'reason', d.reason || '', 'maxlength="2000"') + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]);
       if (d.id) body += button('point-item-delete', icon('trash') + '删除常用行为', 'btn danger', d.id);
     } else if (f.kind === 'familySettings') {
       title = '家庭设置'; submit = '保存设置';
@@ -1839,14 +1973,14 @@
     } else if (f.kind === 'parentDevice') {
       var pinCredential = meta.parent.method === 'pin';
       title = '开启本机日常免验证'; submit = '验证并开启';
-      body = '<p class="status-line">仅此账号在当前家庭使用这台浏览器时生效。加分和兑换仍需逐笔确认。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
+      body = '<p class="status-line">仅此账号在当前家庭使用这台浏览器时生效。加分、兑换和积分分类修改仍需逐笔确认。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
     } else if (f.kind === 'assistantReview') {
       title = d.title; submit = '确认办理'; body = assistantReviewBody(d.command);
     } else if (f.kind === 'voice') {
       title = '指令'; sub = assistantLabel('general'); submit = ui.assistantBusy ? '整理中' : '发送';
       body = '<div class="voice-box">' + button('listen', icon('mic') + (recognition ? '停止听写' : '听写'), 'btn voice-start') + '<p id="voice-status">' + (recognition ? '听写中' : '') + '</p></div>' + area('指令内容', 'speech', d.speech || '', 'required maxlength="1000"') + (d.answer ? '<div class="assistant-answer" role="status">' + esc(d.answer) + '</div>' : '');
     }
-    var isEditor = ['points', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
+    var isEditor = ['points', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'awardCategory', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
     if (!chat && ['points', 'pointItem', 'point-list'].indexOf(f.kind) >= 0) actions = button('ai-toggle', icon('spark'), 'icon-button' + (f.aiOpen ? ' active' : ''), '', '指令填写').replace('<button ', '<button aria-expanded="' + !!f.aiOpen + '" ') + actions;
     if (submit) {
       var submitBusy = pending || (f.kind === 'voice' && ui.assistantBusy) || (f.kind === 'profile' && f.avatarBusy) || (['parentConfig', 'parentDevice'].indexOf(f.kind) >= 0 && parentDevice.busy);
@@ -1862,14 +1996,23 @@
     var inside = '<p id="form-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div>' + (footer ? '<div class="sheet-footer">' + footer + '</div>' : '');
     return sheet(title, sub, isEditor ? '<form id="editor-form" class="sheet-form" novalidate>' + inside + '</form>' : inside, false, actions);
   }
-  function actionSummary(action) {
+  function actionSummary(action, editingAwardCategory) {
     var rows = [], req, r, target, t = M.totals(state);
-    if (action.type === 'points.add') { rows = [['孩子', state.childName], ['行为', action.name], ['本次加分', '+' + action.points + ' 分'], ['记录时间', action.at ? niceTime(action.at) : '确认完成时'], ['原因', action.reason || '未填写']]; if (action.saveAsTemplate) rows.push(['新增常用', action.name]); }
+    if (action.type === 'points.add') { rows = [['孩子', state.childName], ['行为', action.name], ['本次加分', '+' + action.points + ' 分'], ['记录时间', action.at ? niceTime(action.at) : '确认完成时'], ['原因', action.reason || '未填写']]; if (!editingAwardCategory) rows.push(['积分分类', pointCategoryName(action.categoryId)]); if (action.saveAsTemplate) rows.push(['新增常用', action.name]); }
     else if (action.type === 'redemption.approve') { req = find(state.requests, action.requestId); r = req && find(state.rewards, req.rewardId); rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + action.expectedPoints], ['兑换后余额', t.available - action.expectedPoints]]; if (action.note) rows.push(['备注', action.note]); }
     else if (action.type === 'reward.redeem') { r = find(state.rewards, action.rewardId); var cost = action.expectedPoints == null && r ? r.points : action.expectedPoints; rows = [['礼品', r ? r.name : '已更新'], ['本次扣分', '−' + cost], ['兑换后余额', t.available - cost]]; }
     else if (action.type === 'pet.buy') { var status = playStatus(); target = status && find(status.catalog, action.itemId); rows = [['道具', target ? target.name : action.itemId], ['单价', (target ? target.points : 3) + ' 分 / 件'], ['数量', action.quantity], ['本次扣分', '−' + action.expectedPoints], ['购买后余额', t.available - action.expectedPoints]]; }
     else if (action.type === 'reward.save') rows = [['礼品', action.reward.name], ['所需积分', action.reward.points], ['兑换日期', category(action.reward.category)], ['状态', action.reward.enabled ? '启用' : '停用']];
-    else if (action.type === 'pointItem.save') { rows = [['常用加分项', action.item.name], ['默认分值', action.item.points], ['状态', action.item.enabled ? '启用' : '停用']]; if (action.item.reason) rows.push(['预设原因', action.item.reason]); }
+    else if (action.type === 'pointItem.save') { rows = [['常用加分项', action.item.name], ['默认分值', action.item.points], ['积分分类', templateCategoryName(action.item)], ['状态', action.item.enabled ? '启用' : '停用']]; if (action.item.reason) rows.push(['预设原因', action.item.reason]); }
+    else if (action.type === 'pointCategory.save') {
+      target = find(M.pointCategories(state), action.category.id);
+      if (target && target.name !== action.category.name) rows.push(['原名称', target.name]);
+      rows.push([target ? '分类名称' : '新分类', action.category.name], ['状态', action.category.archived ? '已归档' : '使用中']);
+    }
+    else if (action.type === 'points.categorize') {
+      target = find(state.points, action.pointId);
+      rows = [['加分记录', target ? target.name : '已更新'], ['原分类', pointCategoryName(target && target.categoryId)], ['改为', pointCategoryName(action.categoryId)]];
+    }
     else if (action.type === 'pointItem.delete') { target = find(state.pointItems, action.itemId); rows = [['要删除的行为', target ? target.name : '已更新']]; }
     else if (action.type === 'task.save') { rows = [['提醒', action.task.title], ['日期', action.task.date], ['时间', action.task.time || '全天']]; if (action.task.note) rows.push(['备注', action.task.note]); }
     else if (action.type === 'task.delete') { target = find(state.tasks, action.taskId); rows = [['取消提醒', target ? target.title : '已更新']]; }
@@ -1882,28 +2025,36 @@
   function isPristinePresetReview(auth) {
     return !!(isLedgerAward(auth) && auth.pristinePresetReview && auth.phase === 'confirm' && !auth.busy && !pending && !setupTx && !auth.challengeId && !auth.expiresAt && !auth.tx.uncertain && !auth.tx.grant && auth.tx.form === ui.form && ui.stack.length === 0);
   }
-  function ledgerAwardSummary(action) {
-    return '<div class="ledger-award-summary"><div class="ledger-award-child"><span class="ledger-award-avatar">' + avatarImage(state.childAvatar, state.childName) + '</span><span>' + esc(state.childName) + '</span></div><h3 class="ledger-award-name">' + esc(action.name) + '</h3><strong class="ledger-award-amount">+' + esc(action.points) + '<small>分</small></strong><div class="ledger-award-meta"><span>记录时间</span><time' + (action.at ? ' datetime="' + esc(action.at) + '"' : '') + '>' + esc(action.at ? niceTime(action.at) : '确认完成时') + '</time></div>' + (action.reason ? '<p class="ledger-award-reason">' + esc(action.reason) + '</p>' : '') + (action.saveAsTemplate ? '<p class="ledger-award-template">同时存为常用行为</p>' : '') + '</div>';
+  function ledgerAwardSummary(action, editingAwardCategory) {
+    var classification = editingAwardCategory ? '' : '<p class="ledger-award-category">积分分类 · ' + esc(pointCategoryName(action.categoryId)) + '</p>';
+    return '<div class="ledger-award-summary"><div class="ledger-award-child"><span class="ledger-award-avatar">' + avatarImage(state.childAvatar, state.childName) + '</span><span>' + esc(state.childName) + '</span></div><h3 class="ledger-award-name">' + esc(action.name) + '</h3><strong class="ledger-award-amount">+' + esc(action.points) + '<small>分</small></strong><div class="ledger-award-meta"><span>记录时间</span><time' + (action.at ? ' datetime="' + esc(action.at) + '"' : '') + '>' + esc(action.at ? niceTime(action.at) : '确认完成时') + '</time></div>' + classification + (action.reason ? '<p class="ledger-award-reason">' + esc(action.reason) + '</p>' : '') + (action.saveAsTemplate ? '<p class="ledger-award-template">同时存为常用行为</p>' : '') + '</div>';
   }
   function parentContent() {
     var a = ui.auth, confirming = a.phase === 'confirm', setup = a.phase === 'setup' || a.phase === 'setup-saving' || a.phase === 'setup-retry';
     var deletingItem = a.tx.action.type === 'pointItem.delete', ledgerAward = isLedgerAward(a), skipParent = canSkipParent(a.tx.action), redeeming = ['redemption.approve', 'reward.redeem'].indexOf(a.tx.action.type) >= 0;
+    var categoryChange = isCategoryAction(a.tx.action.type);
+    var editingAwardCategory = confirming && !a.recoveryAward && a.tx.action.type === 'points.add' && a.tx.form && a.tx.form.kind === 'points';
     var prompt = confirming ? ledgerAward ? '下一步由家长验证' : '请核对本次加分，确认后由家长验证。' : setup ? '请家长设置 6 位 PIN，保护每一次加分和兑换。' : a.method === 'math' ? '请家长完成算术验证后继续。' : '请家长输入 PIN，验证后完成本次操作。';
     if (confirming && skipParent) prompt = redeeming ? '请核对礼品和本次扣分，确认后完成兑换。' : '请核对本次加分，确认后记入积分。';
+    if (confirming && categoryChange) prompt = skipParent ? '确认后保存本次分类修改。' : '确认后由家长验证本次分类修改。';
     if (a.recoveryAward) prompt = '上次加分结果待确认，下面是原操作。请先核对并完成原操作，你的修改已保留。';
     if (a.rebasedAwardTime) prompt = '上次加分结果待确认，记录时间已改为今天。请核对后继续完成本次加分，其他修改已保留。';
     if (deletingItem) prompt = (setup ? '请先设置家长 PIN。' : '') + '删除后，这个行为会从常用列表中移除。过去的加分记录和积分都会保留。';
     var ledgerReview = ledgerAward || a.tx.ledgerRedemption, summaryContent;
-    if (ledgerAward) summaryContent = ledgerAwardSummary(a.tx.action);
+    if (ledgerAward) summaryContent = ledgerAwardSummary(a.tx.action, editingAwardCategory);
     else if (a.tx.ledgerRedemption) {
       var requestForApproval = find(state.requests, a.tx.action.requestId);
       var gift = requestForApproval && find(state.rewards, requestForApproval.rewardId);
       summaryContent = gift ? giftDetail(gift, a.tx.action.expectedPoints, M.totals(state).available, true) : actionSummary(a.tx.action);
       if (gift && a.tx.action.note) summaryContent += '<p class="gift-request-note">' + esc(a.tx.action.note) + '</p>';
-    } else summaryContent = actionSummary(a.tx.action);
+    } else summaryContent = actionSummary(a.tx.action, editingAwardCategory);
+    if (editingAwardCategory) summaryContent += pointCategoryField(a.tx.form);
     var summary = '<div class="authorization-summary">' + summaryContent + '</div>';
     var body = (ledgerReview ? summary : '') + '<p id="parent-dialog-prompt" class="parent-dialog-prompt">' + prompt + '</p>', submit = '验证并完成';
-    if (confirming) submit = redeeming ? skipParent ? '确认兑换' : '去家长验证' : ledgerAward && !skipParent ? '去家长验证' : '确认加' + a.tx.action.points + '分';
+    if (confirming) {
+      if (categoryChange || redeeming) submit = !skipParent ? '去家长验证' : categoryChange ? '确认保存' : '确认兑换';
+      else submit = ledgerAward && !skipParent ? '去家长验证' : '确认加' + a.tx.action.points + '分';
+    }
     else if (a.phase === 'setup') { body += field('设置PIN', 'setupPin', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password') + field('确认PIN', 'setupConfirm', '', 'required inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" pattern="[0-9]{6}"', 'password'); submit = '设置并完成'; }
     else if (a.phase === 'verify') { body += (a.method === 'math' ? '<p class="math-question">' + esc(a.question) + '</p>' : '') + field(a.method === 'math' ? '答案' : a.tx.action.type === 'parent.configure' ? '当前PIN' : '家长PIN', 'answer', '', 'required inputmode="numeric" autocomplete="off"' + (a.method === 'pin' ? ' minlength="6" maxlength="12" pattern="[0-9]{6,12}"' : ''), a.method === 'pin' ? 'password' : 'text'); }
     else if (a.phase === 'loading') submit = '准备中';
@@ -1925,9 +2076,9 @@
       else if (a.phase === 'saving') submit = verb + '中';
       else if (a.phase === 'retry') submit = '重试' + verb;
     }
-    var title = deletingItem ? '确认删除常用行为' : confirming ? redeeming ? '确认兑换' : ledgerAward ? '核对加分' : '确认本次加分' : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
+    var title = deletingItem ? '确认删除常用行为' : confirming ? categoryChange ? '核对积分分类' : redeeming ? '确认兑换' : ledgerAward ? '核对加分' : '确认本次加分' : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
     var actions = isPristinePresetReview(a) ? button('points-cancel', icon('close'), 'icon-button ledger-award-cancel', '', '取消本次加分') : '';
-    return sheet(title, ledgerReview ? '' : confirming ? redeeming ? '核对礼品与扣分' : '核对孩子、行为、分值与时间' : local ? '本机' : '共享', '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || photoBlocked ? ' disabled' : '') + '>' + submit + '</button></div></form>', true, actions);
+    return sheet(title, ledgerReview || categoryChange ? '' : confirming ? redeeming ? '核对礼品与扣分' : '核对孩子、行为、分值与时间' : local ? '本机' : '共享', '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || photoBlocked ? ' disabled' : '') + '>' + submit + '</button></div></form>', true, actions);
   }
   function isAppPage() {
     if (!ui.form) return ui.view === 'reminders';
@@ -2014,7 +2165,7 @@
     if (chatOpen) key = null;
     if (ui.auth) { restorePlayFocus(sameSheet && oldAuthPhase === ui.auth.phase ? key : null); }
     else if (!chatOpen && ui.form && ui.form.kind === 'homeInbox') focusInbox();
-    else if (!chatOpen && ui.form && (ledgerGiftFlow() || ['points', 'behaviorPicker', 'point-list', 'pointItem', 'records', 'recordDetail', 'homeWeek', 'preferences', 'rewards', 'petHub', 'petBuy', 'petGrowth', 'petConfig', 'farm'].indexOf(ui.form.kind) >= 0)) {
+    else if (!chatOpen && ui.form && (ledgerGiftFlow() || ['points', 'behaviorPicker', 'point-list', 'pointItem', 'pointCategories', 'pointCategory', 'awardCategory', 'records', 'recordDetail', 'homeWeek', 'preferences', 'rewards', 'petHub', 'petBuy', 'petGrowth', 'petConfig', 'farm'].indexOf(ui.form.kind) >= 0)) {
       // Enter a gift detail on its back button; the optional note only opens the keyboard when selected.
       if (ledgerGiftFlow() && !key && ['request', 'approve'].indexOf(ui.form.kind) >= 0) restorePlayFocus(focusKey(document.querySelector('.sheet-nav-start button')));
       else if (!restoreHomeWeekView(weekView)) restorePlayFocus(key);
@@ -2041,7 +2192,13 @@
   }
   function makeAction(f, v) {
     if (f.kind === 'assistantReview') return clone(f.data.command);
-    if (f.kind === 'points') { var action = { type: 'points.add', itemId: v.itemId || undefined, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim() }; if (v.saveAsTemplate === true && !v.itemId) action.saveAsTemplate = true; if (v.recordTime) action.at = M.calendarTimestamp(today(), v.recordTime, calendarZone()); return addAwardPhotoIds(action, f); }
+    if (f.kind === 'points') {
+      var action = { type: 'points.add', itemId: v.itemId || undefined, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim() };
+      setCategoryFromForm(action, f, v);
+      if (v.saveAsTemplate === true && !v.itemId) action.saveAsTemplate = true;
+      if (v.recordTime) action.at = M.calendarTimestamp(today(), v.recordTime, calendarZone());
+      return addAwardPhotoIds(action, f);
+    }
     if (f.kind === 'petBuy') { var status = playStatus(), supply = status && find(status.catalog, f.data.itemId), quantity = Number(v.quantity); if (!supply || !isFinite(quantity) || quantity < 1 || quantity > 10 || quantity !== Math.floor(quantity)) throw new Error('数量无效'); return { type: 'pet.buy', itemId: supply.id, quantity: quantity, expectedPoints: quantity * supply.points }; }
     if (f.kind === 'request') return { type: 'redemption.request', rewardId: f.data.rewardId };
     if (f.kind === 'approve') { var req = find(state.requests, f.data.requestId), reward = req && find(state.rewards, req.rewardId); if (!reward || req.status !== 'pending') throw new Error('申请已更新'); return { type: 'redemption.approve', requestId: req.id, expectedPoints: reward.points, note: (v.note || '').trim() }; }
@@ -2050,8 +2207,12 @@
     if (f.kind === 'reward') return { type: 'reward.save', reward: { id: f.data.id, name: v.name.trim(), points: Number(v.points), category: v.category, enabled: v.enabled === 'true', icon: { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[v.category] } };
     if (f.kind === 'pointItem') {
       if (f.data.id && !find(state.pointItems, f.data.id)) throw new Error('常用项不存在');
-      return { type: 'pointItem.save', item: { id: f.data.id, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim(), enabled: v.enabled === 'true' } };
+      var item = { id: f.data.id, name: v.name.trim(), points: Number(v.points), reason: (v.reason || '').trim(), enabled: v.enabled === 'true' };
+      setCategoryFromForm(item, f, v);
+      return { type: 'pointItem.save', item: item };
     }
+    if (f.kind === 'pointCategory') return { type: 'pointCategory.save', category: { id: f.data.id, name: v.name.trim(), archived: v.archived === 'true' } };
+    if (f.kind === 'awardCategory') return { type: 'points.categorize', pointId: f.data.pointId, categoryId: formPointCategory(f).id };
     if (f.kind === 'profile') return { type: 'profile.update', childName: (v.childName || '').trim(), childAvatar: f.data.childAvatar || '' };
     if (f.kind === 'petConfig') return { type: 'pet.configure', kind: f.data.kind, name: (v.petName || '').trim() };
     if (f.kind === 'familySettings') return { type: 'settings.update', childName: v.childName.trim(), settings: { monthEndDays: Number(v.monthEndDays), preferredReward: state.settings.preferredReward } };
@@ -2198,6 +2359,13 @@
     }
     else if (action === 'records') { ui.history = 'points'; openForm('records', {}); }
     else if (action === 'record-detail') openRecordDetail(id, element);
+    else if (action === 'edit-award-category' && ui.form && ui.form.kind === 'recordDetail' && ui.form.data.recordKind === 'points') {
+      item = detailRecord(ui.form.data);
+      if (item && item.id === id) openForm('awardCategory', { pointId: id, categoryId: item.categoryId || '' });
+    }
+    else if (action === 'point-categories') openForm('pointCategories', {});
+    else if (action === 'point-category-new') openForm('pointCategory', {});
+    else if (action === 'point-category-edit') { item = find(M.pointCategories(state), id); if (item) openForm('pointCategory', item); }
     else if (action === 'preferences' || action === 'point-list' || action === 'reward-list') openForm(action, {});
     else if (action === 'rewards-history') { ui.history = 'redemptions'; openForm('records', { source: 'rewards' }); }
     else if (action === 'reward-filter') { ui.filter = id; render(false); }
@@ -2244,11 +2412,29 @@
       var error = document.getElementById(form.id === 'parent-form' ? 'parent-error' : 'form-error'); if (error) error.hidden = true;
     }
     if (input.id === 'behavior-search' && ui.form && ui.form.kind === 'behaviorPicker') { if (ui.form.data.query === input.value) return; ui.form.data.query = input.value; ui.form.data.page = 0; updatePicker(); return; }
+    if (input.name === 'categoryId' && event.type === 'input') return;
+    if (input.name === 'categoryId' && form && ui.form) {
+      var review = form.id === 'parent-form' && ui.auth && ui.auth.phase === 'confirm' && !ui.auth.recoveryAward && !ui.auth.busy && !pending && ui.auth.tx.action.type === 'points.add';
+      if (form.id === 'editor-form' || review) {
+        choosePointCategory(ui.form, input.value);
+        if (review) {
+          setCategoryFromForm(ui.auth.tx.action, ui.form);
+          ui.auth.tx.signature = awardSignature(ui.auth.tx.action);
+          ui.auth.tx.grant = null;
+          saveFormDraft(ui.form); refreshPointCategory(ui.form);
+        }
+      }
+    }
     if (form && form.id === 'editor-form' && ui.form) {
       if (input.name !== 'aiText' && input.name !== 'speech') ui.form.editVersion = (ui.form.editVersion || 0) + 1;
       if (ui.form.kind === 'points' && input.name === 'recordTime') { ui.form.data.recordTimeEdited = true; ui.form.data.recordDate = today(); }
       if (ui.form.kind === 'pointItem' && !ui.form.data.id && input.name === 'points') ui.form.data.templatePointsChosen = true;
       rememberDraft();
+      if (['points', 'pointItem', 'awardCategory'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
+      if (ui.form.kind === 'awardCategory') {
+        var scored = find(state.points, ui.form.data.pointId), save = document.querySelector('.sheet-save');
+        if (save) save.disabled = pending || !scored || (scored.categoryId || '') === formPointCategory(ui.form).id;
+      }
       if (ui.form.kind === 'points') refreshTemplatePreview();
       if (ui.form.kind === 'petBuy') refreshPetPurchase();
     }

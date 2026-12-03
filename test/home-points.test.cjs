@@ -64,6 +64,25 @@ test('Shanghai day boundaries ignore the device zone and offline mode follows th
   }
 });
 
+test('weekly categories compare recorded encouragement with the preceding seven days and retain unclassified awards', () => {
+  let state = empty();
+  const learning = M.pointCategories(state).find(row => row.name === '学习');
+  function award(key, at, points, categoryId) {
+    state = M.apply(state, {id:key,type:'points.add',name:'读书',points,at,categoryId}, at, zone);
+  }
+  award('older', '2026-11-14T12:00:00Z', 2, learning.id);
+  award('newer', '2026-11-20T12:00:00Z', 5, learning.id);
+  award('unclassified', '2026-11-20T13:00:00Z', 1, '');
+  const html = Home.summaryBody({summary:Home.analyze({state,now,zone})});
+  assert.match(html, /学习<\/strong>近 7 天获得 5 分，记录了 1 次。比前 7 天多 3 分/);
+  assert.match(html, /11月8日至11月14日/);
+  assert.match(html, /<th scope="row">未分类<\/th>/);
+  assert.match(html, /data-action="point-categories"/);
+  const blank = Home.summaryBody({summary:Home.analyze({state:empty(),now,zone})});
+  assert.match(blank, /这两周还没有加分记录/);
+  assert.doesNotMatch(blank, /points-category-insight/);
+});
+
 test('same-name templates stay separate while repeated custom names count together', () => {
   const state = empty();
   state.pointItems = [item('reading-a', '阅读', 5, '读绘本'), item('reading-b', '阅读', 10, '读章节书')];

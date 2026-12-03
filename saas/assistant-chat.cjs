@@ -22,12 +22,18 @@ function recordOf(rows, id) {
   if (!row) throw new Error('Missing committed assistant record');
   return row;
 }
-function ledgerReceipt(action, state) {
+function categoryNameAtCommit(state, record) {
+  return record.categoryId ? recordOf(M.pointCategories(state), record.categoryId).name : '未分类';
+}
+function ledgerReceipt(action, state, committing) {
   const type = action.type;
   if (type === 'points.add') {
     const record = recordOf(state.points, 'points-' + action.id), payload = pick(record, ['itemId', 'name', 'points', 'reason', 'at', 'photoIds']);
     if (action.saveAsTemplate) { payload.itemId = ''; payload.saveAsTemplate = true; }
-    return { payload, title: '已加分', summary: record.name + ' · +' + record.points + ' 分' +
+    // Legacy receipts can recover the score, but today's classification may have been edited.
+    const category = committing ? categoryNameAtCommit(state, record) : '';
+    if (committing) payload.categoryId = record.categoryId || '';
+    return { payload, ...(committing ? {record: {categoryName: category}} : {}), title: '已加分', summary: record.name + ' · +' + record.points + ' 分' + (category ? ' · ' + category : '') +
       (record.reason ? ' · ' + brief(record.reason) : '') + (action.saveAsTemplate ? ' · 已保存为常用行为' : '') };
   }
   if (type === 'reward.redeem' || type === 'redemption.approve') {
@@ -58,6 +64,10 @@ function configurationReceipt(action, state, before) {
     const payload = { [field]: field === 'task' ? pick(record, ['id', 'type', 'title', 'date', 'time', 'note', 'remindDays']) : record };
     const summary = field === 'task' ? record.date + ' ' + (record.time || '全天') + ' · ' + record.title + (record.note ? ' · ' + brief(record.note) : '') :
       record.name + ' · ' + (field === 'item' ? '每次 ' : '') + record.points + ' 分' + (record.enabled ? '' : ' · 停用') + (record.reason ? ' · ' + brief(record.reason) : '');
+    if (field === 'item') {
+      const categoryName = categoryNameAtCommit(state, record);
+      return { record: {categoryName}, payload, title, summary: summary + ' · ' + categoryName };
+    }
     return { ...(field === 'task' ? { record: pick(record, ['done', 'ackAt', 'snoozeUntil']) } : {}), payload, title, summary };
   }
   if (['task.toggle', 'task.ack', 'task.snooze'].includes(type)) {
@@ -79,7 +89,7 @@ function configurationReceipt(action, state, before) {
   throw new Error('Unsupported committed assistant action');
 }
 function committedCard(original, action, state, before, revision) {
-  const { record, payload, title, summary } = ledgerReceipt(action, state) || configurationReceipt(action, state, before);
+  const { record, payload, title, summary } = ledgerReceipt(action, state, revision !== undefined) || configurationReceipt(action, state, before);
   return { ...pick(original, ['mode', 'source', 'label']), kind: 'action', title, summary, action: { type: action.type, payload },
     receipt: { actionId: action.id, ...(revision === undefined ? {} : { revision }), ...(record ? { record } : {}) } };
 }

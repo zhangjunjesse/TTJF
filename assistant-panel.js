@@ -83,7 +83,7 @@
   function resultSummary(result) {
     if (result.summary || result.reason) return String(result.summary || result.reason);
     var payload = result.action && result.action.payload || {}, fields = result.fields || payload.item || payload.reward || payload.task || payload;
-    return [fields.name || fields.title || '', fields.points == null ? '' : fields.points + ' 分', fields.date || '', fields.time || '', fields.reason || fields.note || '', result.question || ''].filter(function (part) { return part !== ''; }).join(' · ');
+    return [fields.name || fields.title || '', fields.points == null ? '' : fields.points + ' 分', result.categoryName || '', fields.date || '', fields.time || '', fields.reason || fields.note || '', result.question || ''].filter(function (part) { return part !== ''; }).join(' · ');
   }
   function routeCard(result, messageIndex, index, isDraft) {
     return '<div class="assistant-route"><div><strong>' + esc(resultTitle(result)) + '</strong>' + (result.reason ? '<p>' + esc(result.reason) + '</p>' : '') + '</div>' + button('route', '打开' + icon('arrow'), 'assistant-route-button', ' data-message-index="' + messageIndex + '" data-step-index="' + index + '" data-from-draft="' + !!isDraft + '" data-generation="' + esc(generation) + '"') + '</div>';
