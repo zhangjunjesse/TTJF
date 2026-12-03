@@ -106,7 +106,7 @@ const startsWithUnparsedCount=new RegExp('^'+redemptionNumber+'\\s*[\\u4e00-\\u9
 const beforeReward=new RegExp('^('+redemptionNumber+')\\s*'+redemptionUnit);
 const afterReward=new RegExp('('+redemptionNumber+')\\s*'+redemptionUnit+'$');
 const markedCount=new RegExp('(?:[×xXｘＸ＊*]\\s*('+redemptionNumber+')\\s*'+redemptionUnit+'?|[（(]\\s*('+redemptionNumber+')\\s*'+redemptionUnit+'?\\s*[）)])$');
-const detachedExchange=/^(?:能不能|能否|是否可以|可以|能)(?:申请)?(?:兑换|换)\s*/;
+const spokenRewardCount=new RegExp('('+redemptionNumber+')\\s*(?!个\\s*(?:积分|分))'+redemptionUnit,'g');
 const redemptionCost=new RegExp('[，,\\s]*(?:(?:一共|总共|合计|总计|共)?(?:扣除?|扣掉|减去?|减掉|消耗|花费?)|合计|总计|共)\\s*('+redemptionNumber+')\\s*(?:个)?(?:积分|分)$');
 const unitCost=new RegExp('[，,\\s]*(?:每'+redemptionUnit+'|单价)\\s*(?:扣除?|减去?|为|是)?\\s*('+redemptionNumber+')\\s*(?:积分|分)$');
 const quantityRange=new RegExp(redemptionNumber+'\\s*(?:至|到|~|～|/|－|–|—|-)\\s*'+redemptionNumber+'\\s*'+redemptionUnit);
@@ -133,14 +133,29 @@ function namedRewardQuantity(text,reward) {
   const index=text.indexOf(reward.name);
   if (index<0) return undefined;
   const before=text.slice(0,index).trimEnd().replace(/[“「《"]$/,'').trimEnd();
-  const after=text.slice(index+reward.name.length).trimStart().replace(/^[”」》"]?[，,。\s]*/,'').replace(detachedExchange,'');
-  const clause=after.split(/[，,？?。！!；;]|(?=够不够|够吗|还差|差多少|可以吗|能换吗)/,1)[0].trim();
-  const marked=markedCount.exec(clause);
-  const count=afterReward.exec(before) || beforeReward.exec(after);
+  const after=text.slice(index+reward.name.length).trimStart().replace(/^[”」》"]?[，,。\s]*/,'');
   if (quantityRange.test(before) || quantityRange.test(after)) return 0;
-  if (marked?.index===0) return redemptionInteger(marked[1] || marked[2]);
-  if (count) return redemptionInteger(count[1]);
-  if (/^[×＊*xXｘＸ]/.test(clause) || endsWithUnparsedCount.test(before) || startsWithUnparsedCount.test(after)) return 0;
+  const clause=after.split(/[，,？?。！!；;]|(?=够不够|够吗|还差|差多少|可以吗|能换吗)/,1)[0].trim();
+  const marked=markedCount.exec(clause.replace(/[吗么呢]$/,'').trimEnd());
+  const counts=[];
+  const prefix=afterReward.exec(before);
+  if (prefix) counts.push(prefix[1]);
+  let rest=after;
+  if (marked) {
+    const lead=after.slice(0,marked.index);
+    if (lead && !/换\s*$/.test(lead)) return 0;
+    counts.push(marked[1] || marked[2]);
+    rest=lead+after.slice(marked.index+marked[0].length);
+  }
+  if (/[×＊*xXｘＸ]/.test(rest)) return 0;
+  for (const match of rest.matchAll(spokenRewardCount)) {
+    const lead=rest.slice(0,match.index).trimEnd();
+    if (lead && !/(?:换|要|来|拿|买|共|合计|总计|[，,。])$/.test(lead)) return 0;
+    counts.push(match[1]);
+  }
+  if (counts.length) return counts.length===1?redemptionInteger(counts[0]):0;
+  const candidate=after.slice(after.lastIndexOf('换')+1).trimStart();
+  if (endsWithUnparsedCount.test(before) || (!candidate.startsWith('一共') && startsWithUnparsedCount.test(candidate))) return 0;
 }
 function giftPrefixQuestion(item) {
   return T.clarify('想兑换「礼品'+item+'」还是「'+item+'」？请用引号指定完整名称。');
@@ -370,7 +385,7 @@ function rewardContinuation(state,now,options) {
   const rewardId=queries.length===1?queries[0].query.rewardId:!previous && options.context?.targetId;
   const reward=state.rewards.find(row=>row.id===rewardId);
   if (reward) {
-    const quantity=namedRewardQuantity(previous,reward) ?? queries[0]?.query.quantity;
+    const quantity=queries[0]?.query.quantity ?? namedRewardQuantity(previous,reward);
     if (quantity===0) return T.clarify('请核对申请的礼品数量。');
     return T.executeTool('draft_redemption_request',{rewardId,...(quantity>1?{quantity}:{})},state,now);
   }
