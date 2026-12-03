@@ -1135,7 +1135,13 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal(final.messages.length, 2); assert.equal(final.draft.result.action.payload.points, 7);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
-for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'eligibility', 'marked-inquiry', 'detached-inquiry', 'receipt', 'quotes', 'compound', 'request-and-spend']) {
+const redemptionInquiries = {
+  'marked-inquiry': '我想兑换玩具车×2，够不够？',
+  'detached-inquiry': '我想兑换玩具车，能换两辆吗？还差多少分？',
+  'quoted-inquiry': '我想兑换「玩具车」×2，够不够？',
+  'comma-inquiry': '我想兑换玩具车，两辆够吗？'
+};
+for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
   test('review redemption through SQLite: ' + scenario, async t => {
     const calls = scenario==='compound' ? [
       ['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{}]
@@ -1202,6 +1208,23 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'eligibilit
       const after=await saved();
       assert.deepEqual(after.rewards,before.rewards);
       assert.deepEqual(after.redemptions.map(r=>[r.name,r.quantity,r.points]).sort(),[['玩具车',2,14],['玩具车×2',1,10],['礼品卡',2,6],['积木X2',1,8]]);
+    } else if (scenario === 'ambiguous-card') {
+      const before=await apply({type:'reward.save',id:'card',reward:{name:'卡',points:3}});
+      for (const text of ['兑换两张礼品卡，扣6分','兑换礼品卡×2，扣6分','兑换礼品卡，扣3分','我想兑换两张礼品卡，够吗？']) {
+        const reply=await say(text);
+        assert.equal(reply.messages.at(-1).result.kind,'clarify',text);
+        assert.equal(reply.draft,undefined);
+      }
+      assert.equal((await say('申请')).draft,undefined);
+      const split=await say('兑换礼品 卡×2，扣6分');
+      assert.deepEqual(split.draft.result.action.payload,{rewardId:'reward-card',quantity:2,expectedPoints:6});
+      const {draft}=await say('兑换「礼品卡」×2，扣6分');
+      assert.deepEqual(draft.result.action.payload,{rewardName:'礼品卡',quantity:2,expectedPoints:6});
+      assert.deepEqual(await saved(),before);
+      await apply(null,command(draft));
+      const after=await saved();
+      assert.deepEqual(after.redemptions.map(r=>[r.name,r.quantity,r.points]),[['礼品卡',2,6]]);
+      assert.equal(M.totals(after).available,24);
     } else if (scenario === 'new-gift-card') {
       const before=await saved();
       const {draft}=await say('兑换礼品卡×2，扣6分');
@@ -1214,7 +1237,7 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'eligibilit
       assert.equal(M.totals(after).available,24);
     } else if (scenario.endsWith('-inquiry')) {
       const before=await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
-      const text=scenario==='marked-inquiry'?'我想兑换玩具车×2，够不够？':'我想兑换玩具车，能换两辆吗？还差多少分？';
+      const text=redemptionInquiries[scenario];
       const spoken=await say(text.replace(/[，？]/g,''));
       assert.match(spoken.messages.at(-1).text,/2 件共 14 分.*差 7 分/);
       assert.equal(spoken.draft,undefined);
