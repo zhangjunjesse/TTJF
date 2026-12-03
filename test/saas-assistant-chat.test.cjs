@@ -1270,6 +1270,7 @@ for (const scenario of ['catalog', 'literal-names', 'new-gift-card', 'ambiguous-
       await apply(H.credit('additional',7));
       await say(text);
       const {draft}=await say('申请');
+      assert.equal(draft?.result.action?.payload.quantity,2,text);
       await apply(null,command(draft));
       const pending=await saved();
       assert.deepEqual(pending.requests.map(r=>[r.name,r.quantity,r.points,r.status]),[['玩具车',2,14,'pending']]);

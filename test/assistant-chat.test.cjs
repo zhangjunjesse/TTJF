@@ -718,11 +718,13 @@ test('model reward tools preserve the explicit quantity in a conversational elig
 test('gift inquiries distinguish a requested count from points and unrelated quantities',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
   for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:1}]])]) {
-    for (const text of ['我想兑换玩具车，我有两个孩子，够吗？','我想兑换玩具车，我再做两次家务就够吗？','我想兑换玩具车，现在能换两乘吗？']) {
+    for (const text of ['我想兑换玩具车，我有两个孩子，够吗？','我想兑换玩具车，我再做两次家务就够吗？','我想兑换玩具车，现在能换两乘吗？',
+      '玩具车我能换2.5辆吗？','玩具车我能换-2辆吗','玩具车我能换２．５辆吗？','玩具车我能换负两辆吗？']) {
       assert.equal((await service.chat(text,state,now)).kind,'clarify',text);
     }
-    const reply=await service.chat('我想兑换玩具车，我有14个积分，够换两辆吗？',state,now);
-    assert.equal(reply.query.quantity,2);
+    for (const text of ['我想兑换玩具车，我有14个积分，够换两辆吗？','我想兑换玩具车，能换×2，够吗？','玩具车我能换×2吗？','玩具车能换（两辆）吗？']) {
+      assert.equal((await service.chat(text,state,now)).query.quantity,2,text);
+    }
   }
 });
 
