@@ -320,6 +320,12 @@ function instructions(text,now,options) {
     return scoped;
   });
 }
+function unrelatedWrite(name,parts,state,now) {
+  if (!name.startsWith('draft_') && name!=='cancel_draft') return false;
+  if (['draft_calendar_change','draft_reminder','draft_reminder_status'].includes(name)) return false;
+  return parts.length>0 && parts.every(part=>part.query || part.newReminder ||
+    ((moveVerb.test(part.text) || /取消|删除/.test(part.text)) && localIntent(part.text,state,now,part)));
+}
 function toolContext(name,parts) {
   if (name==='draft_reminder_status') return parts.find(part=>!part.query);
   if (parts.length===1) return parts[0].query && name!=='read_tasks'?null:parts[0];
@@ -392,4 +398,4 @@ function localIntent(text,state,now,options) {
   const title=A.stripTime(description).replace(/那天|这天|当天/g,'').replace(/^(?:请|帮我|再|记一下|记下|记个|提醒我们|提醒我|提醒孩子|提醒|加一个|加个|(?:添加|新增|新建|安排)(?:一个|一条)?|[，,\s])+/,'').replace(/[，,。！？!?\s]+$/,'').trim();
   return ['draft_reminder',{date,time,type:event?'event':'task',title,...(event?{remindDays}:{})}];
 }
-module.exports={instructions,toolContext,writeIssue,readIssue,inheritedIssue,calendarRead,calendarChange,proposal,priorTask,localIntent,selectedChoice,selectedDate,unsupported,singleOnly,unverifiedProse,deviceNotificationNote};
+module.exports={instructions,unrelatedWrite,toolContext,writeIssue,readIssue,inheritedIssue,calendarRead,calendarChange,proposal,priorTask,localIntent,selectedChoice,selectedDate,unsupported,singleOnly,unverifiedProse,deviceNotificationNote};

@@ -833,7 +833,8 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
         if (gifts?.clarification) return T.fitResult(tagged(gifts.clarification,'model'),state,now);
         let steps=calls.map(call=>{
           const {name,args}=call;
-          if (calendarOnly && (name.startsWith('draft_') || name==='cancel_draft') &&
+          if (Calendar.unrelatedWrite(name,calendarParts,state,now)) return T.clarify('请核对日程操作和目标事项。');
+          if (calendarOnly && name.startsWith('draft_') &&
               !(name==='draft_reminder' && !args.id && calendarParts.some(part=>part.newReminder))) {
             return T.clarify('请确认要查询日程，还是新增一条提醒。');
           }

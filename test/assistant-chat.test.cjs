@@ -2559,3 +2559,13 @@ test('calendar reminder content cannot authorize another business action or canc
   assert.deepEqual(types(mixed),['points.add']);
   assert.deepEqual(mixed.steps[0].calendarDates,[date]);
 });
+
+test('calendar moves and cancellations cannot authorize an unrelated model transaction',async()=>{
+  const state=M.apply(seed(),{id:'meeting',type:'task.save',task:{title:'家长会',date:'2026-11-24',time:'09:00'}},now,T.ZONE);
+  for (const text of ['把家长会改到明天25点','把家长会改到明天10点','取消家长会']) {
+    for (const call of [['draft_direct_redemption',{rewardId:'reward-burger'}],['draft_award',{name:'阅读',points:5}]]) {
+      const result=await tools([call]).chat(text,state,now);
+      assert.equal(result.kind,'clarify',text);
+    }
+  }
+});
