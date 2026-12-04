@@ -805,6 +805,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
         const calendarParts=Calendar.instructions(options.text,now,options);
+        const calendarOnly=calendarParts.length>0 && calendarParts.every(part=>part.query || part.newReminder);
         const templates=bindings.filter(binding=>binding.template);
         const templateOnly=templates.length>0 && bindings.every(binding=>
           binding.template || balanceRequest.test(binding.instruction) || skippedBalance.test(binding.instruction));
@@ -818,6 +819,10 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
         if (gifts?.clarification) return T.fitResult(tagged(gifts.clarification,'model'),state,now);
         let steps=calls.map(call=>{
           const {name,args}=call;
+          if (calendarOnly && (name.startsWith('draft_') || name==='cancel_draft') &&
+              !(name==='draft_reminder' && !args.id && calendarParts.some(part=>part.newReminder))) {
+            return T.clarify('请确认要查询日程，还是新增一条提醒。');
+          }
           if (templateOnly && name.startsWith('draft_') && name!=='draft_award') {
             return T.clarify('这是一次按模板加分，请核对加分草稿。');
           }
@@ -852,7 +857,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
             steps=[award,T.executeTool('read_balance',{after:[0]},state,now)];
           }
         }
-        if (steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
+        if ((calendarOnly && Calendar.unsupported(options.text)) || steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
         if (steps.length===1 && steps[0].calendarDates && calendarParts.some(part=>part.queriedDate!==undefined &&
           /取消|删除/.test(part.text) && !/申请|草稿|兑换|提醒我/.test(part.text))) {
           steps.push(T.clarify('还没有生成取消草稿。请单独说明要取消哪一天的哪件事。'));
