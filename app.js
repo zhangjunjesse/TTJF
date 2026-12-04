@@ -1580,6 +1580,7 @@
     var items = rankedItems();
     var custom = f.data.itemId ? button('points-new', '改为自定义', 'text-button') : '';
     var search = items.length > 6 ? '<input id="award-preset-search" type="search" placeholder="搜索行为或原因" aria-label="搜索常用行为" value="' + esc(f.awardSearch || '') + '">' : '';
+    if (!search) f.awardSearch = '';
     return '<section class="award-choices" aria-labelledby="award-choices-title"><div class="award-choices-heading"><h3 id="award-choices-title">常用行为</h3>' +
       custom + button('point-list', '管理', 'text-button', '', '管理常用行为') + '</div>' + search +
       '<div id="award-options" class="award-options" data-quick="' + canBookPreset(f) + '">' + homeAwardOptions(f, items) + '</div></section>';
