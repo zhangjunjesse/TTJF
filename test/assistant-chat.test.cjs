@@ -1240,7 +1240,7 @@ test('calendar day queries check date references even with an end date and accep
 function outingCalendar() {
   const clock=new Date('2026-11-16T09:00:00+08:00'), tomorrow='2026-11-17', later='2026-11-18';
   let state=M.createSeed(clock);
-  for (const date of [tomorrow,later]) {
+  for (const date of [tomorrow,later,'2026-11-24']) {
     state=M.apply(state,{id:date,type:'task.save',task:{title:'郊游',date,time:'09:00'}},clock,T.ZONE);
   }
   const ask=async (service,text)=>{
@@ -1253,16 +1253,48 @@ function outingCalendar() {
 
 test('calendar rejects ambiguous inherited dates even if a tool or selected day suggests one',async()=>{
   const {ask,cancel,tomorrow,later}=outingCalendar();
+  const changes=[
+    ['取消郊游',cancel],['取消那天的郊游',cancel],
+    ['把郊游改到大后天',sourceDate=>['draft_calendar_change',{operation:'move',title:'郊游',sourceDate,date:'2026-11-19'}]],
+    ['帮我加个家长会',date=>['draft_reminder',{title:'家长会',date,time:''}]]
+  ];
   for (const query of ['看看明天和后天有什么安排','看看明天到后天有什么安排','看看明天有什么安排，然后看看后天有什么安排','查一下下周的日程','看看这几天的安排',
     '看看明后天有什么安排','看看明天开始两天有什么安排','看看明天和周末有什么安排',
-    '看看周二、三的日程','看看周二到五的安排','查一下明天和下礼拜的日程']) {
-    for (const change of ['取消郊游','取消那天的郊游','把郊游改到大后天','帮我加个家长会']) {
+    '看看周二、三的日程','看看周二到五的安排','查一下明天和下礼拜的日程',
+    '查一下明天之后的日程','看看从明天开始的安排','看看周二或三的日程','查一下明天前后的日程']) {
+    for (const [change,tool] of changes) {
       const text=query+'，再'+change;
-      for (const client of [local(),tools([cancel(tomorrow)]),tools([cancel(later)])]) {
+      for (const client of [local(),tools([tool(tomorrow)]),tools([tool(later)])]) {
         const rows=await ask(client,text);
         assert.ok(!rows.some(row=>row.action),text);
         assert.equal(rows.at(-1).kind,'clarify',text);
       }
+    }
+  }
+});
+
+test('calendar separates query verbs from weekday prefixes before reading and writing',async()=>{
+  const {ask,cancel,tomorrow}=outingCalendar(), next='2026-11-24';
+  for (const [query,date] of [['查一下周二',tomorrow],['帮我看一下星期二',tomorrow],['查一下下周二',next],['查下周二',next]]) {
+    const text=query+'的日程，再取消郊游';
+    const read=['read_tasks',{date}];
+    for (const client of [local(),tools([read,cancel(date)])]) {
+      const rows=await ask(client,text);
+      assert.deepEqual(rows[0].calendarDates,[date],text);
+      assert.equal(rows[1].action?.payload.taskId,'task-'+date,text);
+    }
+    const wrong=await ask(tools([cancel(date===next?tomorrow:next),read]),text);
+    assert.ok(!wrong.some(row=>row.action),text);
+  }
+});
+
+test('calendar treats reminders as a noun in questions even when a model proposes a write',async()=>{
+  const {ask,cancel,tomorrow}=outingCalendar();
+  for (const text of ['明天的提醒有哪些？','明天的提醒有几条？','明天有哪些提醒？','查看明天的提醒']) {
+    const [reply]=await ask(local(),text);
+    assert.deepEqual(reply.calendarDates,[tomorrow],text);
+    for (const tool of [cancel(tomorrow),['draft_reminder',{title:'的提醒有哪些',date:tomorrow,time:''}]]) {
+      assert.ok(!(await ask(tools([tool]),text)).some(row=>row.action),text);
     }
   }
 });
