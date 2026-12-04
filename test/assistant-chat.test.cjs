@@ -1426,3 +1426,27 @@ test('calendar refuses a guessed date when that day has no context',async()=>{
     assert.equal((await service.chat('那天有什么安排',seed(),now)).kind,'clarify');
   }
 });
+
+test('calendar reminder content cannot authorize another business action or cancel an existing draft',async()=>{
+  const state=seed(), date='2026-11-23';
+  const award=['draft_award',{name:'阅读',points:5}];
+  const redeem=['draft_direct_redemption',{rewardId:'reward-burger'}];
+  for (const title of ['给阅读加五分','兑换汉堡','完成积分登记']) {
+    const text='明天提醒我'+title;
+    const reminder=['draft_reminder',{title,date}];
+    for (const service of [local(),tools([reminder])]) {
+      assert.deepEqual((await service.chat(text,state,now)).action?.payload.task,{title,date,time:'',type:'task'});
+    }
+  }
+  for (const text of ['明天提醒我取消订阅','明天提醒我给阅读加五分','那天有什么安排','明天的提醒有哪些']) {
+    for (const call of [award,redeem,['cancel_draft',{}]]) {
+      const result=await tools([call]).chat(text,state,now);
+      assert.equal(result.kind,'clarify',text);
+      assert.ok(!result.cancelDraft);
+    }
+  }
+  const read=['read_tasks',{date}];
+  const mixed=await tools([read,award]).chat('查一下明天的日程，然后给阅读加五分',state,now);
+  assert.deepEqual(types(mixed),['points.add']);
+  assert.deepEqual(mixed.steps[0].calendarDates,[date]);
+});

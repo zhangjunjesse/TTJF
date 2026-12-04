@@ -321,18 +321,23 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
         const parts=Calendar.instructions(options.text,now,options);
+        const calendarOnly=parts.length>0 && parts.every(part=>part.query || part.newReminder);
         const steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
           const name=call.function.name;
+          if (calendarOnly && (name.startsWith('draft_') || name==='cancel_draft') &&
+              !(name==='draft_reminder' && !args.id && parts.some(part=>part.newReminder))) {
+            return T.clarify('请确认要查询日程，还是新增一条提醒。');
+          }
           if (['read_tasks','draft_reminder','draft_calendar_change','draft_reminder_status'].includes(name)) {
             const scoped=Calendar.toolContext(name,parts);
             return scoped?T.executeTool(name,args,state,now,scoped):Calendar.singleOnly();
           }
           return T.executeTool(name,args,state,now,options);
         });
-        if (steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
+        if (calendarOnly && Calendar.unsupported(options.text) || steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
         if (steps.length===1 && steps[0].calendarDates && parts.some(part=>part.queriedDate!==undefined &&
           /取消|删除/.test(part.text) && !/申请|草稿|兑换|提醒我/.test(part.text))) {
           steps.push(T.clarify('还没有生成取消草稿。请单独说明要取消哪一天的哪件事。'));
