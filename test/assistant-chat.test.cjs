@@ -1029,6 +1029,18 @@ test('calendar: ambiguous changes retain the original target, default fields and
   assert.deepEqual(choice.action,{type:'task.delete',payload:{taskId:'task-first'}});
 });
 
+test('calendar lookups cannot be replaced by unverified provider prose',async()=>{
+  const service=natural('明天有三条看电影的日程。');
+  for (const view of ['points','reminders']) {
+    for (const text of ['明天有什么安排','明天的提醒有哪些？','查一下周二的日程']) {
+      const result=await service.chat(text,seed(),now,{context:{view}});
+      assert.equal(result.kind,'clarify',text);
+      assert.equal(result.source,'local');
+      assert.equal(result.action,undefined);
+    }
+  }
+});
+
 test('calendar: provider prose cannot confirm an uncommitted calendar write',async()=>{
   const context={view:'reminders',selectedDate:'2026-11-26',notificationStatus:'unknown'};
   for (const service of [
