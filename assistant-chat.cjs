@@ -134,8 +134,11 @@ const budgetLead=new RegExp('^(?:我)?(?:现在)?(?:有|还有|用|剩|剩下)?'
 const countLead=/^(?:我)?(?:现在)?(?:还)?(?:够不够|够|能不能|可不可以|可以|能否|能|想|要|可)?(?:申请)?(?:兑换|换|拿|来|要|共|合计|总计)?$/;
 const otherItemCount=new RegExp(redemptionNumber+'(?!个?(?:积分|分(?!给)))'+redemptionUnit);
 const purchaseCount=new RegExp('(?:买|拿|要|换)'+redemptionNumber+'(?!个?(?:积分|分(?!给)))[\\u4e00-\\u9fff]');
-const redemptionCost=new RegExp('[，,\\s]*(?:(?:一共|总共|合计|总计|共)?(?:扣除?|扣掉|减去?|减掉|消耗|花费?)|合计|总计|共)\\s*('+redemptionNumber+')\\s*(?:个)?(?:积分|分)$');
-const unitCost=new RegExp('[，,\\s]*(?:每'+redemptionUnit+'|单价)\\s*(?:扣除?|减去?|为|是)?\\s*('+redemptionNumber+')\\s*(?:积分|分)$');
+const totalLabel='(?:一共|总共|合计|总计|共计|总价|共)';
+const debitVerb='(?:扣除?|扣掉|减去?|减掉|消耗|花费?|支付)';
+const priceAmount='\\s*[:：]?\\s*('+redemptionNumber+')\\s*(?:个)?(?:积分|分)$';
+const redemptionCost=new RegExp('[，,\\s]*(?:'+totalLabel+'\\s*(?:为|是|需要?|要)?\\s*'+debitVerb+'?|'+debitVerb+')'+priceAmount);
+const unitCost=new RegExp('[，,\\s]*(?:每'+redemptionUnit+'|单价)\\s*(?:扣除?|减去?|为|是)?'+priceAmount);
 const quantityRange=new RegExp(redemptionNumber+'\\s*(?:至|到|~|～|/|－|–|—|-)\\s*'+redemptionNumber+'\\s*'+redemptionUnit);
 const applyForReward=/^(?:(?:那就|那|请|帮我)\s*)*申请(?:兑换)?(?:吧)?[。！!\s]*$/;
 const leadingPrice=new RegExp('^(?:用|花)?\\s*('+redemptionNumber+')\\s*(?:积分|分)\\s*(?=兑换|换)');
@@ -203,6 +206,14 @@ function splitRewardQuantity(name) {
   const base=(name.slice(0,match.index)+name.slice(match.index+match[0].length)).trim().replace(/^[，,]\s*|[，,]$/g,'').trim();
   return {base,quantity:redemptionInteger(match[1] || match[2])};
 }
+const priceFragment=new RegExp(totalLabel+'|单价|价格|每'+redemptionUnit+'|'+redemptionNumber+'(?:个)?(?:积分|分)'+
+  '|(?:总|[合加](?:起来|一起)|需要?|要|应当|应该|只|才|得|再|这次|本次|'+debitVerb+')$');
+function extendsGiftWithPrice(name,rewards) {
+  return rewards.some(row=>{
+    const prefix=row.name.trim();
+    return name.startsWith(prefix) && priceFragment.test(name.slice(prefix.length).replace(/\s/g,''));
+  });
+}
 function parseRewardInstruction(text,state) {
   const body=text.trim().replace(endPunctuation,'').replace(/^(?:(?:你好[，,]?|您好[，,]?|请你?|帮我|麻烦你?|给我|我要|我想要?|现在)\s*)*/,'');
   const front=leadingPrice.exec(body);
@@ -248,6 +259,9 @@ function parseRewardInstruction(text,state) {
   const quoted=/^(?:礼品\s*)?[“「《"](.+)[”」》"]$/.exec(name);
   if (quoted) name=quoted[1].trim();
   const known=catalogHas(name);
+  if (!quoted && !known && extendsGiftWithPrice(name,state.rewards)) {
+    return T.clarify('请核对礼品名称和价格。如果要兑换新礼品，请用引号标出完整名称。');
+  }
   if (count && !known && (beforeReward.test(name) || afterReward.test(name) || markedCount.test(name))) return T.clarify('听到了多个数量，请核对要兑换几件。');
   const possibleCount=!count && (startsWithNumber.test(name) && name.replace(startsWithNumber,'').trim().length>1 ||
     endsWithUnparsedCount.test(name) && name.replace(endsWithUnparsedCount,'').trim().length>0);

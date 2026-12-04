@@ -1149,7 +1149,7 @@ const redemptionInquiries = {
   'quoted-inquiry': '我想兑换「玩具车」×2，够不够？',
   'comma-inquiry': '我想兑换玩具车，两辆够吗？'
 };
-for (const scenario of ['other-item', 'unclear-count', 'catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
+for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
   test('review redemption through SQLite: ' + scenario, async t => {
     const calls = scenario==='compound' ? [
       ['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{}]
@@ -1178,7 +1178,21 @@ for (const scenario of ['other-item', 'unclear-count', 'catalog', 'literal-names
     }
     const saved = () => H.request(f.server,'GET','/api/state',undefined,owner).then(res=>res.body.state);
     await apply(H.credit('fund',scenario === 'eligibility' ? 2 : scenario.endsWith('-inquiry') ? 7 : 30));
-    if (scenario === 'other-item') {
+    if (scenario === 'spoken-total') {
+      const before=await apply({type:'reward.save',id:'ball',reward:{name:'足球',points:8}});
+      const wrong=await say('兑换两个足球总共10分');
+      assert.equal(wrong.draft,undefined);
+      assert.match(wrong.messages.at(-1).result.question,/16 分/);
+      assert.deepEqual(await saved(),before);
+      const correct=await say('兑换两个足球总共16分');
+      await apply(null,command(correct.draft));
+      const after=await saved();
+      assert.deepEqual(after.rewards,before.rewards);
+      assert.equal(after.redemptions.length,1);
+      assert.equal(after.redemptions[0].quantity,2);
+      assert.equal(after.redemptions[0].points,16);
+      assert.equal(M.totals(after).available,14);
+    } else if (scenario === 'other-item') {
       const before=await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
       for (const text of ['我想兑换玩具车，牛奶买两瓶送给弟弟后还够吗？','我想兑换玩具车，牛奶买两瓶4分，还够吗？']) {
         await say('玩具车能换两辆吗？');
