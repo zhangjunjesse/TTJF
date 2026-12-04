@@ -1391,3 +1391,38 @@ test('calendar reports an omitted cancellation when the provider only returns a 
   assert.ok(!rows.some(row=>row.action));
   assert.equal((await ask(reader,'查一下明天的日程')).length,1);
 });
+
+test('calendar keeps cancellation words in a new reminder title even when the named task exists',async()=>{
+  const date='2026-11-23', text='明天提醒我取消订阅';
+  const state=M.apply(seed(),{id:'subscription',type:'task.save',task:{title:'订阅',date}},now,T.ZONE);
+  const task={title:'取消订阅',date,type:'task',time:''};
+  for (const service of [local(),tools([['draft_reminder',task]])]) {
+    assert.deepEqual((await service.chat(text,state,now)).action?.payload.task,task);
+  }
+  const cancel=tools([['draft_calendar_change',{operation:'cancel',title:'订阅',sourceDate:date}]]);
+  assert.equal((await cancel.chat('取消明天的订阅',state,now)).action?.type,'task.delete');
+  assert.equal((await cancel.chat(text,state,now)).kind,'clarify');
+});
+
+test('calendar asks once instead of joining or partially drafting two reminders',async()=>{
+  const text='明天提醒我买书，后天提醒我买水';
+  const book=['draft_reminder',{title:'买书',date:'2026-11-23'}];
+  const water=['draft_reminder',{title:'买水',date:'2026-11-24'}];
+  for (const service of [local(),tools([book]),tools([water]),tools([book,water])]) {
+    assert.equal((await service.chat(text,seed(),now)).kind,'clarify');
+  }
+});
+
+test('calendar refuses an invalid move time even when the model supplies a valid replacement',async()=>{
+  const state=M.apply(seed(),{id:'meeting',type:'task.save',task:{title:'家长会',date:'2026-11-24',time:'09:00'}},now,T.ZONE);
+  const move=['draft_calendar_change',{operation:'move',title:'家长会',date:'2026-11-23',time:'01:00'}];
+  for (const service of [local(),tools([move])]) {
+    assert.equal((await service.chat('把家长会改到明天25点',state,now)).kind,'clarify');
+  }
+});
+
+test('calendar refuses a guessed date when that day has no context',async()=>{
+  for (const service of [local(),tools([['read_tasks',{date:'2026-11-22'}]])]) {
+    assert.equal((await service.chat('那天有什么安排',seed(),now)).kind,'clarify');
+  }
+});
