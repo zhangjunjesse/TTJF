@@ -733,6 +733,8 @@ for (const [name,questions] of [
 for (const [question,quantity] of [
   ...['牛奶买两瓶','画册要三本','饼干拿2包','文具换两个','积木共２套'].flatMap(subject=>
     ['送给弟弟后还够吗？','分给弟弟和妹妹，够吗？','4分，还够吗？',' ４ 个积分，够吗？','还差几分？'].map(tail=>[subject+tail,0])),
+  ['苹果要两个，够吗？',0],['牛奶买两瓶，还够吗？',0],['牛奶，买两瓶，还够吗？',0],
+  ['够吗？',1],['两辆还差多少积分？',2],['两辆要花多少积分？',2],
   ['两个送给弟弟的同学买饮料后还够吗？',0],['两瓶4分，还够吗？',0],['牛奶能换×2吗？',0],
   ['两辆还差几分？',2],['两辆够不够积分？',2],['两辆够不够积分吗还差几分？',2],
   ['两辆送给弟弟后还够吗？',2],['两辆一共多少钱？',2],['我有14个积分够换两辆吗？',2],
@@ -760,6 +762,38 @@ for (const [question,quantity] of [
     }
   });
 }
+
+for (const [text,count] of [
+  ['买两瓶牛奶后，我想兑换玩具车，还够吗？',0],
+  ['牛奶买两瓶4分后，我想兑换玩具车，积分还够吗？',0],
+  ['牛奶买一瓶后，我想兑换两辆玩具车，够吗？',2],
+  ['我想兑换玩具车，够吗？',1],
+]) {
+  test('gift application uses the quantity stated for the named reward: '+text,async()=>{
+    const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+    for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:3}]])]) {
+      const result=await service.chat(text,state,now);
+      const next=await service.chat('申请',state,now,{messages:[{role:'user',text},{role:'assistant',result,text:result.answer||result.question}]});
+      assert.equal(result.kind,count?'answer':'clarify',text);
+      assert.equal(next.kind,count?'action':'clarify',text);
+      if (count) {
+        assert.equal(result.query.quantity??1,count);
+        assert.equal(next.action.type,'redemption.request');
+        assert.equal(next.action.payload.quantity??1,count);
+      }
+    }
+  });
+}
+
+test('an older quote cannot authorize a count that conflicts with the original question',async()=>{
+  const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+  const service=local(), result=await service.chat('我想兑换玩具车，两辆要几分？',state,now);
+  assert.equal(result.query.quantity,2);
+  for (const text of ['我想兑换玩具车，牛奶买两瓶送给弟弟后还够吗？','我想兑换玩具车，一辆够吗？','我想兑换玩具车，够吗？']) {
+    const next=await service.chat('申请',state,now,{messages:[{role:'user',text},{role:'assistant',result,text:result.answer}]});
+    assert.equal(next.kind,'clarify',text);
+  }
+});
 
 test('gift inquiries distinguish a requested count from points and unrelated quantities',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
