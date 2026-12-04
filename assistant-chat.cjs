@@ -327,7 +327,8 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
           const name=call.function.name;
-          if (calendarOnly && (name.startsWith('draft_') || name==='cancel_draft') &&
+          if (Calendar.unrelatedWrite(name,parts,state,now)) return T.clarify('请核对日程操作和目标事项。');
+          if (calendarOnly && name.startsWith('draft_') &&
               !(name==='draft_reminder' && !args.id && parts.some(part=>part.newReminder))) {
             return T.clarify('请确认要查询日程，还是新增一条提醒。');
           }
