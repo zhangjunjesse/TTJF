@@ -814,7 +814,7 @@ test('gift inquiries distinguish a requested count from points and unrelated qua
 test('spoken totals bind to the entire catalog name before checking the debit',async()=>{
   const state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
   const expected={type:'reward.redeem',payload:{rewardId:'reward-ball',quantity:2,expectedPoints:16}};
-  for (const label of ['总共','一共','共','合计','总计','共计','总价为','总共需要扣除','总共需扣','总共：','一共要','共计花费']) {
+  for (const label of ['总共','一共','共','合计','总计','共计','总价为','总共需要扣除','总共需扣','总共：','一共要','共计花费','一共需花费']) {
     const text='兑换两个足球'+label;
     const wrong=await local().chat(text+'10分',state,now);
     assert.equal(wrong.kind,'clarify',text);
@@ -830,7 +830,7 @@ test('spoken totals bind to the entire catalog name before checking the debit',a
 
 test('incomplete price phrases cannot create a gift extending a catalog name',async()=>{
   let state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
-  for (const tail of ['总共只扣10分','总共再扣10分','合起来扣10分','总共得扣10分','总 共10分','总共花掉10分','总共10分吧','单价只扣5分','每个只扣5分']) {
+  for (const tail of ['这次总共只扣10分','本次合计再扣10分','加一起扣10分','总共只扣10分','总共再扣10分','合起来扣10分','总共得扣10分','总 共10分','总共花掉10分','总共10分吧','单价只扣5分','每个只扣5分']) {
     const text='兑换两个足球'+tail;
     const result=await local().chat(text,state,now);
     assert.equal(result.kind,'clarify',text);
