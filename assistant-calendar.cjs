@@ -117,17 +117,20 @@ function calendarChange(args,state,now,options,normalize) {
 
 // Only a stored application receipt can report a calendar write as completed.
 function unverifiedProse(result,text,options,state,now) {
+  const rows=rowsOf(result);
+  const hasFreeText=rows.some(row=>row?.scope==='conversation');
+  if (hasFreeText && !rows.some(row=>row?.calendarDates) &&
+      instructions(text,now,options).some(part=>part.query)) return true;
   const calendar=options.context?.view==='reminders' || options.context?.form==='task' ||
     /日程|日历|改期|家长会|提醒(?:我|我们|孩子)|有什么安排|有什么事/.test(text) ||
     priorTask(state,options) && /改到|改为|移到|取消/.test(text);
   if (!calendar) return false;
-  const hasFreeText=rowsOf(result).some(row=>row?.scope==='conversation');
   if (hasFreeText) {
     const intended=localIntent(text,state,now,options);
     if (Array.isArray(intended)) return true;
   }
   const reportsWrite=/(?:已(?:经)?|刚刚|成功|替你|帮(?:你|您)).{0,16}(?:添加|新增|记下|记好|记入|保存|建好|创建|安排好|安排到|改期|改到|改为|调到|调整到|调整为|改好|移到|移至|取消|删除|设好|设置好|开启通知)|(?:添加|保存|改期|取消|删除|设置)(?:完毕|好了|成功)|(?:scheduled|saved|rescheduled|cancelled|canceled|deleted|added)(?:\s+(?:it|your|the|to|on|for|at)|[.!])/i;
-  return rowsOf(result).some(row=>(row?.scope==='conversation' || row?.kind==='clarify') && reportsWrite.test(row.answer || row.question || ''));
+  return rows.some(row=>(row?.scope==='conversation' || row?.kind==='clarify') && reportsWrite.test(row.answer || row.question || ''));
 }
 
 function selectedDate(options) {
