@@ -266,13 +266,12 @@ function localSingle(text,state,now,options={}) {
 function localChat(text,state,now,options={}) {
   if (Calendar.unsupported(text) && /(?:提醒|日程|安排|改期|改到|取消|课表|排课)/.test(text)) return Calendar.singleOnly();
   const sequenced=text.replace(/[，,]?\s*(?:加完(?:后)?|加分后|记完(?:后)?)\s*(?=查|看|核对)/g,'；');
-  const parts=sequenced.split(Calendar.sequenceBreak).map(clean).filter(Boolean);
+  const parts=Calendar.instructions(sequenced,now,options);
   if (parts.length>6) return T.clarify('一次最多整理六项，请把复杂任务分开描述。');
-  let queriedDate;
-  const results=parts.map(part=>{
-    const result=localSingle((T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part)?'只查不兑，':'')+part,state,now,{...options,queriedDate,context:{...options.context,selectedDate:queriedDate || Calendar.selectedDate(options)},text:part});
-    if (result.calendarDates) queriedDate=result.calendarDates.length===1?result.calendarDates[0]:undefined;
-    return result;
+  const results=parts.map(scoped=>{
+    const part=scoped.text;
+    const queryOnly=T.noRedemption(text) && /兑|换/.test(part) && !T.noRedemption(part);
+    return localSingle((queryOnly?'只查不兑，':'')+part,state,now,scoped);
   });
   if (results.filter(row=>row.action?.type.startsWith('task.')).length>1) return Calendar.singleOnly();
   return T.deferFollowups(T.joinSteps(results),text);
@@ -321,18 +320,23 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
       let result;
       if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
         if (message.tool_calls.length>6) throw new Error('TOO_MANY_TOOLS');
+        const parts=Calendar.instructions(options.text,now,options);
         const steps=message.tool_calls.map(call=>{
           if (!T.plain(call) || call.type!=='function' || !T.plain(call.function) || typeof call.function.arguments!=='string' || call.function.arguments.length>10000) throw new Error('INVALID_TOOL_CALL');
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
           const name=call.function.name;
           if (['read_tasks','draft_reminder','draft_calendar_change'].includes(name)) {
-            const scoped=Calendar.toolContext(name,args,options,now);
+            const scoped=Calendar.toolContext(name,parts);
             return scoped?T.executeTool(name,args,state,now,scoped):Calendar.singleOnly();
           }
           return T.executeTool(name,args,state,now,options);
         });
         if (steps.filter(row=>row.action?.type.startsWith('task.')).length>1) return tagged(Calendar.singleOnly(),'model');
+        if (steps.length===1 && steps[0].calendarDates && parts.some(part=>part.queriedDate!==undefined &&
+          /取消|删除/.test(part.text) && !/申请|草稿|兑换|提醒我/.test(part.text))) {
+          steps.push(T.clarify('还没有生成取消草稿。请单独说明要取消哪一天的哪件事。'));
+        }
         result=T.joinSteps(steps);
         if (message.content!==null && message.content!==undefined) {
           if (typeof message.content!=='string' || message.content.length>18000) throw new Error('INVALID_MODEL_OUTPUT');

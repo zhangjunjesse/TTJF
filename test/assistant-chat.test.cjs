@@ -1253,7 +1253,9 @@ function outingCalendar() {
 
 test('calendar rejects ambiguous inherited dates even if a tool or selected day suggests one',async()=>{
   const {ask,cancel,tomorrow,later}=outingCalendar();
-  for (const query of ['看看明天和后天有什么安排','看看明天到后天有什么安排','看看明天有什么安排，然后看看后天有什么安排','查一下下周的日程','看看这几天的安排']) {
+  for (const query of ['看看明天和后天有什么安排','看看明天到后天有什么安排','看看明天有什么安排，然后看看后天有什么安排','查一下下周的日程','看看这几天的安排',
+    '看看明后天有什么安排','看看明天开始两天有什么安排','看看明天和周末有什么安排',
+    '看看周二、三的日程','看看周二到五的安排','查一下明天和下礼拜的日程']) {
     for (const change of ['取消郊游','取消那天的郊游','把郊游改到大后天','帮我加个家长会']) {
       const text=query+'，再'+change;
       for (const client of [local(),tools([cancel(tomorrow)]),tools([cancel(later)])]) {
@@ -1294,4 +1296,37 @@ test('calendar never turns the first day of a multi-day query into the whole que
   }
   const wrong=await ask(tools([['read_tasks',{date:tomorrow}],cancel(tomorrow)]),query+'，再取消郊游');
   assert.ok(!wrong.some(row=>row.action || row.calendarDates?.length===1));
+});
+
+test('calendar keeps a query inside a reminder title separate from reading the calendar',async()=>{
+  const {ask,tomorrow}=outingCalendar();
+  const [reminder]=await ask(local(),'明天提醒我查看日程');
+  assert.deepEqual(reminder.action?.payload.task,{date:tomorrow,title:'查看日程',time:'',type:'task'});
+});
+
+test('calendar preparation lead times do not create a second schedule date',async()=>{
+  const {ask,tomorrow}=outingCalendar();
+  for (const [text,title] of [['明天开家长会，提前一天提醒','开家长会'],['明天帮我记一下家长会，提前一天准备','家长会']]) {
+    const [reply]=await ask(local(),text);
+    assert.deepEqual(reply.action?.payload.task,{title,date:tomorrow,time:'',type:'event',remindDays:1});
+  }
+});
+
+test('calendar action verbs take precedence over query words in the task name',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'),service=local();
+  const state=M.apply(M.createSeed(clock),{id:'schedule',type:'task.save',task:{title:'查看课表',date:'2026-11-17'}},clock,T.ZONE);
+  assert.equal((await service.chat('取消明天的查看课表',state,clock)).action?.payload.taskId,'task-schedule');
+  assert.equal((await service.chat('明天提醒查看课表',M.createSeed(clock),clock)).action?.payload.task.title,'查看课表');
+  assert.deepEqual((await service.chat('查看明天的提醒',state,clock)).calendarDates,['2026-11-17']);
+});
+
+test('calendar reports an omitted cancellation when the provider only returns a lookup',async()=>{
+  const {ask,tomorrow}=outingCalendar();
+  const reader=tools([['read_tasks',{date:tomorrow}]]);
+  const rows=await ask(reader,'查一下明天的日程，再取消郊游');
+  assert.equal(rows[0].query.date,tomorrow);
+  assert.equal(rows[1]?.kind,'clarify');
+  assert.match(rows[1].question,/取消/);
+  assert.ok(!rows.some(row=>row.action));
+  assert.equal((await ask(reader,'查一下明天的日程')).length,1);
 });

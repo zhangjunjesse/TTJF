@@ -349,7 +349,7 @@ function executeTool(name,args,state,now,options={}) {
   if (name==='cancel_draft') return {kind:'answer',title:'草稿已取消',answer:'当前待确认草稿已取消，历史记录保留，账本没有变化。',cancelDraft:true};
   if (name.startsWith('read_')) {
     if (name==='read_tasks' && options.text) {
-      const issue=Calendar.dateIssue(options.text,args.date,now,options);
+      const issue=Calendar.readIssue(args,now,options);
       if (issue) return issue;
     }
     const readArgs={...args}; delete readArgs.after;
@@ -374,7 +374,8 @@ function executeTool(name,args,state,now,options={}) {
       const prior=Calendar.priorTask(state,options);
       if (prior?.id!==args.id && options.context?.targetId!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
     }
-    return Calendar.writeIssue(options.text || '',args.date,args.time,now,options) ||
+    return Calendar.inheritedIssue(options.text || '',args.date,options) ||
+      Calendar.writeIssue(options.text || '',args.date,args.time,now,options) ||
       Calendar.proposal(args,state,options,normalizeAction,now);
   }
   const mappings={draft_award:['points.add',args],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
