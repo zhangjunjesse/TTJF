@@ -942,6 +942,13 @@ test('calendar only cancels the requested date after a different date was querie
   }
   const before=await tasks(), text='看看明天有什么安排，再取消后天的郊游';
   const plan=sourceDate=>[['read_tasks',{date:'2026-11-17'}],['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate}]];
+  for (const prompt of ['查一下明天的日程，再取消郊游','看看明天和后天有什么安排，再取消郊游']) {
+    calls=plan('2026-11-18');
+    const reply=await ask(prompt);
+    assert.equal(reply.draft,undefined,prompt);
+    assert.equal(reply.messages.at(-1).result.steps[1].kind,'clarify');
+    assert.deepEqual(await tasks(),before);
+  }
   calls=plan('2026-11-17');
   const wrong=await ask(text);
   assert.equal(wrong.draft,undefined);
@@ -968,4 +975,30 @@ test('calendar keeps zero hours and spaced years after approval in SQLite',async
   }
   const tasks=(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
   assert.deepEqual(tasks.map(t=>[t.title,t.date,t.time]).sort(),[['交费','2026-11-17','00:00'],['买菜','2028-12-20','']].sort());
+});
+
+test('calendar rejects ambiguous cancellation in SQLite before asking for parental approval',async t=>{
+  const {createAssistantService}=require('../assistant-service.cjs');
+  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const owner=await H.family(f,await H.register(f,'calendar-range@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation}=(await read(f,owner)).body;
+  const ask=async text=>(await turn(f,owner,generation,text)).body;
+  const tasks=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  async function save(draft,index=0) {
+    const body=command(draft,index);
+    assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
+  }
+  for (const date of ['明天','后天']) await save((await ask(date+'上午九点提醒我郊游')).draft);
+  const before=await tasks();
+  const reply=await ask('看看明天和后天有什么安排，再取消郊游');
+  assert.equal(reply.draft,undefined);
+  const [readDays,clarification]=reply.messages.at(-1).result.steps;
+  assert.deepEqual(readDays.calendarDates,['2026-11-17','2026-11-18']);
+  assert.equal(clarification.kind,'clarify');
+  assert.deepEqual(await tasks(),before);
+  await save((await ask('查一下明天的日程，再取消郊游')).draft,1);
+  const after=await tasks();
+  assert.equal(after.find(t=>t.date==='2026-11-17').deleted,true);
+  assert.deepEqual(after.find(t=>t.date==='2026-11-18'),before.find(t=>t.date==='2026-11-18'));
 });
