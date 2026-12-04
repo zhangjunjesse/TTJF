@@ -828,15 +828,39 @@ test('spoken totals bind to the entire catalog name before checking the debit',a
     {type:'reward.redeem',payload:{rewardName:'足球总',quantity:2,expectedPoints:10}});
 });
 
+test('incomplete price phrases cannot create a gift extending a catalog name',async()=>{
+  let state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
+  for (const tail of ['总共只扣10分','总共再扣10分','合起来扣10分','总共得扣10分','总 共10分','总共花掉10分','总共10分吧','单价只扣5分','每个只扣5分']) {
+    const text='兑换两个足球'+tail;
+    const result=await local().chat(text,state,now);
+    assert.equal(result.kind,'clarify',text);
+    assert.equal(result.giftPrice,undefined,text);
+    assert.deepEqual(types(await local().chat('5分',state,now,{messages:recordedGiftTurn(text,result)})),[],text);
+  }
+  const compound=tools([['draft_direct_redemption',{rewardName:'足球总共只',quantity:2,totalPoints:10}],['read_balance',{}]]);
+  const reply=await compound.chat('兑换两个足球总共只扣10分，然后查余额',state,now);
+  assert.equal(reply.source,'model');
+  assert.equal(reply.kind,'clarify');
+  for (const [text,rewardName] of [['兑换两个足球鞋扣10分','足球鞋'],['兑换两个「足球总共只」扣10分','足球总共只']]) {
+    assert.deepEqual((await local().chat(text,state,now)).action.payload,{rewardName,quantity:2,expectedPoints:10},text);
+  }
+  state=M.apply(state,{id:'literal',type:'reward.save',reward:{name:'足球总共只',points:5}},now);
+  assert.deepEqual((await local().chat('兑换两个足球总共只扣10分',state,now)).action.payload,
+    {rewardId:'reward-literal',quantity:2,expectedPoints:10});
+});
+
 test('a model cannot turn part of a quoted total into a new gift',async()=>{
   const state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
-  for (const totalPoints of [10,16]) {
-    const service=tools([['draft_direct_redemption',{rewardName:'足球总',quantity:2,totalPoints}],['read_balance',{after:[0]}]]);
+  for (const [rewardName,totalPoints] of [['足球总',10],['足球总',16],['足球',16]]) {
+    const service=tools([['draft_direct_redemption',{rewardName,quantity:2,totalPoints}],['read_balance',{after:[0]}]]);
     const result=await service.chat('兑换两个足球总共'+totalPoints+'分，然后查余额',state,now);
     assert.equal(result.source,'model');
     if (totalPoints===10) {
       assert.equal(result.kind,'clarify');
       assert.match(result.question,/16 分/);
+    } else if (rewardName!=='足球') {
+      assert.equal(result.kind,'clarify');
+      assert.deepEqual(types(result),[]);
     } else {
       assert.deepEqual(result.steps[0].action.payload,{rewardId:'reward-ball',quantity:2,expectedPoints:16});
     }
