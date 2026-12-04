@@ -3,13 +3,14 @@
 // This module only reads state and validates proposals. M.apply returns a copy;
 // no database, grant, receipt, or persistence API is available to the tools.
 const M = require('./model.js');
+const Calendar = require('./assistant-calendar.cjs');
 const A = require('./assistant.js');
 const configured = require('./config/assistant/tools.json');
 const ZONE = 'Asia/Shanghai';
 const ROUTES = Object.freeze({points:'积分',pointItems:'常用行为',rewards:'礼品',redemptions:'兑换记录',reminders:'提醒',family:'家庭管理',parent:'家长验证',partner:'伙伴',farm:'农场',profile:'孩子资料',settings:'设置'});
-const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_category_trends','read_rules','read_rewards','read_requests','read_tasks','read_family_settings','read_guidance',
+const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_category_trends','read_rules','read_rewards','read_requests','read_tasks','read_notification_status','read_family_settings','read_guidance',
   'draft_award','draft_point_category','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
-  'draft_direct_redemption','draft_rule_delete','draft_reminder','draft_reminder_status','draft_settings','open_view','ask_clarification','respond_conversation','cancel_draft'];
+  'draft_direct_redemption','draft_rule_delete','draft_calendar_change','draft_reminder','draft_reminder_status','draft_settings','open_view','ask_clarification','respond_conversation','cancel_draft'];
 const contracts = new Map(configured.tools.map(tool => [tool.function.name, tool.function.parameters]));
 if (configured.version !== 1 || contracts.size !== IMPLEMENTED.length || IMPLEMENTED.some(name => !contracts.has(name))) {
   throw new Error('助手工具配置与服务端白名单不一致');
@@ -341,8 +342,10 @@ function fitResult(result,state,now,preserved=[]) {
     function reduce(row) {
       if (row.kind==='steps') return {...row,steps:row.steps.map(reduce)};
       if (preserved.includes(row)) return row;
-      if (row.kind!=='answer' || !row.query || !row.data || !Array.isArray(row.data.rows) || row.data.rows.length<2) return row;
-      const next=queryResult({...row.query,limit:Math.max(1,Math.floor(row.data.rows.length/2))},state,now);
+      if (row.kind!=='answer' || !row.query || !Array.isArray(row.data?.rows)) return row;
+      const rowCount=Math.max(row.data.rows.length,row.data.preparation?.length || 0);
+      if (rowCount<2) return row;
+      const next=queryResult({...row.query,limit:Math.floor(rowCount/2)},state,now);
       if (next.kind!=='answer') return row;
       changed=true;
       return {...row,...next};
@@ -495,11 +498,7 @@ function read(name, args, state, now) {
     const labels = {pending:'等待家长确认',approved:'已批准',cancelled:'已取消'};
     return answer('兑换申请',data.rows.length ? data.rows.map(row => row.name+'：'+row.points+' 分，'+labels[row.status]).join('\n')+moreText(data) : '没有符合条件的兑换申请。',{type:'requests',status,limit:data.limit},data);
   }
-  if (name === 'read_tasks') {
-    const date = args.date || today; M.dateKey(date,ZONE);
-    const data={date,...pageRows(state.tasks.filter(row => row.date === date && !row.deleted && (args.includeDone || !row.done)).map(row => copy(row,['id','title','date','time','type','done'])).sort((a,b) => a.time.localeCompare(b.time)),args.limit)};
-    return answer('提醒',data.rows.length ? date+'：\n'+data.rows.map(row => (row.time || '全天')+' '+row.title+(row.done?'（已完成）':'')).join('\n')+moreText(data) : date+' 没有符合条件的提醒。',{type:'tasks',date,includeDone:!!args.includeDone,limit:data.limit},data);
-  }
+  if (name === 'read_tasks') return Calendar.calendarRead(state.tasks,args,now);
   if (name === 'read_family_settings') {
     const reward=entity(state.rewards,state.settings.preferredReward), data={monthEndDays:state.settings.monthEndDays,preferredReward:state.settings.preferredReward,preferredRewardName:reward ? reward.name : ''};
     return answer('家庭积分设置','月末礼品在每月最后 '+data.monthEndDays+' 天可申请；'+(reward?'当前心愿礼品是“'+reward.name+'”。':'还没有设置心愿礼品。'),{type:'settings'},data);
@@ -573,7 +572,7 @@ function actionPayloadValid(type,payload) {
   if (type==='redemption.approve') {
     return valid({type:'object',properties:{requestId:idSchema,expectedPoints},required:['requestId','expectedPoints']},payload);
   }
-  if (['task.toggle','task.ack','task.snooze'].includes(type)) return valid({type:'object',properties:{taskId:idSchema,...(type==='task.snooze'?{minutes:{type:'integer',minimum:10,maximum:10}}:{})},required:['taskId',...(type==='task.snooze'?['minutes']:[])]},payload);
+  if (['task.toggle','task.delete','task.ack','task.snooze'].includes(type)) return valid({type:'object',properties:{taskId:idSchema,...(type==='task.snooze'?{minutes:{type:'integer',minimum:10,maximum:10}}:{})},required:['taskId',...(type==='task.snooze'?['minutes']:[])]},payload);
   return false;
 }
 function normalizeAction(action,state,now,options) {
@@ -613,7 +612,7 @@ function normalizeAction(action,state,now,options) {
   while ((state.appliedActions || []).includes(flat.id)) flat.id+='-next';
   try { M.apply(state,flat,now,ZONE); }
   catch (error) { return clarify(error.message); }
-  const titles = {'points.add':'确认本次加分','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'确认提醒','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
+  const titles = {'points.add':'确认本次加分','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'核对日程草稿','task.delete':'核对取消日程','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
   let summary = '候选尚未保存，请检查后确认。';
   if (type==='points.add') { const item=p.itemId && entity(state.pointItems,p.itemId); summary=(p.name || item.name)+' · +'+(p.points || item.points)+' 分'+(p.reason?' · '+p.reason:''); }
   else if (p.item) { const row={...(entity(state.pointItems,p.item.id)||{}),...p.item}; summary=row.name+' · 每次 '+row.points+' 分'+(row.enabled===false?' · 停用':''); }
@@ -625,7 +624,7 @@ function normalizeAction(action,state,now,options) {
   }
   else if (p.rewardId) summary=entity(state.rewards,p.rewardId).name+(p.quantity>1?' × '+p.quantity:'')+' · '+entity(state.rewards,p.rewardId).points*(p.quantity || 1)+' 分，尚未扣分';
   else if (p.requestId) summary=entity(state.requests,p.requestId).name+' · 需在确认界面办理';
-  else if (p.taskId) summary=entity(state.tasks,p.taskId).title;
+  else if (p.taskId) { const row=entity(state.tasks,p.taskId); summary=row.date+' '+(row.time || '全天')+' · '+row.title; }
   else if (p.itemId) summary=entity(state.pointItems,p.itemId).name+' · 历史积分保留';
   if (pointFields) summary+=' · '+categoryLabel;
   return {kind:'action',action:{type,payload:p},title:titles[type],summary,...decision};
@@ -646,11 +645,16 @@ function directRedemption(args,state,now) {
   const payload={...(reward?{rewardId:reward.id}:{rewardName:name}),...(args.quantity!==undefined || !reward?{quantity}:{}),expectedPoints:total};
   return normalizeAction({type:'reward.redeem',payload},state,now);
 }
-function executeTool(name,args,state,now,options) {
+function executeTool(name,args,state,now,options={}) {
   if (!validateCall(name,args)) return clarify('工具名称或字段不符合要求，请重新描述。');
+  if (name==='read_notification_status') return {kind:'answer',title:'本机通知',answer:Calendar.deviceNotificationNote(options.context?.notificationStatus)};
   if (name==='respond_conversation') return conversationReply(args.message);
   if (name==='cancel_draft') return {kind:'answer',title:'草稿已取消',answer:'当前待确认草稿已取消，历史记录保留，账本没有变化。',cancelDraft:true};
   if (name.startsWith('read_')) {
+    if (name==='read_tasks' && options.text) {
+      const issue=Calendar.readIssue(args,now,options);
+      if (issue) return issue;
+    }
     const readArgs={...args}; delete readArgs.after;
     let result;
     try { result=read(name,readArgs,state,now); }
@@ -662,7 +666,22 @@ function executeTool(name,args,state,now,options) {
   if (name==='ask_clarification') {
     return args.question.trim()?clarify(args.question):clarify('请补充要处理的事项或明确目标。');
   }
-  const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_reminder:['task.save',{task:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
+  if (name==='draft_calendar_change' || name==='draft_reminder') {
+    if (Calendar.unsupported(options.text || '')) return Calendar.singleOnly();
+    if (name==='draft_calendar_change') return Calendar.calendarChange(args,state,now,options,normalizeAction);
+    const correction=/^(?:改到|改成|改为|调整到|推迟到)/.test(options.text || '');
+    if (correction || Calendar.selectedChoice(options)) {
+      return Calendar.calendarChange({operation:'move',reference:'last',...copy(args,['date','time'])},state,now,options,normalizeAction);
+    }
+    if (args.id) {
+      const prior=Calendar.priorTask(state,options);
+      if (prior?.id!==args.id && options.context?.targetId!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
+    }
+    return Calendar.inheritedIssue(options.text || '',args.date,options) ||
+      Calendar.writeIssue(options.text || '',args.date,args.time,now,options) ||
+      Calendar.proposal(args,state,options,normalizeAction,now);
+  }
+  const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
   if (mappings[name]) { const [type,payload]=mappings[name]; return normalizeAction({type,payload},state,now,options); }
   if (name==='draft_direct_redemption') return directRedemption(args,state,now);
   if (name==='draft_redemption_approval') {

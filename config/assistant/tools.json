@@ -265,8 +265,16 @@
     {
       "type": "function",
       "function": {
+        "name": "read_notification_status",
+        "description": "查看当前手机为这个家庭开启系统通知的状态。展示实际状态与手动开启的入口。",
+        "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "read_tasks",
-        "description": "读取某个上海家庭日的提醒/事项，默认今天未完成。 上下文未列出目标时，可在本地完整记录中读取并让家长选择；不把无关清单发送给模型。 返回清单有界，data.total为全量匹配数、hasMore标示还有记录；先匹配完整家庭记录，再限制显示条数。 可选 after 为本轮工具调用中先前候选操作的零起始索引数组；提供后，查询等待这些候选在应用内确认保存，再按最新记录执行。",
+        "description": "按上海日期查询当前家庭的日历。date 是起日，endDate 是含当天的止日，最多连续31天。可查单日或整周；日程和提前准备分别列出。after 可在先前草稿确认后再查询。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -293,6 +301,11 @@
               "minItems": 1,
               "maxItems": 6,
               "uniqueItems": true
+            },
+            "endDate": {
+              "type": "string",
+              "maxLength": 10,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
             }
           },
           "required": [],
@@ -653,7 +666,7 @@
       "type": "function",
       "function": {
         "name": "draft_reminder",
-        "description": "新增或修改一条提醒候选。日期/时间必须确定，明确全天可time为空；id用于真实现有提醒，未改字段保持原样。仅新增不等于完成，也不会加分。",
+        "description": "拟定单日待办。新建默认 type=task，未指定时间用空字符串；只有明确重要事件或提前准备才用 event。现有事项改期或取消请用 draft_calendar_change。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -694,6 +707,61 @@
             }
           },
           "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "draft_calendar_change",
+        "description": "按用户给出的原事项标题、原日期或原时间在当前家庭完整记录中定位；同名时显示选项。move 只提供要变更的日期或时间，cancel 只生成取消草稿。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "move",
+                "cancel"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "sourceDate": {
+              "type": "string",
+              "maxLength": 10,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "sourceTime": {
+              "type": "string",
+              "maxLength": 5,
+              "pattern": "^(?:|(?:[01]\\d|2[0-3]):[0-5]\\d)$"
+            },
+            "date": {
+              "type": "string",
+              "maxLength": 10,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "time": {
+              "type": "string",
+              "maxLength": 5,
+              "pattern": "^(?:|(?:[01]\\d|2[0-3]):[0-5]\\d)$"
+            },
+            "reference": {
+              "type": "string",
+              "enum": [
+                "last"
+              ],
+              "description": "用户省略原事项并指刚才草稿或最后一次真实保存的同一事项时使用。"
+            }
+          },
+          "required": [
+            "operation"
+          ],
           "additionalProperties": false
         }
       }

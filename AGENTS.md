@@ -27,6 +27,8 @@
 - 同一入口设 `ASSISTANT_LIVE_CASE=book-balance`，验证真实模型从页面收到两本书的资格问题，回复总价 4 分、还差 2 分，且家庭账本和待审申请保持原状。
 
 - 积分分类通过既有家庭账本保存。更改分类只影响记录归类。用 `npm run test:point-categories:browser` 验证真实界面和 SQLite，`POINT_CATEGORY_CASE=history|assistant|template|matching` 覆盖补选与七日对比、助手建议与纠正、模板保留家长选择、新建分类后的建议及同名模板选择。`assistant-replace` 验证在同一表单更换加分行为，`template-edit` 验证旧模板的自动匹配与手选未分类。
+- SaaS 手机提醒使用 Web Push。设备订阅绑定登录会话和家庭；服务端从已持久化的定时事项计算到期时间，投递记录保存在 SQLite。配置与设备验收见 `docs/saas-operations.md` 的「手机系统通知」。
+- `npm run test:web-push:browser` 检查设置订阅、关闭页面后由 Service Worker 显示通知、打开目标事项。公网推送商和手机锁屏需另行验收。订阅、发送权限、重试和加密已纳入 `test:saas`。
 
 - `npm test`：领域、旧服务、客户端、家庭日期回归，包含真实 Edge/Chrome 的客户端用例。
 - `npm run test:saas`：真实临时 SQLite 文件、账号/家庭/业务/生命周期/清理及备份恢复。

@@ -227,7 +227,7 @@ test('supported older SQLite snapshots upgrade only their restored copy and keep
     assert.deepEqual(fs.readFileSync(source), bytes, 'old source v' + version + ' stays byte-identical');
     const restored = await createStore({ databasePath: output, migrate: false });
     try {
-      assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6]);
+      assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
       assert.deepEqual((await restored.database.query('SELECT state FROM saas_families WHERE id=$1', [familyId])).rows[0].state, state);
       assert.equal((await rows(restored.database)).rowCount, 0);
       for (const table of ['saas_sessions', 'saas_parent_devices', 'saas_award_photo_discards']) assert.equal((await restored.database.query('SELECT count(*) AS n FROM ' + table)).rows[0].n, 0, table);

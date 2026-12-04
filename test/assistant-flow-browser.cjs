@@ -48,7 +48,8 @@ async function launcherLayout(page, name) {
     });
     return { viewport:{width:innerWidth,height:innerHeight}, nav:nav.getBoundingClientRect().toJSON(), controls,
       sceneBottom:splitScene && stage && rendered(stage) ? stage.getBoundingClientRect().bottom : null,
-      entries:Array.from(document.querySelectorAll('[data-action="assistant-open"]')).filter(rendered).length,
+      entries:Array.from(document.querySelectorAll('[data-action="assistant-open"]')).filter(rendered).map(node =>
+        node === launcher ? 'launcher' : node.closest('.reminders-screen') ? node.innerText.trim() : 'unexpected'),
       aria:launcher && { label:launcher.getAttribute('aria-label'), controls:launcher.getAttribute('aria-controls'), popup:launcher.getAttribute('aria-haspopup') },
       orb:{button:launcher.matches('button.assistant-orb') && launcher.type === 'button', text:launcher.innerText.trim(),
         children:Array.from(launcher.children).map(node => node.tagName), decoration, corners,
@@ -56,7 +57,8 @@ async function launcherLayout(page, name) {
       documentWidth:document.documentElement.scrollWidth };
   });
   Q.report.layouts.push({name,...value}); launcherProgress(name);
-  assert.equal(value.entries, 1, name + ': one visible assistant entry');
+  assert.deepEqual(value.entries, name === 'reminders' ? ['问助手', 'launcher'] : ['launcher'],
+    name + ': one launcher and the date-specific entry on the reminder page');
   assert.deepEqual(value.controls.map(control => control.id), ['points','assistant','reminders'], name + ': navigation reading order');
   const launcher = value.controls[1].rect;
   assert.ok(Math.abs(launcher.width - launcher.height) <= .5 && launcher.width <= 56, name + ': the entry is a compact circle');

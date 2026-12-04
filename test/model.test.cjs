@@ -92,11 +92,13 @@ test('apply is pure and duplicate action IDs return the original object without 
   assert.deepEqual(command, { id: 'unique-1', type: 'points.add', itemId: 'point-reading', reason: '主动阅读' });
 });
 
-test('task saves honor the three-day window and important events allow any non-past date', () => {
+test('ordinary reminders and important events both accept future dates', () => {
   let state = action(seed(), 'task.save', { task: { title: '新事项', date: '2026-11-16', time: '23:59' } });
   assert.equal(state.tasks[state.tasks.length - 1].id, 'task-action-1');
   assert.equal(state.tasks[state.tasks.length - 1].type, 'task');
-  assert.throws(() => action(state, 'task.save', { task: { title: '太远', date: '2026-11-17' } }), /今天/);
+  state = action(state, 'task.save', { task: { title: '下周的家长会', date: '2026-11-27', remindDays: 5 } });
+  assert.equal(state.tasks.at(-1).type, 'task');
+  assert.equal(state.tasks.at(-1).remindDays, 0);
   assert.throws(() => action(state, 'task.save', { task: { title: '已过去', date: '2026-11-13' } }), /过去/);
   state = action(state, 'task.save', { task: { type: 'event', title: '来年计划', date: '2027-06-01', remindDays: 7 } });
   assert.equal(state.tasks[state.tasks.length - 1].remindDays, 7);
@@ -104,11 +106,13 @@ test('task saves honor the three-day window and important events allow any non-p
   assert.equal(state.tasks[state.tasks.length - 1].date, '2026-11-14');
 });
 
-test('task window follows natural dates across a year boundary', () => {
+test('ordinary reminders can move across years without changing identity', () => {
   const now = new Date(2026, 11, 31, 23, 59, 0);
   const state = action(Model.createSeed(now), 'task.save', { task: { title: '新年', date: '2027-01-02' } }, now);
   assert.equal(state.tasks[state.tasks.length - 1].date, '2027-01-02');
-  assert.throws(() => action(state, 'task.save', { task: { title: '太远', date: '2027-01-03' } }, now), /今天/);
+  const moved = action(state, 'task.save', { task: { id: state.tasks.at(-1).id, date: '2028-02-29' } }, now);
+  assert.equal(moved.tasks.length, state.tasks.length);
+  assert.equal(moved.tasks.at(-1).date, '2028-02-29');
 });
 
 test('past tasks may keep their original date during edits, without moving to a new past date', () => {

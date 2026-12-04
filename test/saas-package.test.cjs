@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 // The runtime uses an explicit, single-line COPY list for top-level assets.
 // This deliberately checks that format instead of interpreting arbitrary Dockerfiles.
-const htmlAssets = [...new Set([...read('index.html').matchAll(/(?:src|href)="([^"/#?:]+)"/g)].map(match => match[1])), 'voice-pcm-worklet.js'];
+const htmlAssets = [...new Set([...read('index.html').matchAll(/(?:src|href)="([^"/#?:]+)"/g)].map(match => match[1])), 'voice-pcm-worklet.js', 'push-sw.js'];
 const rootCopies = read('Dockerfile.saas').split(/\r?\n/).filter(line => /^COPY\s/.test(line)).flatMap(line => {
   const parts = line.trim().split(/\s+/).slice(1).filter(part => !part.startsWith('--'));
   return parts.pop() === './' ? parts : [];
@@ -55,7 +55,7 @@ test('the deny-by-default Docker context explicitly includes every top-level HTM
 
 test('the runtime package includes the server-only assistant tools and editable prompts', async t => {
   const docker = read('Dockerfile.saas'), rules = read('.dockerignore').split(/\r?\n/);
-  for (const name of ['assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs']) {
+  for (const name of ['assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs', 'assistant-calendar.cjs']) {
     assert.ok(rootCopies.includes(name) && rules.includes('!' + name), name);
   }
   assert.match(docker, /COPY --chown=node:node config\/assistant .\/config\/assistant/);

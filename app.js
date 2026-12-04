@@ -34,7 +34,7 @@
     var compact = window.innerWidth < 700 || window.innerHeight < 520;
     return savedHomeMode() || (saas || compact ? 'points' : 'companion');
   }
-  function freshUI() { return { view: 'points', day: 0, reminderMode: 'near', filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
+  function freshUI() { return { view: 'points', reminderDate: '', reminderMode: 'near', filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
   var ui = freshUI();
   function scopeReady() { return !saas || !!(SaaS && SaaS.ready() && state); }
   function scopeToken() { return saas && SaaS ? SaaS.capture() : null; }
@@ -182,6 +182,7 @@
   }
   function discardOpenAwardPhotos() { [ui.form].concat(ui.stack).forEach(function (f) { discardAwardPhotos(f); }); }
   function clearFamily(keepAvatar) {
+    if (window.FamilyPush) window.FamilyPush.reset();
     if (chat) chat.reset();
     if (!keepAvatar) discardAvatar();
     if (AwardPhotos) AwardPhotos.closeViewer();
@@ -213,7 +214,7 @@
     Object.keys(value).forEach(function (key) { if (!/^(password|currentPassword|confirmPassword|credential|pin|confirmPin|setupPin|setupConfirm|answer|grant|challenge|challengeId|autoPin|tx|action|actionId|signature|token|csrfToken)$/i.test(key)) out[key] = ordinary(value[key]); });
     return out;
   }
-  function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), openedRevision: f.openedRevision, ledgerAward: !!f.ledgerAward, homeAwardKey: f.homeAwardKey, awardSearch: f.awardSearch, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
+  function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), reminderDraftKey: f.reminderDraftKey, openedRevision: f.openedRevision, ledgerAward: !!f.ledgerAward, homeAwardKey: f.homeAwardKey, awardSearch: f.awardSearch, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
   function copyAwardAction(action) {
     var saved = {};
     ['id', 'type', 'itemId', 'name', 'points', 'reason', 'categoryId', 'newCategoryName', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
@@ -327,7 +328,7 @@
   function suspendFamily() {
     rememberDraft(); rememberSheetFocus();
     if (retryTx && retryTx.action.type === 'points.add' && (retryTx.inFlight || retryTx.uncertain)) rememberSubmittedAward(retryTx);
-    var main = document.getElementById('main'), saved = { view: ui.view, homeMode: ui.homeMode, day: ui.day, reminderMode: ui.reminderMode, filter: ui.filter, history: ui.history, sound: ui.sound, petTab: ui.petTab, homeFocus: ordinary(ui.homeFocus || null), homeScrollTop: ui.homeScrollTop || 0, recordHomeReturn: !!ui.recordHomeReturn, form: savedForm(ui.form), stack: ui.stack.map(savedForm), drafts: ordinary(drafts), awardPhotos: savedAwardPhotoDrafts(), submittedAwards: savedSubmittedAwards(), scrollTop: main ? main.scrollTop : 0, revision: revision };
+    var main = document.getElementById('main'), saved = { view: ui.view, homeMode: ui.homeMode, reminderDate: ui.reminderDate, reminderMode: ui.reminderMode, filter: ui.filter, history: ui.history, sound: ui.sound, petTab: ui.petTab, homeFocus: ordinary(ui.homeFocus || null), homeScrollTop: ui.homeScrollTop || 0, recordHomeReturn: !!ui.recordHomeReturn, form: savedForm(ui.form), stack: ui.stack.map(savedForm), drafts: ordinary(drafts), awardPhotos: savedAwardPhotoDrafts(), submittedAwards: savedSubmittedAwards(), scrollTop: main ? main.scrollTop : 0, revision: revision };
     if (ui.auth && ui.auth.phase === 'confirm' && ui.auth.tx.action.type === 'points.add' && ui.auth.tx.form === ui.form && !ui.auth.busy && !pending && !ui.auth.challengeId && !ui.auth.tx.grant && !ui.auth.tx.uncertain) {
       saved.awardReview = { familyDay: today() };
     }
@@ -364,7 +365,7 @@
   }
   function restoreFamily(saved) {
     if (!saved) { discardAvatar(); return; }
-    ['view', 'homeMode', 'day', 'reminderMode', 'filter', 'history', 'petTab', 'homeFocus', 'homeScrollTop', 'recordHomeReturn'].forEach(function (key) { if (saved[key] !== undefined) ui[key] = saved[key]; });
+    ['view', 'homeMode', 'reminderDate', 'reminderMode', 'filter', 'history', 'petTab', 'homeFocus', 'homeScrollTop', 'recordHomeReturn'].forEach(function (key) { if (saved[key] !== undefined) ui[key] = saved[key]; });
     var sent = saved.submittedAwards || {}, sentRows = Object.keys(sent).map(function (id) { return sent[id]; }), restoredStack = [];
     drafts = ordinary(saved.drafts || {}); awardPhotoDrafts = saved.awardPhotos || {}; ui.stack = (saved.stack || []).map(function (f, index) {
       restoredStack[index] = restorableForm(f, sentRows.filter(function (award) { return !award.currentForm && award.stackIndex === index; })[0]);
@@ -619,7 +620,7 @@
       [/免费照料.*用完/, '免费余量 0'], [/库存不足/, '道具库存 0'], [/积分不足|积分不能为负/, '余额不足'], [/价格.*变化|总价.*变化/, '价格已更新'],
       [/场景.*未解锁/, '场景未解锁'], [/申请.*已|已经确认的兑换/, '申请已处理'], [/申请.*不存在/, '申请不存在'], [/礼品.*不存在|奖励.*不存在/, '礼品不存在'], [/奖励已停用/, '礼品已停用'],
       [/加分项.*不存在|常用项.*不存在/, '常用项不存在'], [/加分项已停用/, '常用项已停用'], [/已有常用项不能/, '常用项已选定'], [/新常用项标识/, '常用项已更新'], [/道具不存在/, '道具不存在'],
-      [/事项不存在|已删除事项/, '提醒不存在'], [/已完成事项/, '提醒已完成'], [/过去日期/, '日期早于今天'], [/近期待办只能/, '日期范围 · 今天至后天'], [/加分时间只能/, '记录时间 · 今天至此刻'],
+      [/事项不存在|已删除事项/, '提醒不存在'], [/已完成事项/, '提醒已完成'], [/过去日期/, '日期早于今天'], [/加分时间只能/, '记录时间 · 今天至此刻'],
       [/本机.*PIN|浏览器.*PIN/, '本机PIN不可用'], [/PIN.*一致/, 'PIN不一致'], [/PIN|家长密码/, 'PIN格式无效'], [/头像|图片/, '头像无效'], [/日期/, '日期无效'], [/时间/, '时间无效'], [/数量/, '数量 · 1–10件'],
       [/指令|助手|模型/, '指令服务不可用'], [/不支持的操作|未识别此操作/, '操作不支持']
     ];
@@ -960,6 +961,11 @@
       }
     }
     if (redeemed && ui.form && ui.form.kind === 'rewards') markGiftRedeemed(ui.form, redeemed.rewardId);
+    var calendarWrite = tx.action.type === 'task.save' || tx.action.type === 'task.delete';
+    if (calendarWrite) {
+      var savedTask = tx.action.type === 'task.save' ? tx.action.task : find(state.tasks, tx.action.taskId);
+      if (savedTask) { discardOpenAwardPhotos(); ui.form = null; ui.stack = []; selectReminderDate(savedTask.date); }
+    }
     var message = tx.message || '已保存';
     if (tx.action.type === 'points.add') { discardAwardPhotos(tx.form, tx.action.photoIds || []); if (!tx.keepAwardDraft) { discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); ui.form = null; ui.stack = []; ui.view = 'points'; } var g = growthInfo(), pet = currentPet(); message = '+' + tx.action.points + ' 分 · ' + (tx.previousGrowth && g.level > tx.previousGrowth.level ? '升级啦！' : '记好啦！'); ui.petReaction = 'celebrate'; ui.petMessage = message; }
     if (tx.action.type === 'pet.buy') { message = '补给已入背包'; if (ui.form && ui.form.kind === 'petHub') { ui.form.data.tab = 'bag'; ui.form.openedRevision = revision; } }
@@ -979,10 +985,10 @@
     if (tx.action.type === 'points.add') { play('points'); reactPet('celebrate', message); }
     if (tx.action.type === 'pet.care') reactPet(ui.petReaction, message);
     if (tx.action.type === 'points.add' || tx.action.type === 'pet.care' || tx.action.type === 'pet.scene') { var hero = document.querySelector('.companion-scene'); if (hero) hero.focus(); }
-    if (tx.assistantDraft && chat && scopeReady() && !ui.auth) chat.open();
+    if (tx.assistantDraft && !calendarWrite && chat && scopeReady() && !ui.auth) chat.open();
     if (tx.action.type === 'parent.configure') { clearParentSecrets(tx); loadMeta(); }
   }
-  function draftKey(f) { return f.kind + ':' + (f.kind === 'points' || f.kind === 'petBuy' ? f.data.itemId || 'new' : f.data.id || f.data.rewardId || f.data.requestId || 'new'); }
+  function draftKey(f) { return f.reminderDraftKey || f.kind + ':' + (f.kind === 'points' || f.kind === 'petBuy' ? f.data.itemId || 'new' : f.data.id || f.data.rewardId || f.data.requestId || 'new'); }
   function fields(formId) { var form = document.getElementById(formId || 'editor-form'), out = {}; if (!form) return out; Array.prototype.forEach.call(form.elements, function (e) { if (e.name && !e.disabled && e.type !== 'file') out[e.name] = e.type === 'checkbox' ? e.checked : e.value; }); return out; }
   function rememberDraft() {
     if (!ui.form || ui.auth) return;
@@ -1018,6 +1024,14 @@
     var f = { kind: kind, data: clone(data || {}), openedRevision: revision };
     if (kind === 'points') f.ledgerAward = ui.view === 'points' && ui.homeMode === 'points';
     if (kind === 'parentConfig') f.parentConfigured = meta.parent.configured;
+    if (kind === 'task' && !f.data.id && restore) {
+      f.reminderDraftKey = 'task:new:' + f.data.type + ':' + f.data.date;
+      // Earlier device-local drafts shared one key. Adopt it when reopening its date or the default day.
+      var oldTaskDraft = drafts['task:new'];
+      if (!drafts[f.reminderDraftKey] && oldTaskDraft && oldTaskDraft.type === f.data.type && (oldTaskDraft.date === f.data.date || f.data.date === today())) {
+        drafts[f.reminderDraftKey] = oldTaskDraft; delete drafts['task:new'];
+      }
+    }
     if (restore && drafts[draftKey(f)]) f.data = clone(drafts[draftKey(f)]);
     if (kind === 'task' && !f.data.id && f.data.date < today()) f.data.date = today();
     if (kind === 'points' && (!f.data.recordTime || f.data.recordDate !== today())) { f.data.recordTime = clock(); f.data.recordDate = today(); }
@@ -1298,6 +1312,7 @@
   }
   function openAssistant(element, press) {
     rememberDraft(); rememberSheetFocus(); stopRecognition();
+    if (ui.view === 'reminders' && window.FamilyPush) window.FamilyPush.status(refreshWakeStatus);
     if (press) return chat.beginLauncherHold(element, press);
     return chat.open({trigger:element});
   }
@@ -1365,7 +1380,13 @@
   }
   function assistantContext() {
     var f = ui.form, d = f && f.data;
-    return { view: ui.view, form: f ? f.kind : '', targetId: d ? d.id || d.itemId || d.requestId || d.rewardId || '' : '' };
+    var context = { view: ui.view, form: f ? f.kind : '', targetId: d ? d.id || d.itemId || d.requestId || d.rewardId || '' : '' };
+    if (ui.view === 'reminders') {
+      context.selectedDate = f && f.kind === 'task' && d.date ? d.date : selectedReminderDate();
+      var push = window.FamilyPush && window.FamilyPush.status(refreshWakeStatus);
+      context.notificationStatus = push ? push.notificationStatus : 'unavailable';
+    }
+    return context;
   }
   function openAssistantRoute(route) {
     var routes = { pointItems:'point-list', rewards:'rewards', partner:'petHub', settings:'preferences' };
@@ -1501,7 +1522,8 @@
       return facts(rows);
     } else {
       target = find(state.tasks, command.taskId);
-      rows = [[command.type === 'task.restore' ? '恢复提醒' : '移除提醒', target && target.title]];
+      rows = [[command.type === 'task.restore' ? '恢复提醒' : '取消提醒', target && target.title]];
+      if (target) rows.push(['原安排', target.date + ' · ' + (target.time || '仅加入当天清单')]);
     }
     return target ? facts(rows) : empty('记录已更新，请返回助手重新核对');
   }
@@ -1787,17 +1809,63 @@
     if (t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
     return '<div class="task-row ' + (t.done ? 'is-done' : '') + (t.date < today() && !t.done ? ' is-overdue' : '') + '" data-task-id="' + esc(t.id) + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button('task-edit', '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, '编辑提醒：' + t.title) + '</div>';
   }
+  function selectedReminderDate() { return ui.reminderDate || today(); }
+  function selectReminderDate(date) {
+    ui.view = 'reminders';
+    ui.reminderDate = date === today() ? '' : date;
+    ui.reminderMode = 'near';
+  }
+  function openReminderDate(date) {
+    if (!scopeReady() || pending || ui.auth || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    try { M.dateKey(date, calendarZone()); } catch (_) { return false; }
+    rememberDraft(); discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form);
+    if (avatarSelection) discardAvatar();
+    ui.form = null; ui.stack = []; selectReminderDate(date); render(true);
+    return true;
+  }
+  function reminderCalendar(date) {
+    var month = date.slice(0, 7), first = month + '-01', current = today();
+    // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
+    var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], counts = Object.create(null);
+    state.tasks.forEach(function (task) { if (!task.deleted && task.date.slice(0, 7) === month) counts[task.date] = (counts[task.date] || 0) + 1; });
+    for (var i = 1; i <= last.getUTCDate(); i++) {
+      var key = month + '-' + pad(i), label = key + (key === current ? ' 今天' : '') + (counts[key] ? '，' + counts[key] + ' 项安排' : '');
+      var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
+      days.push(button('calendar-date', String(i), 'calendar-day' + (counts[key] ? ' has-tasks' : ''), key, label).replace('<button ', '<button ' + attrs));
+    }
+    function monthButton(step, label) {
+      adjacent.setTime(firstDay.getTime()); adjacent.setUTCMonth(adjacent.getUTCMonth() + step);
+      if (adjacent.getUTCFullYear() < 1 || adjacent.getUTCFullYear() > 9999) return '<span></span>';
+      return button('calendar-date', step < 0 ? '‹' : '›', 'calendar-month-button', adjacent.toISOString().slice(0, 10), label);
+    }
+    return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' + monthButton(-1, '上个月') +
+      '<h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + monthButton(1, '下个月') +
+      '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
+      '一二三四五六日'.split('').map(function (weekday) { return '<span>' + weekday + '</span>'; }).join('') +
+      '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
+  }
   function reminderPage() {
-    var all = state.tasks.filter(function (t) {
-      if (t.deleted) return false;
-      if (ui.reminderMode === 'events') return t.type === 'event' && (t.date >= today() || !t.done);
-      return t.type === 'task' && (t.date === day(ui.day) || (ui.day === 0 && t.date < today() && !t.done));
-    }).sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); });
+    var date = selectedReminderDate(), events = ui.reminderMode === 'events';
+    var dayItems = M.reminderDay(state.tasks, date, calendarZone());
+    var overdue = !events && date === today() ? state.tasks.filter(function (t) {
+      return t.type === 'task' && !t.deleted && !t.done && t.date < date;
+    }).sort(function (a, b) { return (a.date + a.time).localeCompare(b.date + b.time); }) : [];
+    var all = events ? state.tasks.filter(function (t) { return t.type === 'event' && !t.deleted && (t.date >= today() || !t.done); })
+      .sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }) : dayItems.scheduled;
     var active = all.filter(function (t) { return !t.done; }), done = all.filter(function (t) { return t.done; });
-    var preparation = ui.reminderMode === 'near' && ui.day === 0 ? state.tasks.filter(function (t) {
-      return t.type === 'event' && !t.deleted && !t.done && t.date >= today() && t.date <= M.addDays(today(), Number(t.remindDays || 0), calendarZone());
-    }).sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }) : [];
-    return '<section class="reminders-screen"><div class="reminder-heading"><div><h2>提醒</h2></div>' + button('task-new', icon('plus'), 'icon-button nav-add', '', '新增提醒') + '</div><div class="reminder-toolbar"><div class="day-tabs">' + (ui.reminderMode === 'near' ? ['今天', '明天', '后天'].map(function (s, i) { return button('day', s + '<small>' + Number(day(i).slice(-2)) + '</small>', 'day-tab ' + (ui.day === i ? 'active' : ''), String(i)); }).join('') : '<span class="events-label">重要事件</span>') + '</div>' + button('reminder-mode', ui.reminderMode === 'near' ? '重要事件' : '回到近期', 'text-button', ui.reminderMode === 'near' ? 'events' : 'near') + '</div><div class="reminder-list">' + active.map(taskRow).join('') + (active.length ? '' : empty(ui.reminderMode === 'events' ? '暂无待处理的重要事件' : ['今天', '明天', '后天'][ui.day] + '没有待办')) + '</div>' + (preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + preparation.map(taskRow).join('') + '</section>' : '') + (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') + '</section>';
+    var ask = chat ? button('assistant-open', '问助手', 'btn outline', '', '问助手').replace('<button ', '<button aria-haspopup="dialog" ') : '';
+    var add = !events && date < today() ? '' : button('task-new', icon('plus'), 'icon-button nav-add', '', '新增提醒');
+    var toolbar = '<div class="reminder-toolbar"><div class="day-tabs">' + (events ? '<span class="events-label">重要事件</span>' :
+      ['今天', '明天', '后天'].map(function (label, i) { return button('day', label, 'day-tab' + (date === day(i) ? ' active' : ''), String(i)); }).join('')) +
+      '</div>' + button('reminder-mode', events ? '回到日历' : '重要事件', 'text-button', events ? 'near' : 'events') + '</div>';
+    return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + ask + add + '</div></div>' + toolbar +
+      (events ? '' : reminderCalendar(date) + '<h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>') +
+      '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length && !overdue.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
+      (overdue.length ? '<section data-region="overdue-tasks"><h3 class="calendar-agenda-heading">之前未完成</h3><div class="reminder-list">' + overdue.map(taskRow).join('') + '</div></section>' : '') +
+      (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
+      (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '') + '</section>';
   }
   function dueTasks() {
     if (!state || !scopeReady()) return [];
@@ -1907,6 +1975,11 @@
       (defaultMode ? menuRow('home-auto', '恢复默认首页', saas ? '下次打开积分首页' : '下次按窗口大小选择', 'repeat') : '') +
       menuRow('sound', '提醒声音', '', 'sound', { checked: !!ui.sound, label: '提醒声音' }) +
       menuRow('display', '屏幕常亮', displayNote, 'screen', { inline: true, checked: wake || ui.display ? !!ui.display : undefined, busy: !!ui.wakePending, chevron: false, label: displayNote ? '屏幕常亮，' + displayNote : '屏幕常亮' });
+    if (saas && window.FamilyPush) {
+      var push = window.FamilyPush.status(refreshWakeStatus);
+      var pushRow = menuRow('push-toggle', '本机系统通知', push.note, 'clock', { value: push.action, chevron: false });
+      device += push.action ? pushRow : pushRow.replace('<button ', '<button disabled ');
+    }
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', meta.assistant.formOnly ? '新建常用行为已接入 AI' : assistantLabel('general')]], 'capability-values') + '</details>';
     return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">家庭与安全</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
@@ -2220,7 +2293,7 @@
       if (!taskActionTarget || taskActionTarget.deleted) submit = '';
     } else if (f.kind === 'task') {
       title = d.id ? '编辑提醒' : '新增提醒'; submit = '保存提醒';
-      body = '<div class="form-type-toggle">' + button('form-task-type', '近期待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field('日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : '') + (d.type !== 'event' ? ' max="' + day(2) + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions">' + button('task-tomorrow', '改到明天', 'btn outline', d.id) + button('task-copy', '复制提醒', 'btn outline', d.id) + button('task-delete', '取消提醒', 'btn danger', d.id) + '</div>' : '');
+      body = '<div class="form-type-toggle">' + button('form-task-type', '普通待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field('日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions">' + button('task-tomorrow', '改到明天', 'btn outline', d.id) + button('task-copy', '复制提醒', 'btn outline', d.id) + button('task-delete', '取消提醒', 'btn danger', d.id) + '</div>' : '');
     } else if (f.kind === 'reward') {
       title = d.id ? '编辑礼品' : '添加礼品'; submit = '保存礼品';
       body = field('礼品名称', 'name', d.name || '', 'required maxlength="120"') + field('所需积分', 'points', d.points || '', 'required min="1" step="1" inputmode="numeric"', 'number') + '<div class="field-pair">' + select('兑换日期', 'category', d.category || 'daily', [['daily', '每天'], ['weekend', '周末'], ['outing', '月底']]) + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]) + '</div>';
@@ -2291,8 +2364,15 @@
       rows = [['加分记录', target ? target.name : '已更新'], ['原分类', pointCategoryName(target && target.categoryId)], ['改为', pointCategoryName(action.categoryId)]];
     }
     else if (action.type === 'pointItem.delete') { target = find(state.pointItems, action.itemId); rows = [['要删除的行为', target ? target.name : '已更新']]; }
-    else if (action.type === 'task.save') { rows = [['提醒', action.task.title], ['日期', action.task.date], ['时间', action.task.time || '全天']]; if (action.task.note) rows.push(['备注', action.task.note]); }
-    else if (action.type === 'task.delete' || action.type === 'task.restore') { target = find(state.tasks, action.taskId); rows = [[action.type === 'task.delete' ? '取消提醒' : '恢复提醒', target ? target.title : '已更新']]; }
+    else if (action.type === 'task.save') {
+      target = action.task.id && find(state.tasks, action.task.id);
+      rows = [['提醒', action.task.title]];
+      if (target && (target.date !== action.task.date || target.time !== action.task.time)) rows.push(['原定时间', target.date + ' ' + (target.time || '全天')]);
+      rows.push(['日期', action.task.date], ['时间', action.task.time || '全天']);
+      if (action.task.note) rows.push(['备注', action.task.note]);
+    }
+    else if (action.type === 'task.delete') { target = find(state.tasks, action.taskId); rows = [['取消提醒', target ? target.title : '已更新']]; if (target) rows.push(['原定时间', target.date + ' ' + (target.time || '全天')]); }
+    else if (action.type === 'task.restore') { target = find(state.tasks, action.taskId); rows = [['恢复提醒', target ? target.title : '已更新']]; }
     else if (action.type === 'profile.update') rows = [['孩子', action.childName], ['头像', action.childAvatar ? '照片' : '文字']];
     else if (action.type === 'parent.configure') rows = [['验证方式', action.method === 'math' ? '算术题' : 'PIN']];
     else rows = [['孩子', action.childName || state.childName], ['月底兑换天数', action.settings ? action.settings.monthEndDays : state.settings.monthEndDays]];
@@ -2620,6 +2700,7 @@
     }
     if (pending) return;
     if (ui.auth) return;
+    if (action === 'push-toggle' && window.FamilyPush && ui.form && ui.form.kind === 'preferences') { window.FamilyPush.toggle(); return; }
     if (Farm && Farm.handle(action, id, element)) return;
     var item, task, copy;
     if (action === 'nav') { discardAvatar(); rememberDraft(); discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); if (ui.form) ui.form.avatarRequest = null; ui.view = id === 'reminders' ? 'reminders' : 'points'; ui.form = null; ui.stack = []; render(true); }
@@ -2709,9 +2790,10 @@
     else if (action === 'point-item-new') openForm('pointItem', { points: 5, enabled: true }, true);
     else if (action === 'point-item-edit') { item = find(state.pointItems, id); if (item) openForm('pointItem', item); }
     else if (action === 'point-item-delete' && ui.form && ui.form.kind === 'pointItem' && ui.form.data.id === id) beginAction({ type: 'pointItem.delete', itemId: id }, '常用行为已删除');
-    else if (action === 'day') { ui.day = Number(id); render(false); }
+    else if (action === 'day') openReminderDate(day(Number(id)));
+    else if (action === 'calendar-date') openReminderDate(id);
     else if (action === 'reminder-mode') { ui.reminderMode = id; render(false); }
-    else if (action === 'task-new') openForm('task', { type: ui.reminderMode === 'events' ? 'event' : 'task', date: day(ui.day), time: '', note: '' }, true);
+    else if (action === 'task-new') openForm('task', { type: ui.reminderMode === 'events' ? 'event' : 'task', date: selectedReminderDate(), time: '', note: '' }, true);
     else if (action === 'task-edit') { task = find(state.tasks, id); if (task) openForm('task', task); }
     else if (action === 'task-toggle') { task = find(state.tasks, id); beginAction({ type: 'task.toggle', taskId: id }, task && task.done ? '已撤销完成' : '提醒已完成'); }
     else if (action === 'task-ack') beginAction({ type: 'task.ack', taskId: id }, '已收到');
@@ -2719,7 +2801,7 @@
     else if (action === 'task-delete') beginAction({ type: 'task.delete', taskId: id }, '提醒已取消。');
     else if (action === 'task-tomorrow') { rememberDraft(); task = clone(ui.form.data); task.date = day(1); ui.form.data = task; render(false); toast('日期 · 明天'); }
     else if (action === 'task-copy') { rememberDraft(); copy = clone(ui.form.data); delete copy.id; copy.date = day(1); copy.done = false; openForm('task', copy); }
-    else if (action === 'form-task-type') { rememberDraft(); ui.form.data.type = id; if (id === 'task' && (ui.form.data.date > day(2) || ui.form.data.date < today())) ui.form.data.date = today(); render(false); }
+    else if (action === 'form-task-type') { rememberDraft(); ui.form.data.type = id; render(false); }
     else if (action === 'form-day') { rememberDraft(); ui.form.data.date = day(Number(id)); render(false); }
     else if (action === 'family-settings') openForm('familySettings', { childName: state.childName, monthEndDays: state.settings.monthEndDays });
     else if (action === 'parent-config') openForm('parentConfig', { method: meta.parent && meta.parent.method || 'pin' });
@@ -2892,6 +2974,7 @@
   if (chat) chat.init({
     onOpen:syncThemeColor, onClose:syncThemeColor,
     request:request, applyResult:applyAssistantCard, presentDraft:presentAssistantDraft, cardControls:assistantCardControls, canOpen:assistantAvailable, context:assistantContext, onCleared:clearAssistantEditors,
+    openCalendarDate:openReminderDate,
     scope:scopeToken,
     speechHints:function () {
       if (!state) return [];
@@ -2901,10 +2984,10 @@
     },
     contextLabel:function () {
       var heading = document.getElementById('sheet-title');
-      return ui.form && heading ? heading.textContent : ui.view === 'reminders' ? '提醒' : '';
+      return ui.form && heading ? heading.textContent : ui.view === 'reminders' ? '提醒 · ' + selectedReminderDate() : '';
     },
-    restoreFocus:function () {
-      var el = document.querySelector('.sheet [data-action="assistant-open"], .assistant-launcher');
+    restoreFocus:function (trigger) {
+      var el = trigger && document.contains(trigger) && trigger.matches('[data-action="assistant-open"]') ? trigger : document.querySelector('.sheet [data-action="assistant-open"], .assistant-launcher');
       if (el) el.focus({preventScroll:true});
     }
   });
@@ -2931,7 +3014,17 @@
   if (PartnerGame) PartnerGame.setup({ active: partnerIsVisible, capture: scopeToken, current: scopeCurrent, request: request });
   if (saas) {
     fitViewport();
-    if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, enter: function (result, saved) { if (!setSnapshot(result)) { SaaS.recheck(); return; } lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta(); if (saved) restoreFamily(saved); else { discardAvatar(); render(false); } } });
+    if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, enter: function (result, saved, taskId) {
+      if (!setSnapshot(result)) { SaaS.recheck(); return; }
+      lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta();
+      if (taskId) {
+        ui.view = 'reminders';
+        var task = find(state.tasks, taskId);
+        if (task && !task.deleted) { selectReminderDate(task.date); openForm('task', task); return; }
+        render(false); toast('这条提醒已不存在'); return;
+      }
+      if (saved) restoreFamily(saved); else { discardAvatar(); render(false); }
+    } });
     else document.getElementById('app').innerHTML = '<p class="loading-screen">账号模块未加载 · 请刷新</p>';
   } else { persist(); loadMeta(); render(false); sync(); }
   var lastDay = today();

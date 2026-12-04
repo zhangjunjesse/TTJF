@@ -189,6 +189,7 @@
       if (!m) { return ''; }
       h = num(m[1]); minute = m[3] ? 30 : (m[2] ? num(m[2]) : 0);
     }
+    if (/晚上|明晚|今晚|半夜|午夜/.test(s) && (h === 0 || h === 12)) { return null; }
     if (/下午|晚上|傍晚|明晚|今晚/.test(s) && h < 12) { h += 12; }
     if (/凌晨|早上|上午/.test(s) && h === 12) { h = 0; }
     if (/中午/.test(s) && h < 11) { h += 12; }
@@ -542,15 +543,15 @@
         if (list.length !== 1) { return clarify('要改哪一条提醒？请说完整事项名称。'); }
         if (!/今天|今晚|今早|明天|明早|明晚|后天|周[一二三四五六日天]|星期|\d月|\d{4}-/.test(s)) { date = list[0].date; }
         t = {id:list[0].id,date:date}; if (time) { t.time = time; }
-        t.type = date > M.addDays(M.dateKey(now), 2) ? 'event' : list[0].type;
+        t.type = list[0].type;
         return normalize({kind:'action',action:{type:'task.save',payload:{task:t}}}, state, now);
       }
+      if (!time && !/今天|今晚|今早|明天|明早|明晚|后天|(?:周|星期)[一二三四五六日天]|\d月|\d{4}-|全天|不定时|不设时间|当天显示/.test(s)) { return clarify('具体是哪一天？'); }
       content = stripTime(s).replace(/^(请)?(帮我)?(?:添加|新增|新建|记一下|安排)(?:一个|一条)?/, '');
       content = trim(content.replace(/^(提醒我|提醒孩子|提醒|记得|要)/, '').replace(/提醒(?:我|孩子)?/, '').replace(/^[，,。\s]+|[，,。\s]+$/g, ''));
       if (!content) { return clarify('要提醒做什么？'); }
-      if (!time && !/全天|不定时|不设时间|当天显示/.test(s)) { return clarify('希望几点提醒？例如“明天七点半提醒带水杯”。'); }
       content = trim(content.replace(/全天|不定时|不设时间|当天显示/g, ''));
-      return normalize({kind:'action',action:{type:'task.save',payload:{task:{type:date > M.addDays(M.dateKey(now), 2) ? 'event' : 'task',title:content,date:date,time:time || '',note:'',remindDays:0}}}}, state, now);
+      return normalize({kind:'action',action:{type:'task.save',payload:{task:{type:/重要事件/.test(s) ? 'event' : 'task',title:content,date:date,time:time || '',note:'',remindDays:0}}}}, state, now);
     }
     return clarify('可以说“明天七点半提醒带水杯”、“主动收好书包，给五分”，或“我还有多少积分”。当前是本地指令演示，复杂说法可以直接手动填写。');
   }
@@ -640,7 +641,7 @@
     if (points !== undefined) { payload.points = points; }
     return {kind:'action',action:{type:'points.add',payload:payload}};
   }
-  return {interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause,
+  return {num:num, day:day, clock:clock, stripTime:stripTime, interpret:interpret, normalize:normalize, query:query, fillPointCategory:fillPointCategory, pointCategoryClause:pointCategoryClause,
     namedPointCategory:namedPointCategory, pointCategoryCreationDraft:pointCategoryCreationDraft, pointCategoryCaption:pointCategoryCaption, joinAwardCategory:joinAwardCategory,
     requestedTemplateAward:requestedTemplateAward, exactAwardPoints:exactAwardPoints, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

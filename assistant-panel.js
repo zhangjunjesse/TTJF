@@ -7,6 +7,7 @@
   var hasMore = false, nextCursor = null, historyExpanded = false;
   var loaded = false, text = '', notice = '', error = '', retry = '', confirming = false;
   var opener = null, openingContext, hasOpeningContext = false, voice = null, voiceEpoch = 0;
+  var conversationDate = '', calendarTurnId = '';
   var listening = false, voiceNote = '', applying = false, holding = null, editing = false, holdClickUntil = 0;
   var composerPress = null, composerClick = null, composing = false;
   var MIN_HOLD_MS = 300, HOLD_PRESS_MS = 360, HOLD_MOVE_PX = 12;
@@ -70,7 +71,11 @@
   }
 
   function contextLabel() { return typeof config.contextLabel === 'function' ? String(config.contextLabel() || '') : ''; }
-  function contextValue() { return copy(hasOpeningContext ? openingContext : typeof config.context === 'function' ? config.context() : config.context || 'general'); }
+  function contextValue() {
+    var value = copy(hasOpeningContext ? openingContext : typeof config.context === 'function' ? config.context() : config.context || 'general');
+    if (conversationDate && value && value.view === 'reminders') value.selectedDate = conversationDate;
+    return value;
+  }
   function parts(result) { return result && result.kind === 'steps' && Array.isArray(result.steps) ? result.steps : result ? [result] : []; }
   function actionAt(index) { var rows = draft && draft.actions || []; for (var i = 0; i < rows.length; i++) if (rows[i].index === index) return rows[i]; return null; }
   function resultTitle(result) {
@@ -106,6 +111,21 @@
     return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' + actions + '</article>';
   }
   function normalized(value) { return String(value || '').replace(/[\s\u200b，,。.!！?？：:；;·“”「」‘’'"+＋、()（）\-—]/g, ''); }
+  function calendarLinks(part, selectable) {
+    var dates = Array.isArray(part.calendarDates) ? part.calendarDates.slice() : [];
+    if (dates.length && part.data && Array.isArray(part.data.preparation)) {
+      part.data.preparation.forEach(function (task) {
+        if (dates.indexOf(task.date) < 0) dates.push(task.date);
+      });
+    }
+    var choices = selectable && Array.isArray(part.choices) ? part.choices : [];
+    var controls = dates.filter(function (date) { return /^\d{4}-\d{2}-\d{2}$/.test(date); }).map(function (date) {
+      return button('calendar-date', esc(date), 'assistant-button', ' aria-label="打开 ' + esc(date) + ' 的日历" data-date="' + esc(date) + '"');
+    }).concat(choices.map(function (choice) {
+      return button('calendar-choice', esc(choice.label), 'assistant-button', ' data-reply="' + esc(choice.reply) + '"');
+    }));
+    return controls.length ? '<div class="assistant-calendar-links">' + controls.join('') + '</div>' : '';
+  }
   function supplementalText(message, result) {
     if (!message.text) return '';
     var rows = parts(result), hasCard = rows.some(function (part) { return part.kind === 'action' || part.kind === 'form' || part.kind === 'route'; });
@@ -122,6 +142,7 @@
       if (part.kind === 'route') html += routeCard(part, -1, index, true);
       else if (part.kind === 'action' || part.kind === 'form') html += resultCard(part, index, true, false);
       else if (part.answer || part.question) html += '<p class="assistant-step-note">' + esc(part.answer || part.question) + '</p>';
+      html += calendarLinks(part, true);
     });
     return html + '</section>';
   }
@@ -150,12 +171,16 @@
       else if (part.kind === 'action' || part.kind === 'form') html += resultCard(part, index, false,
         !!message.committed || Array.isArray(message.committedIndexes) && message.committedIndexes.indexOf(index) >= 0);
       else if ((conversation || hasCard) && (part.answer || part.question)) html += '<p class="assistant-message-text">' + esc(part.answer || part.question) + '</p>';
+      html += calendarLinks(part, messageIndex === messages.length - 1);
     });
     return html + '</div></article>';
   }
   function hasTurn(turnId, role) { return messages.some(function (message) { return message.turnId === turnId && (!role || message.role === role); }); }
-  function examples() {
-    var prompts = [
+  function examples(calendar) {
+    var prompts = calendar ? [
+      { icon: 'bell', label: '查下周安排', text: '下周有什么安排？' },
+      { icon: 'book', label: '加当天待办', text: '那天提醒我带水杯。' }
+    ] : [
       { icon: 'coins', label: '查积分', text: '我现在有多少积分？' },
       { icon: 'book', label: '建常用行为', text: '新建一个阅读的常用行为' },
       { icon: 'bell', label: '设提醒', text: '明天晚上八点提醒我阅读' }
@@ -185,7 +210,7 @@
     var sending = !!active && active.kind === 'turn' || !!serverPending, clearing = !!active && active.kind === 'clear';
     var status = holding && holding.held ? '' : voiceNote || (listening ? '正在听写，只会转成文字。' : clearing ? '正在清空对话…' : sending ? '正在整理，可以收起后再来看。' : active && active.kind === 'read' ? '正在同步对话…' : notice);
     doc.getElementById('assistant-chat-status').textContent = status;
-    var context = contextLabel(), contextNode = doc.getElementById('assistant-panel-context');
+    var context = conversationDate ? '提醒 · ' + conversationDate : contextLabel(), contextNode = doc.getElementById('assistant-panel-context');
     contextNode.textContent = context;
     contextNode.hidden = !context;
     var speechSupported = speechAvailable();
@@ -217,6 +242,9 @@
     doc.getElementById('assistant-clear-confirm').hidden = !confirming;
     var applies = host.querySelectorAll('.assistant-draft-pending button');
     Array.prototype.forEach.call(applies, function (node) { node.disabled = busy() || confirming || !!pendingTurn || retry === 'read'; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-assistant-action="calendar-choice"]'), function (node) {
+      node.disabled = busy() || confirming || !!pendingTurn || !!trim(text);
+    });
     var historyButton = host.querySelector('[data-assistant-action="history"]'); if (historyButton) historyButton.disabled = busy() || confirming;
   }
   function growInput() { if (!input) return; input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, Math.max(48, Math.min(144, (host.clientHeight || root.innerHeight) * 0.25))) + 'px'; }
@@ -261,7 +289,7 @@
   function accept(snapshot, earlier, cleared) {
     var previousGeneration = generation, changed = generation !== snapshot.generation, wasLoaded = loaded, top = log.scrollTop, height = log.scrollHeight;
     if (generation && changed) { stopVoice(); pendingTurn = null; text = ''; input.value = ''; editing = false; voiceNote = ''; }
-    if (changed) historyExpanded = false;
+    if (changed) { historyExpanded = false; conversationDate = ''; calendarTurnId = ''; }
     generation = snapshot.generation;
     // A first history read establishes the recording's generation; it is not a conversation reset.
     if (holding && !previousGeneration && !holding.generation) holding.generation = generation;
@@ -270,6 +298,14 @@
     if (earlier) historyExpanded = true;
     draft = snapshot.draft && snapshot.draft.generation === generation ? copy(snapshot.draft) : null;
     serverPending = snapshot.pending ? copy(snapshot.pending) : null;
+    if (calendarTurnId) {
+      var reply = messages.find(function (row) { return row.role === 'assistant' && row.turnId === calendarTurnId; });
+      if (reply) {
+        var days = parts(reply.result).reduce(function (all, part) { return all.concat(part.calendarDates || []); }, []);
+        if (days.length) conversationDate = days.length === 1 ? days[0] : '';
+        calendarTurnId = '';
+      }
+    }
     if (!earlier) {
       var saved = snapshot.retryTurn;
       if (failedTurnId && pendingTurn && pendingTurn.turnId === failedTurnId) pendingTurn = null;
@@ -320,6 +356,7 @@
     return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
   }
   function sendTurn(turn) {
+    calendarTurnId = turn.context && turn.context.view === 'reminders' ? turn.turnId : '';
     error = ''; retry = ''; notice = ''; voiceNote = ''; failedTurnId = ''; pendingTurn = turn; draft = null;
     operation('turn', { generation: turn.generation, turnId: turn.turnId, text: turn.text, context: turn.context }, function (status, result) {
       var snapshot = snapshotOf(result);
@@ -654,6 +691,12 @@
     else if (action === 'voice') startVoice();
     else if (action === 'hold-voice' && !holding && !event.detail && Date.now() >= holdClickUntil) startVoice();
     else if (action === 'history') readEarlier();
+    else if (action === 'calendar-date' && typeof config.openCalendarDate === 'function') {
+      close({restoreFocus:false}); config.openCalendarDate(node.getAttribute('data-date'));
+    }
+    else if (action === 'calendar-choice' && !busy() && !pendingTurn && !trim(text)) {
+      text = node.getAttribute('data-reply') || ''; input.value = text; send();
+    }
     else if (action === 'example') { stopVoice(); text = node.getAttribute('data-prompt') || ''; input.value = text; voiceNote = ''; notice = '已放进输入框，核对后再发送。'; growInput(); updateControls(); }
     else if (action === 'retry' && !active) { if (retry === 'turn' && pendingTurn && pendingTurn.generation === generation) sendTurn(pendingTurn); else read(false); }
     else if (action === 'confirm' || action === 'category') handoff(node, false, action);
@@ -709,6 +752,10 @@
     build(); if (scope && scope !== scopeKey()) reset();
     if (opened) { fit(); updateControls(); focus(box); if (!active) read(false); return true; }
     opener = options.trigger || doc.activeElement; hasOpeningContext = Object.prototype.hasOwnProperty.call(options, 'context'); openingContext = options.context;
+    conversationDate = ''; calendarTurnId = '';
+    var opening = contextValue();
+    box.querySelector('.assistant-examples').outerHTML = examples(opening && opening.view === 'reminders');
+    renderConversation(false);
     scope = scopeKey(); opened = true; host.hidden = false; doc.body.classList.add('assistant-panel-open');
     if (typeof config.onOpen === 'function') config.onOpen();
     if (!trim(text)) editing = false;

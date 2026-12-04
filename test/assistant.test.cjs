@@ -47,20 +47,24 @@ test('spoken date and half-hour become a precise editable draft without state ch
   assert.deepEqual(result.action, {type:'task.save',payload:{task:{type:'task',title:'带水杯',date:'2026-11-16',time:'07:30',note:'',remindDays:0}}});
   assert.equal(JSON.stringify(state), before);
 });
-test('evening and future reminders use correct time and event domain', () => {
+test('evening and future reminders keep the spoken time and default to ordinary tasks', () => {
   const state = seed();
   assert.equal(A.interpret('明晚七点提醒带水杯', state, now).action.payload.task.time, '19:00');
   const future = A.interpret('2026年11月25日下午三点提醒去看牙', state, now);
-  assert.equal(future.action.payload.task.type, 'event');
+  assert.equal(future.action.payload.task.type, 'task');
   assert.equal(future.action.payload.task.time, '15:00');
 });
-test('missing or invalid dates and times ask instead of inventing a schedule', () => {
-  for (const phrase of ['明天提醒带水杯', '下个月提醒看牙', '明天25点提醒喝水', '2026年13月1日七点提醒带水杯']) {
+test('invalid dates and times ask for clarification and an omitted time leaves notifications off', () => {
+  for (const phrase of ['下个月提醒看牙', '明天25点提醒喝水', '2026年13月1日七点提醒带水杯']) {
     assert.equal(A.interpret(phrase, seed(), now).kind, 'clarify', phrase);
   }
   const allDay = A.interpret('明天全天提醒带水杯', seed(), now);
   assert.equal(allDay.kind, 'action');
   assert.equal(allDay.action.payload.task.time, '');
+  const untimed = A.interpret('下周三提醒我带水杯。', seed(), now).action.payload.task;
+  assert.equal(untimed.date, '2026-11-18');
+  assert.equal(untimed.type, 'task');
+  assert.equal(untimed.time, '');
 });
 test('a time-only correction keeps the original reminder day and identity', () => {
   const state = M.apply(seed(), {id:'add-cup',type:'task.save',task:{type:'task',title:'带水杯',date:'2026-11-16',time:'07:30'}}, now);
