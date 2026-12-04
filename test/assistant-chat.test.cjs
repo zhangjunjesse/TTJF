@@ -1290,11 +1290,28 @@ test('calendar separates query verbs from weekday prefixes before reading and wr
 
 test('calendar treats reminders as a noun in questions even when a model proposes a write',async()=>{
   const {ask,cancel,tomorrow}=outingCalendar();
-  for (const text of ['明天的提醒有哪些？','明天的提醒有几条？','明天有哪些提醒？','查看明天的提醒']) {
+  for (const text of ['明天的提醒有哪些？','明天的提醒有几条？','明天有哪些提醒？','查看明天的提醒',
+    '明天的提醒都在几点？','明天的提醒还剩几条？','明天的提醒能列出来吗？']) {
     const [reply]=await ask(local(),text);
     assert.deepEqual(reply.calendarDates,[tomorrow],text);
-    for (const tool of [cancel(tomorrow),['draft_reminder',{title:'的提醒有哪些',date:tomorrow,time:''}]]) {
+    for (const tool of [cancel(tomorrow),['draft_reminder',{title:'的提醒有哪些',date:tomorrow,time:''}],
+      ['draft_reminder_status',{taskId:'task-'+tomorrow,operation:'done'}]]) {
       assert.ok(!(await ask(tools([tool]),text)).some(row=>row.action),text);
+    }
+  }
+});
+
+test('calendar unresolved spans cannot select a task directly or by reference on the next turn',async()=>{
+  const clock=new Date('2026-11-16T09:00:00+08:00'), sourceDate='2026-11-17';
+  const state=M.apply(M.createSeed(clock),{id:'outing',type:'task.save',task:{title:'郊游',date:sourceDate}},clock,T.ZONE);
+  for (const span of ['明天之后','从明天开始','周二或三']) {
+    const result=await local().chat('查一下'+span+'的日程',state,clock);
+    const follow=await local().chat('取消那天的郊游',state,clock,{messages:[{role:'assistant',result}]});
+    assert.equal(follow.kind,'clarify',span);
+    for (const [text,args] of [['取消'+span+'的郊游',{operation:'cancel'}],
+      ['把'+span+'的郊游改到大后天',{operation:'move',date:'2026-11-19'}]]) {
+      const model=tools([['draft_calendar_change',{title:'郊游',sourceDate,...args}]]);
+      assert.equal((await model.chat(text,state,clock)).kind,'clarify',text);
     }
   }
 });

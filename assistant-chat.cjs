@@ -326,7 +326,7 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,enabl
           const args=JSON.parse(call.function.arguments);
           if (!T.validateCall(call.function.name,args)) throw new Error('INVALID_TOOL_ARGUMENTS');
           const name=call.function.name;
-          if (['read_tasks','draft_reminder','draft_calendar_change'].includes(name)) {
+          if (['read_tasks','draft_reminder','draft_calendar_change','draft_reminder_status'].includes(name)) {
             const scoped=Calendar.toolContext(name,parts);
             return scoped?T.executeTool(name,args,state,now,scoped):Calendar.singleOnly();
           }
