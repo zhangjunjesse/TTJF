@@ -38,12 +38,14 @@ async function setup() {
     await saveFixture({id:'configure-pin', type:'parent.setup', method:'pin', pin:Q.PIN, confirmPin:Q.PIN});
     if (scenario !== 'pin') await trust(true);
   }
-  if (scenario === 'presets') {
-    await saveFixture({id:'creative', type:'pointCategory.save', category:{name:'创作'}});
+  if (scenario === 'presets' || scenario === 'search-return') {
     for (let i = 0; i < 6; i++) {
       await saveFixture({id:'preset-' + i, type:'points.add', name:'练习' + i, points:2, saveAsTemplate:true});
     }
     await saveFixture({id:'old-reading', type:'points.add', name:'自主阅读', points:5, reason:'自己读完一章', saveAsTemplate:true});
+  }
+  if (scenario === 'presets') {
+    await saveFixture({id:'creative', type:'pointCategory.save', category:{name:'创作'}});
     for (const categoryId of ['study', 'exercise']) {
       await saveFixture({id:'same-' + categoryId, type:'points.add', name:'五分钟挑战', points:3, categoryId, saveAsTemplate:true});
     }
@@ -139,6 +141,25 @@ async function presets() {
   assert.equal(after.points.length, before.points.length + 1);
   assert.deepEqual([row.itemId, row.name, row.points, row.reason, row.categoryId], [old.id, old.name, 9, '给妹妹讲了结尾', 'category-creative']);
   assert.deepEqual(after.pointItems, before.pointItems);
+}
+
+async function searchReturn() {
+  await openAward();
+  const options = () => page.$$eval('#award-options .award-option', nodes => nodes.map(node => node.dataset.id).sort());
+  const before = await options();
+  assert.equal(before.length, 7);
+  await B.fill(page, '#award-preset-search', '阅读');
+  assert.deepEqual(await options(), ['item-old-reading']);
+  await click(page, action('point-list'));
+  await click(page, action('point-item-edit', 'item-old-reading'));
+  await page.select(field('enabled'), 'false');
+  await click(page, Q.save);
+  await click(page, Q.parentSubmit);
+  await page.waitForSelector(action('point-item-edit', 'item-old-reading'), {visible:true});
+  await click(page, '.sheet-nav-start ' + action('form-close'));
+  await page.waitForSelector('#award-options', {visible:true});
+  assert.equal(await page.$('#award-preset-search'), null);
+  assert.deepEqual(await options(), before.filter(id => id !== 'item-old-reading'));
 }
 
 async function twoTaps() {
@@ -241,6 +262,7 @@ Q.execute(async () => {
     'two-taps-pin':['Two physical clicks from the home reach the required PIN with no intermediate confirmation', twoTaps],
     empty:['Trusted custom award and new template share one explicit submit', empty],
     presets:['All enabled presets fill the same editor and keep score, category, time and reason editable', presets],
+    'search-return':['Disabling the only search match reveals all six remaining behaviors when search closes', searchReturn],
     pin:['The submitted editor opens PIN verification directly and permits a return to editing', pin],
     setup:['The first award continues through required PIN setup', firstPin],
     retry:['Retry uses one operation ID and revoked trust still requires a PIN', retry]
