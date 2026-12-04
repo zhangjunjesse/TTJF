@@ -811,6 +811,38 @@ test('gift inquiries distinguish a requested count from points and unrelated qua
   }
 });
 
+test('spoken totals bind to the entire catalog name before checking the debit',async()=>{
+  const state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
+  const expected={type:'reward.redeem',payload:{rewardId:'reward-ball',quantity:2,expectedPoints:16}};
+  for (const label of ['总共','一共','共','合计','总计','共计','总价为','总共需要扣除','总共需扣','总共：','一共要','共计花费']) {
+    const text='兑换两个足球'+label;
+    const wrong=await local().chat(text+'10分',state,now);
+    assert.equal(wrong.kind,'clarify',text);
+    assert.match(wrong.question,/「足球」.*16 分.*10 分/,text);
+    assert.deepEqual((await local().chat(text+'16分',state,now)).action,expected,text);
+  }
+  for (const text of ['兑换足球两个，一共十个积分','兑换「足球」×2 总共 １０ 分','兑换两个足球每个8分总共10分']) {
+    assert.equal((await local().chat(text,state,now)).kind,'clarify',text);
+  }
+  assert.deepEqual((await local().chat('兑换两个「足球总」共10分',state,now)).action,
+    {type:'reward.redeem',payload:{rewardName:'足球总',quantity:2,expectedPoints:10}});
+});
+
+test('a model cannot turn part of a quoted total into a new gift',async()=>{
+  const state=M.apply(seed(),{id:'ball',type:'reward.save',reward:{name:'足球',points:8}},now);
+  for (const totalPoints of [10,16]) {
+    const service=tools([['draft_direct_redemption',{rewardName:'足球总',quantity:2,totalPoints}],['read_balance',{after:[0]}]]);
+    const result=await service.chat('兑换两个足球总共'+totalPoints+'分，然后查余额',state,now);
+    assert.equal(result.source,'model');
+    if (totalPoints===10) {
+      assert.equal(result.kind,'clarify');
+      assert.match(result.question,/16 分/);
+    } else {
+      assert.deepEqual(result.steps[0].action.payload,{rewardId:'reward-ball',quantity:2,expectedPoints:16});
+    }
+  }
+});
+
 test('catalog quantities in purchase notation override a model-created gift name',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
   for (const mark of ['×2','＊２','（两辆）','(2辆)',' x 2']) {
