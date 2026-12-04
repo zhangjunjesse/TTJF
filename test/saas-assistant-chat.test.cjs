@@ -1136,6 +1136,8 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
 const redemptionInquiries = {
+  'share-inquiry': '我想兑换玩具车，两个分给弟弟和妹妹，够吗？',
+  'price-inquiry': '我想兑换玩具车，两辆要几分？',
   'quoted-question-inquiry': '我能兑换「玩具车」×2吗？',
   'subject-inquiry': '玩具车我能换两辆吗？',
   'repeated-inquiry': '我想兑换玩具车，换两辆够吗？',
@@ -1177,7 +1179,7 @@ for (const scenario of ['unclear-count', 'catalog', 'literal-names', 'new-gift-c
     if (scenario === 'unclear-count') {
       await apply({type:'reward.save',id:'car',reward:{name:'玩具车',points:7}});
       const before=await apply({type:'reward.save',id:'milk',reward:{name:'牛奶',points:7}});
-      for (const text of ['我想兑换玩具车，还要两次打卡才够吗？','我想兑换牛奶，两箱能换吗？']) {
+      for (const text of ['我想兑换玩具车，还要两次打卡才够吗？','我想兑换牛奶，两箱能换吗？','我想兑换玩具车，买两瓶能量饮料后还够吗？']) {
         await say('玩具车能换两辆吗？');
         const inquiry=await say(text);
         const application=await say('申请');

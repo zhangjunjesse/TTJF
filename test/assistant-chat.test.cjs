@@ -730,6 +730,31 @@ for (const [name,questions] of [
   });
 }
 
+for (const [question,quantity] of [
+  ['买两瓶能量饮料后还够吗？',0],['买两个不倒翁后还够吗？',0],['两分钟能换吗？',0],['两个分类够吗？',0],
+  ['两个分给弟弟和妹妹，够吗？',2],['两辆要几分？',2],['两辆还够吗？',2],['两辆现在能换吗？',2],
+  ['我有14分，够换两辆吗？',2],['两个积分够吗？',1]
+]) {
+  test('gift count ownership and application: '+question,async()=>{
+    const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
+    for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:quantity===1?2:1}]])]) {
+      const text='我想兑换玩具车，'+question;
+      const result=await service.chat(text,state,now);
+      const next=await service.chat('申请',state,now,{messages:[{role:'user',text},{role:'assistant',result,text:result.answer||result.question}]});
+      if (!quantity) {
+        assert.equal(result.kind,'clarify',text);
+        assert.equal(next.kind,'clarify',text);
+      } else {
+        assert.equal(result.kind,'answer',text);
+        const [row]=result.data.rows;
+        assert.equal(row.totalPoints??row.points,7*quantity,text);
+        assert.equal(next.action.type,'redemption.request');
+        assert.equal(next.action.payload.quantity??1,quantity,text);
+      }
+    }
+  });
+}
+
 test('gift inquiries distinguish a requested count from points and unrelated quantities',async()=>{
   const state=M.apply(seed(),{id:'car',type:'reward.save',reward:{name:'玩具车',points:7}},now);
   for (const service of [local(),tools([['read_rewards',{rewardId:'reward-car',quantity:1}]])]) {
