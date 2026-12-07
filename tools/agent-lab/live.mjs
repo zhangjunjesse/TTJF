@@ -103,6 +103,7 @@ await Q.execute(async()=>{
       const pending=balances.find(s=>s.deferred);
       assert.deepEqual(pending.after.slice().sort(),actions.map(s=>rows.indexOf(s)));
       assert.equal(pending.data,undefined);
+      await page.waitForFunction(()=>document.querySelector('.assistant-message-current')?.innerText.includes('加分前'),{timeout:4000});
       await page.waitForFunction(()=>document.querySelectorAll('.assistant-message-current .assistant-draft-pending').length===2,{timeout:4000});
     }else if(scenario==='short-composite'){
       assert.equal(draft,undefined);

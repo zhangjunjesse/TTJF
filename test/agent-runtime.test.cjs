@@ -224,6 +224,10 @@ test('the model can request both balance snapshots before preparing multiple awa
   assert.deepEqual(result.steps[2].after,[0,1]);
   assert.equal(result.steps[2].data,undefined);
   assert.equal(result.steps[3].data.available,11);
+  assert.match(result.steps[3].answer,/加分前/);
+  assert.match(result.steps[2].answer,/全部.*确认/);
+  const partial=replay([plan],[award('阅读'),['draft_award',{name:'运动',amountSource:'uncertain'}]]);
+  await assert.rejects(partial.service.chat('两项都加完再查',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
   assert.ok(!names(requests[1]).includes('read_balance'));
   await assert.rejects(replay([plan],[['read_balance',{}]]).service.chat('先查再加',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
   await assert.rejects(replay([plan],[['draft_rule',{name:'运动',points:6}]]).service.chat('先查再加',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
