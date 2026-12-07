@@ -220,6 +220,8 @@ test('a missing gift can be left unspecified without fabricating a price or an i
   const plan=['load_skill',{skills:['gifts'],giftPurpose:'submit_for_approval'}];
   const {service,requests}=replay([plan],[['inspect_gift_name',{name:''}]]);
   const result=await service.chat('给我申请两件，名字我还没说',giftFamily(23),now);
+  assert.deepEqual(names(requests[1]),['inspect_gift_name']);
+  await assert.rejects(replay([plan],[football],[applyGift]).service.chat('申请两件，名字还没说',giftFamily(23),now),/ASSISTANT_UNAVAILABLE/);
   assert.equal(result.kind,'clarify');
   assert.match(result.question,/礼品.*名称/);
   assert.equal(result.action,undefined);
@@ -303,7 +305,7 @@ test('a planned order needs a matching quote and both drafts, even if the quote 
 test('a named gift plan distinguishes a price check, an application and immediate spending',async()=>{
   for(const [purpose,next,type] of [['quote_only',null,null],['submit_for_approval','prepare_request','redemption.request'],
     ['direct','prepare_direct','reward.redeem']]) {
-    const plan=['load_skill',{skills:['gifts'],giftPurpose:purpose}];
+    const plan=['load_skill',{skills:['gifts'],giftPurpose:purpose,subject:'足球'}];
     const quote=['quote',{...football[1],purpose}];
     const {service,requests}=replay([plan],[quote],...(next?[[[next,{}]]]:[]));
     const result=await service.chat('两个足球',giftFamily(23),now);
