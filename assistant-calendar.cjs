@@ -64,7 +64,7 @@ function priorCalendar(state,options) {
 }
 const priorTask=(state,options)=>priorCalendar(state,options)?.task;
 
-function staleEditConflict(current,edit,snapshots,normalize,state,now) {
+function staleEditConflict(current,edit,proposed,snapshots,normalize,state,now) {
   const keys=Object.keys(edit);
   if (keys.length>1 && !keys.every(key=>key==='date' || key==='time')) return true;
   return snapshots.some(task=>{
@@ -73,7 +73,7 @@ function staleEditConflict(current,edit,snapshots,normalize,state,now) {
     const old=normalize({type:'task.save',payload:{task:comparable}},state,now);
     if (old.kind!=='action') return true;
     const values={...old.action.payload.task,date};
-    return keys.some(key=>edit[key]!==current[key] && edit[key]===values[key]);
+    return editableFields.some(key=>proposed[key]!==current[key] && proposed[key]===values[key]);
   });
 }
 
@@ -99,8 +99,7 @@ function existingProposal(original,patch,base,state,options,normalize,now,move=f
   Object.assign(task,edit);
   const result=proposal(task,state,options,normalize,now,{original,base:base??'saved',edit});
   if (!stale.length || result.kind!=='action') return result;
-  const normalized=Object.fromEntries(Object.keys(patch).map(key=>[key,result.action.payload.task[key]]));
-  return staleEditConflict(original,normalized,stale,normalize,state,now)
+  return staleEditConflict(original,patch,result.action.payload.task,stale,normalize,state,now)
     ?clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。'):result;
 }
 function reminderEdit({id,base,...patch},state,options,normalize,now) {
