@@ -329,7 +329,10 @@ test('general chat is independent of the page behind it, while selected forms re
     return JSON.parse(requests[0].messages.find(m=>m.role==='user').content).context;
   };
   for(const form of ['', 'assistant']) {
-    assert.deepEqual(await sent({form,view:'points'}),await sent({form,view:'rewards'}));
+    const context=await sent({form,view:'points'});
+    assert.deepEqual(context,await sent({form,view:'rewards'}));
+    assert.deepEqual(context.giftCatalog,{currency:'积分',lookup:'load_skill',skill:'gifts'});
+    assert.deepEqual(context.rewards,[]);
   }
   const selected=await sent({view:'reminders',form:'task',targetId:'task-swim',selectedDate:'2026-12-05'});
   assert.equal(selected.tasks[0].id,'task-swim');
