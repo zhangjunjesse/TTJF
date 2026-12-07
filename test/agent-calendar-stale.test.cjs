@@ -70,12 +70,18 @@ test('a stale calendar draft cannot overwrite a second parent’s schedule or no
 test('an open task form cannot promote stale fields into a newly confirmed reminder',async t=>{
   const {f,owner,id,pending,ask,ledger,before}=await concurrentCalendar(t);
   const context={view:'reminders',form:'task',targetId:id};
-  const args={id,time:'11:00',note:'带泳镜'};
-  const conflict=await ask('把这条游泳改到上午十一点',args,'draft_reminder',context);
-  assert.equal(conflict.messages.at(-1).result.kind,'clarify');
-  assert.equal(conflict.draft.turnId,pending.draft.turnId);
-  assert.equal(conflict.draft.stale,true);
-  assert.deepEqual(await ledger(),before);
+  for (const patch of [
+    {time:'11:00',note:'带泳镜'},
+    {time:'11:00',note:'带泳镜 '},
+    {time:'11:00',note:'带泳镜。'},
+    {note:'　带泳镜\t'}
+  ]) {
+    const conflict=await ask('把这条游泳改到上午十一点',{id,...patch},'draft_reminder',context);
+    assert.equal(conflict.messages.at(-1).result.kind,'clarify',JSON.stringify(patch));
+    assert.equal(conflict.draft.turnId,pending.draft.turnId);
+    assert.equal(conflict.draft.stale,true);
+    assert.deepEqual(await ledger(),before);
+  }
   const {draft}=await ask('只改时间到十一点',{id,time:'11:00'},'draft_reminder',context);
   assert.deepEqual(await ledger(),before);
   const task=draft.result.action.payload.task;

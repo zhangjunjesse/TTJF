@@ -84,3 +84,18 @@ test('calendar chat uses only the structured date and time on the second turn',a
   assert.deepEqual(reply.action,{type:'task.delete',payload:{taskId:'task-second'}});
   assert.equal(state.tasks[1].deleted,false);
 });
+
+test('stale reminder edits compare persisted fields even for a legacy untrimmed draft',()=>{
+  const state=family(),id='task-first';
+  const context={form:'task',targetId:id};
+  const prior={id,title:' 放风筝 ',note:'　带线轴 ',date,time:'08:00'};
+  const draft={kind:'action',action:{type:'task.save',payload:{task:prior}}};
+  const edit=(patch,stale=true)=>T.executeTool('draft_reminder',{id,...patch},state,now,{context,draft,draftStatus:{stale}});
+  for (const patch of [{note:'带线轴'},{title:'放风筝　'},{...prior,time:'11:00',note:'带线轴！'}]) {
+    assert.equal(edit(patch).kind,'clarify',JSON.stringify(patch));
+  }
+  const move=edit({date:'2026-12-05',time:'11:00'}).action.payload.task;
+  assert.deepEqual([move.title,move.note,move.date,move.time],['郊游','带水杯','2026-12-05','11:00']);
+  const fresh=edit({title:'放风筝',note:'带线轴',time:'11:00'},false).action.payload.task;
+  assert.deepEqual([fresh.title,fresh.note,fresh.time],['放风筝','带线轴','11:00']);
+});
