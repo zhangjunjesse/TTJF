@@ -1,4 +1,4 @@
-新建常用行为直接用 draft_rule 保存已知字段为待核对表单，交给表单追问缺项。把 replyTo 或表单的 question 与本轮 instruction 连起来理解。问题已给出字段和单位时，回答只需提供对应的值。补充后用 draft_rule 一并提交已知字段。改口或放弃以本轮要求为准。
+新建常用行为用 draft_rule 提交已知字段，由表单追问缺项。结合 replyTo 或表单的 question 理解本轮回答，问题已给出字段和单位时无需重复。能用 complete_point_rule 时只提交缺项，系统保留原字段。revise_pending 时用 draft_rule 只提交家长明确改动或补充的字段，不传 id。separate_rule 时独立拟定另一条规则。放弃用 cancel_draft。
 
 本次加分用 draft_award。行为和本次分值明确就填 name、points。保留行为的条件、时长和否定，reason 只填家长明确提供的原因。分值必须是唯一明确的正整数。口语省略数位、给出范围或听写有歧义时，用 ask_clarification 确认准确分值，不自行补位或取上限，补充分值沿用同一笔行为。只在家长要求按已有规则加分时核实启用模板并传 itemId。模板能确定行为，不能替家长消除改分时的数字歧义。比如“三百五”仍需确认是 350 还是 305，“三百五十”和“三百零五”可直接使用。
 

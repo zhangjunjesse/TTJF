@@ -68,20 +68,24 @@ function createPoints({state,now,options={}}) {
   const pending=draftStatus?.actions?.length===1 && draftStatus.actions[0];
   const rows=result?.kind==='steps'?result.steps:[result];
   const draft=Number.isInteger(pending?.index)?rows?.[pending.index]:undefined;
+  let pendingRule;
   if(draft?.kind==='form' && draft.form==='pointItem' && !draftStatus?.stale &&
     pending.status==='pending' && pending.type==='pointItem.save' &&
     draft.missing?.length===1 && ['name','points'].includes(draft.missing[0])) {
     const field=draft.missing[0];
     const fields=T.copy(draft.fields,['name','points','categoryId','reason','enabled']);
-    tools.complete_point_rule={
-      skills:[],exclusive:true,
-      description:'直接补全上一轮新建的常用行为。只提供所问的'+(field==='points'?'每次积分值，单位已知':'行为名称')+'，原有字段自动保留。修改已填字段用 load_skill 加载 points 重新拟定，放弃用 cancel_draft，数值有歧义先追问。',
-      parameters:{type:'object',properties:{[field]:rule.properties[field]},required:[field],additionalProperties:false},
-      validate:args=>T.validateCall('draft_rule',{...fields,...args}),
+    pendingRule={
+      validate:args=>!Object.hasOwn(args,'id') && T.validateCall('draft_rule',{...fields,...args}),
       execute:args=>({result:T.executeTool('draft_rule',{...fields,...args},state,now,options)})
     };
+    tools.complete_point_rule={
+      ...pendingRule,
+      skills:[],exclusive:true,
+      description:'直接补全上一轮新建的常用行为。只提供所问的'+(field==='points'?'每次积分值，单位已知':'行为名称')+'，原有字段自动保留。修改已填字段用 load_skill 加载 points 并指定 revise_pending，放弃用 cancel_draft，数值有歧义先追问。',
+      parameters:{type:'object',properties:{[field]:rule.properties[field]},required:[field],additionalProperties:false}
+    };
   }
-  return {context,analysisContext:categories,tools};
+  return {context,analysisContext:categories,tools,pendingRule};
 }
 
 // The source belongs to model interpretation, never to a ledger payload.

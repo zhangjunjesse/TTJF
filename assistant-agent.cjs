@@ -39,6 +39,7 @@ const analysisTools=new Set([...reports,'inspect_point_summary','inspect_point_c
 function serviceTools(input) {
   const {state,now,options}=input;
   const points=createPoints(input),calendar=createCalendar(input),gifts=createGifts(input);
+  const pendingRule=options.context.scope!=='pointItemCreate' && points.pendingRule;
   const context={points:points.context,analysis:points.analysisContext,calendar:calendar.context,gifts:gifts.context};
   const loaded=new Set();
   const plan={};
@@ -60,6 +61,13 @@ function serviceTools(input) {
       add(name,{...isolated,execute:args=>({result:T.executeTool(name,args,state,now,options)})},['points']);
       continue;
     }
+    if(name==='draft_rule' && pendingRule) {
+      const revising=()=>plan.ruleOperation==='revise_pending';
+      add(name,{...def,enabled:()=>Boolean(plan.ruleOperation),
+        validate:args=>revising()?pendingRule.validate(args):T.validateCall(name,args),
+        execute:args=>revising()?pendingRule.execute(args):{result:T.executeTool(name,args,state,now,options)}},['points']);
+      continue;
+    }
     add(name,{...def,execute:args=>gifts.guardLegacy(name,args)??{result:T.executeTool(name,args,state,now,options)}},owners.has(name)?[owners.get(name)]:[]);
   }
   for(const [domain,skills] of [[points,['points','analysis']],[gifts,['gifts']],[calendar,['calendar']]]) {
@@ -73,10 +81,12 @@ function serviceTools(input) {
       minItems:1,maxItems:allowedSkills.length,uniqueItems:true},
       ...(allowedSkills.includes('gifts')?{...gifts.orderFields,subject:{type:'string',minLength:1,maxLength:120,
         description:'填写家长提到的物品或行为名称，去掉件数和价格。即使不确定它是否为礼品，也先传入候选名称核对本家目录。'}}:{}),
+      ...(pendingRule?{ruleOperation:{type:'string',enum:['revise_pending','separate_rule'],
+        description:'仅在加载 points 且家长明确改动已填字段时选 revise_pending，另建或编辑其他规则选 separate_rule。只回答缺项时直接用 complete_point_rule。'}}:{}),
       calendarOperation:{type:'string',enum:['move','cancel'],description:'只办理已有日程改期或取消时选择，连同 calendar 加载。'},
       balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
-    execute:({skills,synthesis:requested,calendarOperation,balance,subject,giftPurpose,withReminder})=>{
+    execute:({skills,synthesis:requested,calendarOperation,ruleOperation,balance,subject,giftPurpose,withReminder})=>{
       if(skills.some(key=>loaded.has(key))) fail();
       if(giftPurpose || withReminder) {
         const calendar=skills.includes('calendar');
@@ -87,6 +97,10 @@ function serviceTools(input) {
       }
       if(calendarOperation && (skills.length!==1 || skills[0]!=='calendar' || loaded.size)) fail();
       if(balance && (skills.length!==1 || skills[0]!=='points' || loaded.size || form==='pointItemCreate')) fail();
+      if(ruleOperation) {
+        if(!skills.includes('points') || balance || giftPurpose) fail();
+        plan.ruleOperation=ruleOperation;
+      }
       if(calendarOperation) plan.calendarOperation=calendarOperation;
       if(balance) plan.balance=balance;
       if(requested && (skills.length!==1 || skills[0]!=='analysis')) fail();
@@ -124,6 +138,7 @@ function serviceTools(input) {
     if(calendar.awaitingSelection()) return ['draft_calendar_item','ask_clarification','read_balance','read_tasks'];
     return Array.from(all).filter(([name,def])=>{
       if (name==='load_skill') return loaded.size<allowedSkills.length;
+      if (name==='complete_point_rule' && plan.ruleOperation) return false;
       if (form==='pointItemCreate' && !['draft_rule','ask_clarification','respond_conversation'].includes(name)) return false;
       if (def.skills.length && !def.skills.some(key=>loaded.has(key))) return false;
       return !def.enabled || def.enabled();
