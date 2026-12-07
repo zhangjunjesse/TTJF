@@ -43,7 +43,7 @@ test('a failed quote never publishes its companion draft or charges the family',
   const state=records(7,4),before=structuredClone(state);
   const {service}=replay([load('gifts','calendar')],[
     ['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}],
-    ['quote',{name:'找不到的礼品',quantity:2,purpose:'request_if_eligible'}]]);
+    ['quote',{name:'找不到的礼品',quantity:2,purpose:'submit_for_approval'}]]);
   const result=await service.chat('够换才申请和提醒',state,now);
   assert.equal(result.kind,'clarify');
   assert.deepEqual(state,before);
@@ -90,7 +90,7 @@ test('a verified gift can share a batch with an independent reminder and retain 
   const state=records(14,9);
   state.settings.preferredReward='ball';
   state.rewards=[{id:'ball',name:'足球',points:8,enabled:true,category:'daily',icon:'pencil'}];
-  const quote=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+  const quote=['quote',{name:'足球',quantity:2,purpose:'submit_for_approval'}];
   const reminder=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
   const prepare=['prepare_request',{afterBalance:true}];
   for(const batch of [[reminder,prepare],[prepare,reminder]]) {
@@ -212,12 +212,12 @@ test('equivalent balance dependencies in different orders only produce one snaps
   assert.deepEqual(result.steps[2].after,[1,0]);
 });
 
-const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+const football=['quote',{name:'足球',quantity:2,purpose:'submit_for_approval'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
-const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'submit_for_approval',withReminder:true}];
 test('a missing gift can be left unspecified without fabricating a price or an item',async()=>{
-  const plan=['load_skill',{skills:['gifts'],giftPurpose:'request_if_eligible'}];
+  const plan=['load_skill',{skills:['gifts'],giftPurpose:'submit_for_approval'}];
   const {service,requests}=replay([plan],[['inspect_gift_name',{name:''}]]);
   const result=await service.chat('给我申请两件，名字我还没说',giftFamily(23),now);
   assert.equal(result.kind,'clarify');
@@ -267,12 +267,12 @@ test('a gift with a new reminder never needs existing calendar details or instru
   assert.doesNotMatch(JSON.stringify(calendar),/游泳|task-swim|read_tasks|draft_calendar_change/);
 });
 test('a calendar companion is accounted for even when an ineligible quote stops the plan',async()=>{
-  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible'}];
+  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'submit_for_approval'}];
   const result=await replay([plan],[football]).service.chat('申请两个足球并提醒',giftFamily(10),now);
   assert.match(result.answer,/还差 6 分.*提醒.*未创建/);
 });
 test('a calendar companion can be specified at quote or confirmation without letting the gift finish alone',async()=>{
-  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible'}];
+  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'submit_for_approval'}];
   for(const quote of [football,['quote',{...football[1],withReminder:true}]]) {
     const result=await replay([plan],[quote],[applyGift,pickup]).service.chat('申请并提醒',giftFamily(23),now);
     assert.deepEqual(result.steps.map(s=>s.action.type),['redemption.request','task.save']);
@@ -301,7 +301,7 @@ test('a planned order needs a matching quote and both drafts, even if the quote 
   assert.deepEqual(state,before);
 });
 test('a named gift plan distinguishes a price check, an application and immediate spending',async()=>{
-  for(const [purpose,next,type] of [['quote_only',null,null],['request_if_eligible','prepare_request','redemption.request'],
+  for(const [purpose,next,type] of [['quote_only',null,null],['submit_for_approval','prepare_request','redemption.request'],
     ['direct','prepare_direct','reward.redeem']]) {
     const plan=['load_skill',{skills:['gifts'],giftPurpose:purpose}];
     const quote=['quote',{...football[1],purpose}];

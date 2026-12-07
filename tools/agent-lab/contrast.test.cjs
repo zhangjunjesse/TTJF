@@ -25,7 +25,7 @@ test('contrast is a separate set of twelve new first turns',()=>{
 const load=(...skills)=>['load_skill',{skills}];
 const award=(name,points)=>['draft_award',{name,points,amountSource:'explicit'}];
 const price=(name,quantity,purpose='quote_only',extra)=>['quote',{name,quantity,purpose,...extra}];
-const request=(name,n,extra)=>price(name,n,'request_if_eligible',extra);
+const request=(name,n,extra)=>price(name,n,'submit_for_approval',extra);
 const prepare=['prepare_request',{}];
 const reminder=(title,time)=>['draft_reminder',{title,time,date:'2026-12-05'}];
 const scripts=[

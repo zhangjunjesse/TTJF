@@ -30,7 +30,7 @@ const {run,settings}=require('./holdout.cjs');
 const cases=require('./holdout-cases.cjs');
 const load=(...skills)=>['load_skill',{skills}];
 const quote=(name,quantity,purpose,extra)=>['quote',{name,quantity,purpose,...extra}];
-const outage=[load('gifts','calendar'),[quote('风筝',1,'request_if_eligible'),
+const outage=[load('gifts','calendar'),[quote('风筝',1,'submit_for_approval'),
   ['draft_reminder',{title:'带水壶',date:'2026-12-05',time:'07:00'}]]];
 for(const [id,steps] of [
   ['calendar-01',[load('calendar'),['find_calendar_tasks',{title:'排练',sourceDate:'2026-12-05',operation:'cancel'}],
@@ -38,7 +38,7 @@ for(const [id,steps] of [
   ['time-01',[load('calendar'),['draft_reminder',{title:'换床单',date:'2026-12-05',time:''}]]],
   ['price-01',[load('gifts'),quote('风筝',2,'direct',{statedTotal:14})]],
   ['quantity-02',[load('gifts'),quote('风筝',2,'direct'),['prepare_direct',{}]]],
-  ['balance-01',[load('gifts'),quote('风筝',3,'request_if_eligible')]],
+  ['balance-01',[load('gifts'),quote('风筝',3,'submit_for_approval')]],
   ['retry-01',[...outage,...outage,['prepare_request',{}]]]
 ]) test(id+' through isolated SaaS with scripted provider', async t=>{
   const report=await run(cases.find(r=>r.id===id),settings(),()=>{

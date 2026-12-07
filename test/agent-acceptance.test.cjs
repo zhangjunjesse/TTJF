@@ -52,7 +52,7 @@ const load = skill => call('load_skill',{skills:[skill]});
 const gifts = load('gifts');
 const quote = (purpose='quote_only',extra={}) => call('quote',{name:'足球',quantity:2,purpose,...extra});
 const direct = [gifts,quote('direct'),call('prepare_direct')];
-const request = [gifts,quote('request_if_eligible'),call('prepare_request')];
+const request = [gifts,quote('submit_for_approval'),call('prepare_request')];
 const after = {afterBalance:true};
 const award = [load('points'),[call('draft_award',{amountSource:'explicit',name:'整理书桌',points:3}),call('read_balance',{after:[0]})]];
 
@@ -192,7 +192,7 @@ test('retry-debit',async t=>{
 
 test('pending-balance',async t=>{
   const a = await fixture(t,'pending-balance');
-  const result = await a.say(0,[gifts,quote('request_if_eligible'),call('prepare_request',after)]);
+  const result = await a.say(0,[gifts,quote('submit_for_approval'),call('prepare_request',after)]);
   assert.equal(result.steps[1].deferred,true);
   const state = await a.commit(await a.command());
   assert.deepEqual(state.requests.map(r=>[r.status,r.quantity]),[['pending',2]]);
@@ -316,9 +316,9 @@ test('duplicate-name',async t=>{
     state.rewards.push({...state.rewards[0],id:'premium',points:10});
     return state;
   });
-  const first = await a.say(0,[gifts,quote('request_if_eligible',{quantity:1})]);
+  const first = await a.say(0,[gifts,quote('submit_for_approval',{quantity:1})]);
   assert.match(first.question,/8 分.*10 分/);
-  const next = await a.say(1,[gifts,quote('request_if_eligible',{quantity:1,unitPoints:10}),call('prepare_request')]);
+  const next = await a.say(1,[gifts,quote('submit_for_approval',{quantity:1,unitPoints:10}),call('prepare_request')]);
   assert.equal(next.action.type,'redemption.request');
   assert.deepEqual(next.action.payload,{rewardId:'premium',quantity:1});
 });

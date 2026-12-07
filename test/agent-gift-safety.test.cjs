@@ -69,7 +69,7 @@ function proposal(state,purpose,name='足球',quantity=2) {
 
 test('pending balance and receipt-based approval resolve against separate confirmed states',async()=>{
   const state=fundedFamily();
-  const card=await proposal(state,'request_if_eligible');
+  const card=await proposal(state,'submit_for_approval');
   assert.equal(card.steps[1].deferred,true);
   assert.deepEqual(card.steps[1].after,[0]);
   const saved=commit(state,card,'first');
@@ -85,13 +85,13 @@ test('pending balance and receipt-based approval resolve against separate confir
   assert.equal(balance(approval,approved),7);
   assert.equal(approved.requests[0].redemptionId,approved.redemptions[0].id);
   assert.equal(approved.requests[0].status,'approved');
-  const replaced=commit(saved,await proposal(saved,'request_if_eligible','书',1),'other');
+  const replaced=commit(saved,await proposal(saved,'submit_for_approval','书',1),'other');
   assert.equal((await approve(replaced)).kind,'clarify');
 });
 
 test('revision preserves mode and deferred balance, repeated confirmation cannot debit twice',async()=>{
   const state=fundedFamily();
-  for (const purpose of ['direct','request_if_eligible']) {
+  for (const purpose of ['direct','submit_for_approval']) {
     const card=await proposal(state,purpose);
     const options=context(card,'pending');
     const revise=quantity=>replay(['revise_quantity',{quantity}]).chat('改成'+quantity+'个',state,now,options);

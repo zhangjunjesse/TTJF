@@ -24,7 +24,7 @@ function liveSettings() {
 function scripted(scenario) {
   const reminder = ['draft_reminder',{title:'带水杯',date:scenario==='invalidDate' ? '2026-02-30' : '2026-12-05',
     time:scenario==='invalidTime' ? '25:00' : '15:00'}];
-  const quote = ['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+  const quote = ['quote',{name:'足球',quantity:2,purpose:'submit_for_approval'}];
   const prepare = ['prepare_request',{}];
   const earlyReminder = scenario==='parallelQuote' || scenario==='failedAfterQuote';
   const replies = Array.isArray(scenario) ? scenario.slice() : [

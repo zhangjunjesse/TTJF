@@ -46,7 +46,7 @@ test('quotes check quantity, available points, date and family before offering a
   const state=family();
   const read=args=>turn(state)('quote',{...quote,...args}).result;
   assert.match(read({}).answer,/每件 8 分，共 16 分。当前可用 23 分。够换/);
-  assert.match(read({quantity:3,purpose:'request_if_eligible'}).answer,/共 24 分.*还差 1 分/);
+  assert.match(read({quantity:3,purpose:'submit_for_approval'}).answer,/共 24 分.*还差 1 分/);
   assert.match(read({name:'蛋糕',quantity:1}).answer,/积分足够.*周五.*周末/);
   assert.match(read({purpose:'direct',unitPoints:5}).question,/5 分.*8 分.*16 分/);
   assert.match(read({purpose:'direct',statedTotal:10}).question,/10 分.*16 分/);
@@ -57,9 +57,9 @@ test('quotes check quantity, available points, date and family before offering a
 test('choose a specific price among duplicate names, never a default candidate',()=>{
   const state=family();
   state.rewards.push({...state.rewards[0],id:'premium',points:10});
-  const {result}=turn(state)('quote',{...quote,quantity:1,purpose:'request_if_eligible'});
+  const {result}=turn(state)('quote',{...quote,quantity:1,purpose:'submit_for_approval'});
   assert.match(result.question,/8 分.*10 分/);
-  const card=proposal(state,'request_if_eligible',{quantity:1,unitPoints:10});
+  const card=proposal(state,'submit_for_approval',{quantity:1,unitPoints:10});
   assert.deepEqual(card.action.payload,{rewardId:'premium',quantity:1});
   state.rewards.push({...state.rewards.at(-1),id:'other'});
   assert.equal(turn(state)('quote',{...quote,unitPoints:10}).result.kind,'clarify');
@@ -68,7 +68,7 @@ test('choose a specific price among duplicate names, never a default candidate',
 test('approval quotes original and current total, direct debit rejects a stale price',()=>{
   const state=family();
   const direct=proposal(state);
-  const saved=commit(state,proposal(state,'request_if_eligible'),'request');
+  const saved=commit(state,proposal(state,'submit_for_approval'),'request');
   saved.rewards[0].points=9;
   assert.throws(()=>commit(saved,direct,'stale'),/价格已变化/);
   assert.equal(M.totals(saved).available,23);
@@ -82,13 +82,13 @@ test('approval quotes original and current total, direct debit rejects a stale p
 
 test('replacement warns before confirmation, cancellation targets the actual pending record',()=>{
   const state=family();
-  const saved=commit(state,proposal(state,'request_if_eligible',{name:'书',quantity:1}),'book');
-  const draft=proposal(saved,'request_if_eligible');
+  const saved=commit(state,proposal(state,'submit_for_approval',{name:'书',quantity:1}),'book');
+  const draft=proposal(saved,'submit_for_approval');
   assert.match(draft.summary,/提交后会取消.*书/);
   assert.equal(saved.requests[0].status,'pending');
   const replaced=commit(saved,draft,'ball');
   assert.deepEqual(replaced.requests.map(row=>row.status),['cancelled','pending']);
-  assert.match(proposal(replaced,'request_if_eligible').summary,/沿用原记录/);
+  assert.match(proposal(replaced,'submit_for_approval').summary,/沿用原记录/);
   const cancel=turn(replaced)('inspect_request',{name:'足球',operation:'cancel'}).result;
   assert.match(cancel.summary,/足球 × 2/);
   assert.equal(cancel.action.payload.requestId,replaced.requests[1].id);
@@ -113,7 +113,7 @@ test('new named direct gift requires a confirmed integral unit price',()=>{
 test('legacy request and direct cards preserve selected IDs and coexist with other operations',()=>{
   const state=family();
   state.rewards.push({...state.rewards[0],id:'premium',points:10});
-  const saved=commit(state,proposal(state,'request_if_eligible',{name:'书',quantity:1}),'book');
+  const saved=commit(state,proposal(state,'submit_for_approval',{name:'书',quantity:1}),'book');
   const {guardLegacy,nextTool}=createGifts({state:saved,now});
   assert.equal(guardLegacy('read_balance',{}),undefined);
   const apply=guardLegacy('draft_redemption_request',{rewardId:'premium'}).result;
@@ -132,7 +132,7 @@ test('legacy request and direct cards preserve selected IDs and coexist with oth
 
 test('legacy approval and cancellation check the selected receipt without arming a provider step',()=>{
   const state=family();
-  const draft=proposal(state,'request_if_eligible');
+  const draft=proposal(state,'submit_for_approval');
   const saved=commit(state,draft,'request');
   const [record]=saved.requests;
   saved.rewards[0].points=9;
