@@ -182,6 +182,46 @@ if (!live) {
     assert.equal(rows[1].data,undefined);
     assert.equal(rows[2].data.available,23);
   });
+  const savedClaim='已经帮你把常用行为保存成画画，每次两分。';
+  const correction=['draft_rule',{name:'画画',points:2}];
+  const revise=['load_skill',{skills:['points'],ruleOperation:'revise_pending'}];
+  async function editRule(t,response,plan=revise) {
+    const scenario=[[['load_skill',{skills:['points']}]],
+      [['draft_rule',{name:'阅读',categoryId:'study'}]],...(plan?[[plan]]:[]),response];
+    const {turn,post,read,ledger,before}=await fixture(t,scenario,'新建阅读的常用行为');
+    assert.equal(turn.status,200);
+    const {draft,generation}=await read();
+    const turnId=randomUUID();
+    const reply=await post('assistant/chat/turn',{generation,text:plan?'改成画画，每次两分':'2',turnId});
+    assert.deepEqual(await ledger(),before);
+    return {draft,turnId,reply,chat:await read()};
+  }
+  for(const [label,response] of [
+    ['split changes',[['draft_rule',{name:'画画'}],['draft_rule',{points:2}]]],
+    ['prose alone',{content:savedClaim,calls:[]}],
+    ['a conversation tool',[['respond_conversation',{message:savedClaim}]]],
+    ['mixed actions',[correction,['draft_award',{name:'画画',points:2,amountSource:'explicit'}]]]
+  ]) test('a pending rule revision rejects '+label+' and retains the original draft',async t=>{
+    const {draft,turnId,reply,chat}=await editRule(t,response);
+    assert.equal(reply.status,503);
+    assert.deepEqual(chat.draft,draft);
+    assert.equal(chat.retryTurn.turnId,turnId);
+    assert.ok(!JSON.stringify(chat).includes(savedClaim));
+  });
+  test('a pending rule revision shows one confirmation without a premature success message',async t=>{
+    const {reply,chat}=await editRule(t,{calls:[correction],content:savedClaim});
+    assert.equal(reply.status,200);
+    assert.ok(!JSON.stringify(chat).includes(savedClaim));
+    assert.deepEqual(chat.draft.result.action.payload.item,{name:'画画',points:2,categoryId:'study'});
+    assert.equal(chat.draft.actions.length,1);
+    assert.equal(chat.draft.actions[0].status,'pending');
+  });
+  test('a pending rule completion cannot carry an unverified saved claim',async t=>{
+    const {reply,chat}=await editRule(t,{calls:[['complete_point_rule',{points:2}]],content:savedClaim},null);
+    assert.equal(reply.status,200);
+    assert.ok(!JSON.stringify(chat).includes(savedClaim));
+    assert.deepEqual(chat.draft.result.action.payload.item,{name:'阅读',points:2,categoryId:'study'});
+  });
   test('a generic rule rewrite cannot replace a pending form when filling one missing value',async t=>{
     const points=['load_skill',{skills:['points']}];
     const scenario=[[points],[['draft_rule',{name:'阅读',categoryId:'study'}]],
