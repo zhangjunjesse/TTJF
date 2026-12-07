@@ -98,7 +98,7 @@ function serviceTools(input) {
       if(calendarOperation && (skills.length!==1 || skills[0]!=='calendar' || loaded.size)) fail();
       if(balance && (skills.length!==1 || skills[0]!=='points' || loaded.size || form==='pointItemCreate')) fail();
       if(ruleOperation) {
-        if(!skills.includes('points') || balance || giftPurpose) fail();
+        if(skills.length!==1 || skills[0]!=='points' || loaded.size || balance) fail();
         plan.ruleOperation=ruleOperation;
       }
       if(calendarOperation) plan.calendarOperation=calendarOperation;
@@ -125,6 +125,7 @@ function serviceTools(input) {
     }
   },[]);
   function available() {
+    if(plan.ruleOperation) return ['inspect_point_categories','inspect_point_rules','draft_rule','ask_clarification'];
     if(plan.balance) return ['inspect_point_categories','inspect_point_rules','draft_award','ask_clarification'];
     if(plan.calendarOperation) return ['ask_clarification',...(calendar.awaitingSelection()?[]:['find_calendar_tasks']),
       ...(all.get('draft_calendar_item').enabled()?['draft_calendar_item']:[])];
@@ -138,7 +139,6 @@ function serviceTools(input) {
     if(calendar.awaitingSelection()) return ['draft_calendar_item','ask_clarification','read_balance','read_tasks'];
     return Array.from(all).filter(([name,def])=>{
       if (name==='load_skill') return loaded.size<allowedSkills.length;
-      if (name==='complete_point_rule' && plan.ruleOperation) return false;
       if (form==='pointItemCreate' && !['draft_rule','ask_clarification','respond_conversation'].includes(name)) return false;
       if (def.skills.length && !def.skills.some(key=>loaded.has(key))) return false;
       return !def.enabled || def.enabled();
@@ -169,6 +169,7 @@ function combine(rows,prose,names) {
 async function runAgent(input) {
   const {apiKey,endpoint,model,fetchImpl,readBounded,redact,signal,modelInput}=input;
   const {all,available,plan,nextGift,synthesizing}=serviceTools(input);
+  const requiresTools=()=>Object.keys(plan).length>0;
   const evidence=new Map();
   let summaryRead=false;
   let active,terminal=false,failed=false,observeBalance=false;
@@ -263,7 +264,8 @@ async function runAgent(input) {
     }
     observeBalance=calls.length===2 && calls.some(c=>c.function.name==='load_skill') &&
       calls.some(c=>c.function.name==='read_balance' && !JSON.parse(c.function.arguments).after);
-    if((plan.order || plan.balance || plan.calendarOperation) && !names.length) fail();
+    if(requiresTools() && !names.length) fail();
+    if(plan.ruleOperation==='revise_pending' && names.length!==1) fail();
     if(next) {
       const asking=names.length===1 && names[0]==='ask_clarification';
       if(!asking && names.filter(n=>n===next).length!==1) fail();
@@ -301,7 +303,7 @@ async function runAgent(input) {
       }
       if(plan.order) return {activeTools:[...active],toolChoice:'required',
         instructions:SYSTEM+'\n本轮已选办理方式为 '+plan.order.purpose+'。核价沿用此方式，如需改动先请家长确认。'};
-      if(plan.balance || plan.calendarOperation) return {activeTools:[...active],toolChoice:'required'};
+      if(requiresTools()) return {activeTools:[...active],toolChoice:'required'};
       return {activeTools:[...active]};
     },
     stopWhen:[stepCountIs(MAX_STEPS),()=>terminal||failed],
@@ -354,7 +356,7 @@ async function runAgent(input) {
     rows.push(T.executeTool('read_balance',{after},input.state,input.now,input.options));
   }
   // A declared operation reports progress through its checked cards and receipts.
-  const result=combine(rows,plan.balance || plan.order || plan.calendarOperation?'':last.text,toolNames);
+  const result=combine(rows,requiresTools() || toolNames.includes('complete_point_rule')?'':last.text,toolNames);
   if(evidence.size && result.scope==='conversation') return T.joinSteps([...evidence.values(),result]);
   if(!balance) return result;
   // Keep final-step dependencies relative to the same tool batch.

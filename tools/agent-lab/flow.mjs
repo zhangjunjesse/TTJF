@@ -9,7 +9,7 @@ import {settings,setup} from './shared-fixture.mjs';
 
 const [variant,scenario,file]=process.argv.slice(2);
 assert.ok(['agent','mock','product'].includes(variant) && ['approve','edit','direct'].includes(scenario) ||
-  variant==='product' && scenario==='rule-followup');
+  variant==='product' && ['rule-followup','rule-revision'].includes(scenario));
 const live=variant!=='mock';
 const config=live?settings(file):{model:'deepseek-flash',apiKey:'mock-only'};
 const evidence={variant,scenario,model:config.model,turns:[],checkpoints:[]};
@@ -102,6 +102,37 @@ await Q.execute(async()=>{
     const chat=await read(),message=chat.messages.at(-1);
     assert.equal(chat.draft,undefined);assert.equal(message.committed,true);
     return message.result;
+  }
+  if(scenario==='rule-revision'){
+    await Q.check('Revise one pending rule and save only after parental confirmation',async()=>{
+      await turn('新建一个阅读的常用行为，分类选学习');
+      const pending=(await read()).draft;
+      assert.equal(pending.actions.length,1);
+      const first=pending.result.steps?.[pending.actions[0].index]??pending.result;
+      assert.equal(first.fields.name,'阅读');
+      assert.equal(first.fields.categoryId,'study');
+      assert.deepEqual(first.missing,['points']);
+      const answer=await turn('改成画画，每次两分，分类不变');
+      assert.equal(answer.action?.type,'pointItem.save');
+      const {name,points,categoryId}=answer.action.payload.item;
+      assert.deepEqual([name,points,categoryId],['画画',2,'study']);
+      assert.equal((await page.$$(apply)).length,1);
+      await checkPoint('revision');
+      await Q.click(page,apply);
+      await page.waitForSelector(Q.save,{visible:true});
+      assert.deepEqual(await ledger(),initial);
+      await Q.click(page,Q.save);
+      await Q.B.verify(page,Q.PIN);
+      await committed();
+      const saved=await ledger();
+      assert.equal(saved.revision,initial.revision+1);
+      const added=saved.state.pointItems.filter(item=>!initial.state.pointItems.some(old=>old.id===item.id));
+      assert.deepEqual(added.map(item=>[item.name,item.points,item.categoryId]),[['画画',2,'study']]);
+      assert.deepEqual(saved.state.points,initial.state.points);
+      await checkPoint('saved');
+    });
+    assert.deepEqual(Q.report.pageErrors,[]);
+    return;
   }
   if(scenario==='rule-followup'){
     await Q.check('A bare number answers the question about points per occurrence',async()=>{
