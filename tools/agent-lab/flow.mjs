@@ -8,7 +8,8 @@ import {makeLabService} from './runtime.mjs';
 import {settings,setup} from './shared-fixture.mjs';
 
 const [variant,scenario,file]=process.argv.slice(2);
-assert.ok(['agent','mock','product'].includes(variant) && ['approve','edit','direct'].includes(scenario));
+assert.ok(['agent','mock','product'].includes(variant) && ['approve','edit','direct'].includes(scenario) ||
+  variant==='product' && scenario==='rule-followup');
 const live=variant!=='mock';
 const config=live?settings(file):{model:'deepseek-flash',apiKey:'mock-only'};
 const evidence={variant,scenario,model:config.model,turns:[],checkpoints:[]};
@@ -30,6 +31,7 @@ async function transport(url,options){
   const body=JSON.parse(options.body);
   assert.ok(new URL(url).origin==='https://api.deepseek.com' && body.model===config.model);
   assert.ok(body.messages.some(m=>m.role==='user' && JSON.parse(m.content).instruction===current.instruction));
+  if(scenario==='rule-followup') current.history=JSON.parse(body.messages.find(m=>m.role==='user').content).messages;
   const call={bytes:Buffer.byteLength(options.body)};
   current.calls.push(call);persist();
   let response;
@@ -100,6 +102,22 @@ await Q.execute(async()=>{
     const chat=await read(),message=chat.messages.at(-1);
     assert.equal(chat.draft,undefined);assert.equal(message.committed,true);
     return message.result;
+  }
+  if(scenario==='rule-followup'){
+    await Q.check('A bare number answers the question about points per occurrence',async()=>{
+      const question=await turn('新建一个阅读的常用行为');
+      assert.match(question.question??question.answer??'',/分/);
+      await checkPoint('question');
+      const answer=await turn('1');
+      await checkPoint('answer');
+      assert.equal(current.history.at(-1).text,question.question??question.answer);
+      assert.equal(answer.action?.type,'pointItem.save');
+      const {item}=answer.action.payload;
+      assert.deepEqual([item.name,item.points,item.id],['阅读',1,undefined]);
+      assert.equal((await page.$$(apply)).length,1);
+      assert.deepEqual(await ledger(),initial);
+    });
+    return;
   }
   if(scenario==='direct'){
     await Q.check('Correct a direct exchange without changing it into an application',async()=>{
