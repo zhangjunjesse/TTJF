@@ -111,3 +111,51 @@ test('a located task cannot switch the selected edit base during confirmation',(
   }
   assertEdit(tools.draft_calendar_item.execute({taskId:swim,...request}).result,swim,'saved',['time'],{date,time:'18:00'});
 });
+
+test('a pending edit base cannot turn into deletion of a saved task',()=>{
+  const state=family(), fresh=pending(state,swim);
+  const committed={...fresh,draftStatus:{actions:[{index:0,type:'task.save',status:'committed',savedTaskId:swim}]}};
+  for(const options of [fresh,pending(state,meeting),committed,
+      {...fresh,draftStatus:{...fresh.draftStatus,stale:true}},{context:fresh.context}]) {
+    const id=options.context.targetId;
+    const args={operation:'cancel',base:'pending'};
+    const direct=calendar(state,options).tools.draft_calendar_item.execute({taskId:id,...args}).result;
+    const legacy=call('draft_calendar_change',{title:state.tasks.find(task=>task.id===id).title,...args},state,options);
+    assert.equal(direct.kind,'clarify');
+    assert.equal(legacy.kind,'clarify');
+  }
+  for(const options of [fresh,committed]) {
+    assert.deepEqual(call('draft_calendar_change',{reference:'last',operation:'cancel',base:'saved'},state,options).action,
+      {type:'task.delete',payload:{taskId:swim}});
+  }
+});
+
+test('another lookup cannot release an earlier choice of operation or basis',()=>{
+  const state=family(), first=pending(state);
+  state.tasks[1].title='游泳课';
+  state.tasks[1].time='18:00';
+  const {result}=calendar(state,first).tools.find_calendar_tasks.execute({title:'游泳课',operation:'move',time:'19:00',base:'saved'});
+  assert.equal(result.choices.length,2);
+  for(const alternative of [{operation:'cancel'},{operation:'move',time:'19:00',base:'pending'}]) {
+    const tools=calendar(state,{...first,messages:[{role:'assistant',result}]}).tools;
+    // Narrow the original list without repeating a proposed change.
+    const found=tools.find_calendar_tasks.execute({title:'游泳课',sourceTime:'16:00'});
+    assert.equal(found.observation.total,1);
+    const card=tools.draft_calendar_item.execute({taskId:swim,...alternative}).result;
+    assert.equal(card.kind,'clarify');
+  }
+});
+
+test('explicitly returning to the saved schedule supersedes a different pending schedule in chat',()=>{
+  const state=family(), options=pending(state);
+  delete options.context;
+  const result=calendar(state,options).tools.draft_calendar_item.execute({taskId:swim,operation:'move',base:'saved',date}).result;
+  assertEdit(result,swim,'saved',['date'],{date,time:'16:00'});
+});
+
+test('a version alone never drafts a new reminder or an empty edit',()=>{
+  const state=family(), options=pending(state);
+  for(const args of [{base:'saved',id:swim},{base:'pending',id:swim},{base:'pending',title:'跑步',date}]) {
+    assert.equal(call('draft_reminder',args,state,options).kind,'clarify');
+  }
+});
