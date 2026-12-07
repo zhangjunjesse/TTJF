@@ -180,6 +180,29 @@ test('model: valid explicit entity IDs control candidates while missing IDs rema
   assert.equal(unknown.kind,'clarify'); assert.equal(unknown.source,'model'); assert.deepEqual(types(unknown),[]);
   assert.equal(JSON.stringify(state),before);
 });
+test('two edits of one saved rule cannot compete for confirmation, but distinct rules can',async()=>{
+  const state=seed(),before=structuredClone(state);
+  const rename=['draft_rule',{id:'point-reading',name:'晚间阅读'}];
+  const points=['draft_rule',{id:'point-reading',points:2}];
+  for(const other of [points,['draft_rule_delete',{itemId:'point-reading'}]]) {
+    await assert.rejects(tools([rename,other]).chat('晚间阅读，每次两分',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+  const separate=await tools([points,['draft_rule',{id:'point-focus',points:3}]]).chat('阅读改两分，专注改三分',state,now);
+  assert.deepEqual(separate.steps.map(row=>row.action.payload.item.id),['point-reading','point-focus']);
+  assert.deepEqual(state,before);
+});
+test('a saved rule edit may only report its pending card before confirmation',async()=>{
+  const state=seed(),before=structuredClone(state),content='已经保存，每次两分。';
+  const edit=['draft_rule',{id:'point-reading',points:2}];
+  const message={content,tool_calls:[{id:'edit',type:'function',function:{name:edit[0],arguments:JSON.stringify(edit[1])}}]};
+  const service=createAssistantService({apiKey:'test-key',chatEnabled:true,fetch:provider(message)});
+  const result=await service.chat('把阅读改成每次两分',state,now);
+  assert.equal(result.kind,'action');
+  assert.deepEqual(result.action.payload.item,edit[1]);
+  assert.ok(!JSON.stringify(result).includes(content));
+  await assert.rejects(tools([edit,['respond_conversation',{message:content}]]).chat('把阅读改成每次两分',state,now),/ASSISTANT_UNAVAILABLE/);
+  assert.deepEqual(state,before);
+});
 test('model: valid provider scores are not replaced by numbers parsed from the utterance',async()=>{
   const state=seed(),before=JSON.stringify(state),draft={kind:'action',action:{type:'pointItem.save',payload:{item:{name:'阅读',points:5}}}};
   for (const text of ['每天阅读20分钟','每天阅读3次','每天阅读奖励3.5分','每天阅读奖励-5分','改成8分']) {
