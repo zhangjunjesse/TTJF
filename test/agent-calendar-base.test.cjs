@@ -159,3 +159,14 @@ test('a version alone never drafts a new reminder or an empty edit',()=>{
     assert.equal(call('draft_reminder',args,state,options).kind,'clarify');
   }
 });
+
+test('stale edits cannot restore an old advance reminder through a change of task type',()=>{
+  const state=family(), current=state.tasks[0];
+  current.type='event';
+  current.remindDays=2;
+  const options={context:{form:'task',targetId:swim},draftStatus:{stale:true},
+    draft:{kind:'action',action:{type:'task.save',payload:{task:{id:swim,type:'event',remindDays:0}}}}};
+  const card=call('draft_reminder',{id:swim,base:'saved',type:'task'},state,options);
+  assert.equal(card.kind,'clarify');
+  assert.equal(state.tasks[0].remindDays,2);
+});
