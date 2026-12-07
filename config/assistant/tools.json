@@ -910,7 +910,7 @@
       "type": "function",
       "function": {
         "name": "cancel_draft",
-        "description": "取消当前助手待确认的草稿，保留已经保存的账本和历史记录。可与只读查询一起使用；与新建候选操作须分轮办理。",
+        "description": "家长要撤回待确认草稿且本轮没有替代操作时使用。可同时查询。家长要改用另一份内容时，直接用相应技能准备替代草稿。",
         "parameters": {
           "type": "object",
           "properties": {},

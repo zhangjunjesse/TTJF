@@ -40,6 +40,11 @@ function serviceTools(input) {
   const {state,now,options}=input;
   const points=createPoints(input),calendar=createCalendar(input),gifts=createGifts(input);
   const pendingRule=options.context.scope!=='pointItemCreate' && points.pendingRule;
+  const form=options.context.scope;
+  const allowedSkills=['points','pointItems','pointItemCreate'].includes(form)?['points']:Object.keys(catalog);
+  const actions=options.draftStatus?.actions;
+  const pendingCalendar=allowedSkills.includes('calendar') && actions?.length===1 &&
+    actions[0].type==='task.save' && actions[0].status==='pending';
   const context={points:points.context,analysis:points.analysisContext,calendar:calendar.context,gifts:gifts.context};
   const loaded=new Set();
   const plan={};
@@ -70,13 +75,12 @@ function serviceTools(input) {
         execute:args=>revising()?pendingRule.execute(args):{result:T.executeTool(name,args,state,now,options)}},['points']);
       continue;
     }
-    add(name,{...def,execute:args=>gifts.guardLegacy(name,args)??{result:T.executeTool(name,args,state,now,options)}},owners.has(name)?[owners.get(name)]:[]);
+    const owner=name==='cancel_draft' && pendingCalendar ? 'calendar' : owners.get(name);
+    add(name,{...def,execute:args=>gifts.guardLegacy(name,args)??{result:T.executeTool(name,args,state,now,options)}},owner?[owner]:[]);
   }
   for(const [domain,skills] of [[points,['points','analysis']],[gifts,['gifts']],[calendar,['calendar']]]) {
     for (const [name,def] of Object.entries(domain.tools)) add(name,def,skills);
   }
-  const form=options.context.scope;
-  const allowedSkills=['points','pointItems','pointItemCreate'].includes(form)?['points']:Object.keys(catalog);
   add('load_skill',{
     description:'按业务目的选技能，可同时选多项。gifts 负责申请物品、核对价格和兑换审批，是唯一能提交礼品申请的技能。points 负责给孩子已完成的行为增加积分、维护行为模板和分类，没有申请流程。calendar 负责日历和通知，单独改期或取消时指定 calendarOperation。analysis 负责账本、统计和成长建议。',
     parameters:{type:'object',properties:{skills:{type:'array',description:'先区分家长要得到物品还是奖励行为。物品申请选 gifts，物品数量及报价由该技能核对。行为得分选 points。',items:{type:'string',enum:allowedSkills},
@@ -85,7 +89,7 @@ function serviceTools(input) {
         description:'填写家长提到的物品或行为名称，去掉件数和价格。即使不确定它是否为礼品，也先传入候选名称核对本家目录。'}}:{}),
       ...(pendingRule?{ruleOperation:{type:'string',enum:['revise_pending','separate_rule'],
         description:'仅在加载 points 且家长明确改动已填字段时选 revise_pending，另建或编辑其他规则选 separate_rule。只回答缺项时直接用 complete_point_rule。'}}:{}),
-      calendarOperation:{type:'string',enum:['move','cancel'],description:'只办理已有日程改期或取消时选择，连同 calendar 加载。'},
+      calendarOperation:{type:'string',enum:['move','cancel'],description:'移动已保存的日程选 move，删除已保存的日程选 cancel。编辑备注或撤回待确认草稿时只加载 calendar。'},
       balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
     execute:({skills,synthesis:requested,calendarOperation,ruleOperation,balance,subject,giftPurpose,withReminder})=>{
