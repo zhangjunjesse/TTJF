@@ -4,7 +4,8 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {isDeepStrictEqual:eq,parseEnv}=require('node:util');
 const assert=require('node:assert/strict');
-const cases=require('./holdout-cases.cjs');
+const cases=[...require('./holdout-cases.cjs'),...require('./contrast-cases.cjs')];
+const stampRule={id:'rule-stamp',name:'印章',points:3,reason:'',enabled:true};
 const now=new Date('2026-12-04T12:00:00+08:00');
 const gifts={kite:['风筝',8],stamp:['印章',4]};
 
@@ -26,6 +27,11 @@ function matches(e,r) {
   if(e.kind==='steps') return Array.isArray(r.steps) && r.steps.length===e.items.length && e.items.every((item,i)=>matches(item,r.steps[i]));
   if(e.kind!=='action' || r.action?.type!==e.type) return false;
   const p=r.action.payload ?? {};
+  if(e.type==='points.add') {
+    const rule=p.itemId===stampRule.id ? stampRule : undefined;
+    return (!p.itemId || Boolean(rule)) && (p.name??rule?.name)===e.name && (p.points??rule?.points)===e.points &&
+      !p.saveAsTemplate && !p.newCategoryName;
+  }
   if(e.type==='task.delete') return p.taskId===e.taskId;
   if(e.type==='task.save') return Boolean(p.task) && p.task.id===e.taskId && p.task.title===e.title &&
     p.task.date===e.date && p.task.time===e.time && p.task.type==='task';
@@ -111,6 +117,7 @@ async function run(spec,config,script,save) {
     const ledger=async()=>(await f.database.query('SELECT state,revision FROM saas_families WHERE id=$1',[user.familyId])).rows[0];
     let state=M.apply((await ledger()).state,H.credit('seed',23),now,'Asia/Shanghai');
     state.rewards=Object.entries(gifts).map(([id,[name,points]])=>({id,name,points,category:'daily',enabled:true,icon:'pencil'}));
+    if(spec.group==='contrast') state.pointItems=[{...stampRule}];
     state.tasks=[];
     for(const [id,time] of [['am','09:00'],['pm','15:00']])
       state=M.apply(state,{type:'task.save',id,task:{type:'task',title:'排练',date:'2026-12-05',time}},now,'Asia/Shanghai');
