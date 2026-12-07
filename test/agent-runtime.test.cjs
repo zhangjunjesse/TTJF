@@ -351,10 +351,11 @@ test('filling a rule and intentionally revising it have different tool access',a
   assert.deepEqual(result.action.payload.item,{...draft.fields,points:1});
   assert.ok(!names(fill.requests[1]).includes('draft_rule'));
   const revise=['load_skill',{skills:['points'],ruleOperation:'revise_pending'}];
-  const clarify=replay([revise],[['inspect_point_categories',{}]],[['ask_clarification',{question:'请确认分类。'}]]);
+  const clarify=replay([revise],[['inspect_point_categories',{}]],[['clarify_rule_field',{field:'categoryId'}]]);
   assert.equal((await chat(clarify,'改个分类')).kind,'clarify');
   assert.equal(clarify.requests[1].tool_choice,'required');
   assert.ok(!names(clarify.requests[2]).includes('respond_conversation'));
+  assert.ok(!names(clarify.requests[2]).includes('ask_clarification'));
   await assert.rejects(chat(replay([revise],[['draft_rule',{points:2}],['inspect_point_rules',{}]]),'改成两分'),/ASSISTANT_UNAVAILABLE/);
   const corrected=await chat(replay([revise],[['draft_rule',{name:'画画',points:2}]]),'改成画画，每次两分');
   assert.deepEqual(corrected.action.payload.item,{...draft.fields,name:'画画',points:2});

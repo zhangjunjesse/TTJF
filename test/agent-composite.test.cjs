@@ -200,12 +200,21 @@ if (!live) {
     ['split changes',[['draft_rule',{name:'画画'}],['draft_rule',{points:2}]]],
     ['prose alone',{content:savedClaim,calls:[]}],
     ['a conversation tool',[['respond_conversation',{message:savedClaim}]]],
+    ['a free-text question claiming success',[['ask_clarification',{question:savedClaim+'还要继续添加吗？'}]]],
     ['mixed actions',[correction,['draft_award',{name:'画画',points:2,amountSource:'explicit'}]]]
   ]) test('a pending rule revision rejects '+label+' and retains the original draft',async t=>{
     const {draft,turnId,reply,chat}=await editRule(t,response);
     assert.equal(reply.status,503);
     assert.deepEqual(chat.draft,draft);
     assert.equal(chat.retryTurn.turnId,turnId);
+    assert.ok(!JSON.stringify(chat).includes(savedClaim));
+  });
+  test('a pending rule revision can ask about a specific field without claiming a save',async t=>{
+    const {draft,reply,chat}=await editRule(t,{calls:[['clarify_rule_field',{field:'categoryId'}]],content:savedClaim});
+    assert.equal(reply.status,200);
+    assert.deepEqual(chat.draft,draft);
+    assert.equal(chat.messages.at(-1).result.kind,'clarify');
+    assert.match(chat.messages.at(-1).result.question,/分类/);
     assert.ok(!JSON.stringify(chat).includes(savedClaim));
   });
   test('a pending rule revision shows one confirmation without a premature success message',async t=>{
