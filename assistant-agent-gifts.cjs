@@ -152,7 +152,7 @@ function createGifts({state,now,options={}}) {
     }
     if (name==='draft_redemption_request') {
       const {card,row}=priceCard(state,now,args.rewardId,args.quantity??1);
-      return result(row?requestDraft(args,card):card);
+      return result(row?.allowed?requestDraft(args,card):card);
     }
     if (args.rewardName && !args.rewardId) {
       const matches=state.rewards.filter(row=>row.name.trim()===args.rewardName.trim());
@@ -192,4 +192,4 @@ function createGifts({state,now,options={}}) {
   return {tools,guardLegacy,nextTool:()=>next,context:{editable,submittedRequest:Boolean(submitted)}};
 }
 
-module.exports={createGifts};
+module.exports={createGifts,isLegacyRedemption:name=>legacy.has(name)};

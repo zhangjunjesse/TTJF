@@ -6,7 +6,7 @@ const { ToolLoopAgent, tool, jsonSchema, stepCountIs } = require('ai');
 const { createDeepSeek } = require('@ai-sdk/deepseek');
 const T = require('./assistant-tools.cjs');
 const Calendar = require('./assistant-calendar.cjs');
-const { createGifts } = require('./assistant-agent-gifts.cjs');
+const { createGifts,isLegacyRedemption } = require('./assistant-agent-gifts.cjs');
 const { createCalendar } = require('./assistant-agent-calendar.cjs');
 const { createPoints,awardContract } = require('./assistant-agent-points.cjs');
 
@@ -115,6 +115,12 @@ function serviceTools(input) {
   return {all,available,plan,nextGift:gifts.nextTool,synthesizing:()=>synthesis};
 }
 
+function withheld(card,reminder) {
+  if(!reminder) return card;
+  const field=card.kind==='clarify'?'question':'answer';
+  return {...card,[field]:card[field]+'本次提醒未创建。'};
+}
+
 function combine(rows,prose,names) {
   if (!rows.length) return prose.trim()?T.conversationReply(prose):fail();
   if (rows.length===1 && rows[0].kind==='steps') return rows[0];
@@ -193,7 +199,8 @@ async function runAgent(input) {
     if(!Array.isArray(calls) || calls.length>MAX_CALLS || (!calls.length && !msg.content?.trim())) fail();
     const ids=new Set(),batch=new Set();
     const next=nextGift(),names=calls.map(c=>c.function.name);
-    const quoting=names.includes('quote');
+    const legacyGift=names.some(isLegacyRedemption);
+    const giftBatch=legacyGift || names.includes('quote') || next;
     for (const call of calls) {
       const name=call?.function?.name,raw=call?.function?.arguments;
       if(call?.type!=='function'|| !active.has(name) || typeof raw!=='string'||raw.length>10000 ||
@@ -201,7 +208,8 @@ async function runAgent(input) {
       ids.add(call.id);
       const args=JSON.parse(raw);
       if(plan.calendarOperation && name!=='ask_clarification' && args?.operation!==plan.calendarOperation) fail();
-      if((quoting || next) && name==='draft_reminder' && args?.id!==undefined) fail();
+      if(giftBatch && name==='draft_reminder' && args?.id!==undefined) fail();
+      if(legacyGift && name.startsWith('draft_') && !isLegacyRedemption(name) && !giftCompanions.includes(name)) fail();
       if(name==='quote') reminderExpected=args?.withReminder===true || names.includes('draft_reminder');
       if(!T.valid(all.get(name).parameters,args)) fail();
       const validate=all.get(name).validate;
@@ -257,12 +265,17 @@ async function runAgent(input) {
   if(!last.toolCalls.length && last.finishReason!=='stop') fail();
   let completed=last.toolCalls.map(call=>outcomes.get(call.toolCallId));
   let toolNames=last.toolCalls.map(call=>call.toolName);
+  const legacyIndex=toolNames.findIndex(isLegacyRedemption);
+  if(legacyIndex>=0 && toolNames.some(name=>giftCompanions.includes(name))) {
+    if(toolNames.filter(isLegacyRedemption).length!==1) fail();
+    const card=completed[legacyIndex]?.result;
+    if(!card) fail();
+    if(card.kind!=='action') return withheld(card,toolNames.includes('draft_reminder'));
+    if(completed.some((outcome,i)=>giftCompanions.includes(toolNames[i]) && outcome?.result?.kind!=='action')) fail();
+  }
   if(reminderExpected) {
     const card=completed[toolNames.indexOf(confirming?'ask_clarification':'quote')]?.result;
-    if(card) {
-      const field=card.kind==='clarify'?'question':'answer';
-      return {...card,[field]:card[field]+'本次提醒未创建。'};
-    }
+    if(card) return withheld(card,true);
   }
   if(parallelQuote) {
     if(!confirming) {
@@ -282,7 +295,6 @@ async function runAgent(input) {
   const after=completed.flatMap((outcome,i)=>rows[i].kind==='action' && (outcome.afterBalance || plan.balance)?[i]:[]);
   if(plan.balance && after.length) {
     balance??=T.executeTool('read_balance',{},input.state,input.now,input.options);
-    balance={...balance,answer:'加分前的余额快照：'+balance.answer};
     const pending=T.executeTool('read_balance',{after},input.state,input.now,input.options);
     rows.push({...pending,answer:'全部加分确认后，会按实际记录更新余额。'});
   } else if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred &&
@@ -295,6 +307,11 @@ async function runAgent(input) {
   // Keep final-step dependencies relative to the same tool batch.
   const cards=result.kind==='steps'?result.steps:[result];
   if(cards.some(card=>card.query?.type==='balance' && !card.deferred)) return result;
+  if(cards.some(card=>card.action)) {
+    const {available,earned,spent}=balance.data;
+    const when=plan.balance?'加分前':'办理前';
+    balance={...balance,answer:when+'可用 '+available+' 分，累计获得 '+earned+' 分，已消费 '+spent+' 分。'};
+  }
   return T.joinSteps([...cards,balance]);
 }
 module.exports={runAgent,catalog,common};
