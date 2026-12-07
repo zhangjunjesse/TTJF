@@ -14,11 +14,11 @@ const AUTHORIZED = `FROM saas_push_subscriptions p
   WHERE s.revoked_at IS NULL AND s.expires_at > $1`;
 
 function currentTasks(json) {
-  const occurrences = [];
+  const occurrences = new Map();
   for (const task of JSON.parse(json || '[]')) {
     if (task.deleted || task.done || !task.time || task.ackAt) continue;
     const due = Date.parse(task.snoozeUntil || calendarTimestamp(task.date, task.time, 'Asia/Shanghai'));
-    occurrences.push({ id: task.id, title: task.title, due });
+    occurrences.set(task.id, { id: task.id, title: task.title, due });
   }
   return occurrences;
 }
@@ -28,12 +28,11 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
   const schedules = new Map();
   let running, timer, closed = false;
 
-  async function tasksFor(family) {
+  async function tasksFor(client, family) {
     const cached = schedules.get(family.family_id);
     if (cached?.revision === family.revision) return cached.tasks;
-    const { rows } = await db.query(`SELECT json_extract(state,'$.tasks') AS tasks
-      FROM saas_families WHERE id=$1 AND revision=$2`, [family.family_id, family.revision]);
-    if (!rows.length) return [];
+    const { rows } = await client.query(`SELECT json_extract(state,'$.tasks') AS tasks
+      FROM saas_families WHERE id=$1`, [family.family_id]);
     const tasks = currentTasks(rows[0].tasks);
     schedules.set(family.family_id, { revision: family.revision, tasks });
     return tasks;
@@ -45,10 +44,13 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
       // The scan fixes the catch-up window. Queue time cannot disqualify a
       // selected occurrence, but authorization and retry timing must stay live.
       if (closed || task.due > +at) return;
-      const { rows } = await client.query(`SELECT p.endpoint,p.p256dh,p.auth ${AUTHORIZED}
-        AND p.id=$2 AND f.id=$3 AND f.revision=$4 AND p.created_at <= $5`,
-      [at, device.id, device.family_id, device.revision, new Date(task.due)]);
+      const { rows } = await client.query(`SELECT p.endpoint,p.p256dh,p.auth,p.family_id,f.revision ${AUTHORIZED}
+        AND p.id=$2 AND f.id=$3 AND p.created_at <= $4`,
+      [at, device.id, device.family_id, new Date(task.due)]);
       if (!rows.length) return;
+      const latest = await tasksFor(client, rows[0]);
+      const current = latest.get(task.id);
+      if (!current || current.due !== task.due) return;
       // Reserve a retry before network I/O so a stopped process can recover.
       const attempt = await client.query(`INSERT INTO saas_push_deliveries
         (subscription_id,task_id,due_at,attempts,retry_at) VALUES($1,$2,$3,1,$4)
@@ -56,7 +58,7 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
           attempts=attempts+1,retry_at=excluded.retry_at
         WHERE retry_at <= $5 AND attempts < $6 RETURNING attempts`,
       [device.id, task.id, task.due, +at + 2 * MINUTE, +at, MAX_ATTEMPTS]);
-      if (attempt.rowCount) return { ...rows[0], attempt: attempt.rows[0].attempts };
+      if (attempt.rowCount) return { ...rows[0], title: current.title, attempt: attempt.rows[0].attempts };
     });
   }
 
@@ -67,7 +69,7 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
     let retryAt = null;
     try {
       await send({ endpoint: claimed.endpoint, keys: { p256dh: claimed.p256dh, auth: claimed.auth } }, {
-        familyId: device.family_id, taskId: task.id, title: task.title,
+        familyId: device.family_id, taskId: task.id, title: claimed.title,
         dueAt: new Date(task.due).toISOString(), tag: 'ttjf-reminder:' + device.family_id + ':' + task.id + ':' + task.due
       });
     } catch (error) {
@@ -89,24 +91,20 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
   async function run() {
     const at = new Date(now());
     await db.query('DELETE FROM saas_push_deliveries WHERE due_at < $1', [+at - CATCH_UP]);
-    const { rows } = await db.query(`SELECT p.id,p.family_id,p.created_at,f.revision ${AUTHORIZED}`, [at]);
-    const active = new Set(rows.map(device => device.family_id));
-    for (const familyId of schedules.keys()) if (!active.has(familyId)) schedules.delete(familyId);
-    // One producer shares the family cache. A device stays with one worker so
-    // later reminders see any revocation or 410 from the preceding delivery.
-    async function* devices() {
-      for (const device of rows) {
-        if (closed) return;
-        yield { device, tasks: await tasksFor(device) };
-      }
-    }
-    const queue = devices();
+    const devices = await store.transaction(async client => {
+      const { rows } = await client.query(`SELECT p.id,p.family_id,p.created_at,f.revision ${AUTHORIZED}`, [at]);
+      const active = new Set(rows.map(device => device.family_id));
+      for (const familyId of schedules.keys()) if (!active.has(familyId)) schedules.delete(familyId);
+      for (const device of rows) device.tasks = await tasksFor(client, device);
+      return rows;
+    });
+    const queue = devices.values();
     async function consume() {
       while (!closed) {
-        const next = await queue.next();
+        const next = queue.next();
         if (next.done) return;
-        const { device, tasks } = next.value;
-        for (const task of tasks) {
+        const device = next.value;
+        for (const task of device.tasks.values()) {
           if (closed) return;
           if (task.due <= +at && task.due >= +at - CATCH_UP && task.due >= +device.created_at) {
             await deliver(device, task);
@@ -115,7 +113,7 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
       }
     }
     // Keep tick and close waiting for in-flight sends even if a database operation fails.
-    const count = Math.min(MAX_CONCURRENT_DEVICES, rows.length);
+    const count = Math.min(MAX_CONCURRENT_DEVICES, devices.length);
     const results = await Promise.allSettled(Array.from({ length: count }, consume));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
