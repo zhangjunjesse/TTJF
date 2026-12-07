@@ -94,6 +94,48 @@ test('retention counts seven successful dates per database and only prunes after
   assert.equal(fs.readFileSync(manual, 'utf8'), 'manual backup');
 });
 
+test('a damaged date cannot displace any of the seven restorable snapshots', async t => {
+  const f = await H.fixture(t);
+  const save = async day => (await dailyBackup({
+    databasePath: f.databasePath, now: new Date(Date.UTC(2026, 10, day, 4))
+  })).output;
+  const good = [];
+  for (let day = 1; day <= 6; day++) good.push(await save(day));
+  const damaged = await save(7);
+  fs.truncateSync(damaged, 512);
+  const bytes = fs.readFileSync(damaged);
+  good.push(await save(8));
+  for (const source of good) {
+    assert.ok(fs.existsSync(source), path.basename(source));
+    const output = path.join(path.dirname(f.databasePath), 'restored-' + path.basename(source));
+    await restoreDatabase({ source, output, appStopped: true });
+  }
+  await save(9);
+  assert.equal(fs.existsSync(good[0]), false);
+  assert.ok(good.slice(1).every(file => fs.existsSync(file)));
+  assert.deepEqual(fs.readFileSync(damaged), bytes);
+});
+
+test('retention leaves unverified old files and linked paths alone on restart', async t => {
+  const f = await H.fixture(t);
+  const save = day => dailyBackup({ databasePath: f.databasePath, now: new Date(Date.UTC(2026, 10, day, 4)) });
+  const first = await save(2);
+  const dated = day => path.join(path.dirname(first.output), '2026-11-' + day + '.sqlite');
+  fs.writeFileSync(dated('01'), 'damaged');
+  fs.linkSync(f.databasePath, dated('03'));
+  const manual = path.join(path.dirname(f.databasePath), 'manual.sqlite');
+  fs.copyFileSync(first.output, manual);
+  fs.linkSync(manual, dated('04'));
+  fs.mkdirSync(dated('05'));
+  for (let day = 6; day <= 11; day++) await save(day);
+  assert.equal((await save(11)).status, 'current');
+  assert.ok(fs.existsSync(first.output));
+  assert.equal(fs.readFileSync(dated('01'), 'utf8'), 'damaged');
+  assert.equal(fs.statSync(dated('03')).ino, fs.statSync(f.databasePath).ino);
+  assert.equal(fs.statSync(dated('04')).ino, fs.statSync(manual).ino);
+  assert.ok(fs.statSync(dated('05')).isDirectory());
+});
+
 test('interrupted staging is reclaimed before a retry needs disk space, including after PID reuse', async t => {
   const f = await H.fixture(t);
   const yesterday = await dailyBackup({ databasePath: f.databasePath, now: new Date('2026-12-01T00:00:00Z') });

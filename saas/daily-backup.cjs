@@ -65,7 +65,7 @@ function cleanAbandonedStages(dir, source) {
   }
 }
 
-function prune(dir, source, today) {
+async function prune(dir, source, today) {
   requireDirectory(dir);
   const days = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -75,19 +75,35 @@ function prune(dir, source, today) {
     const day = completedDay(entry.name);
     if (day && day <= today) days.push(day);
   }
-  for (const day of days.sort().reverse().slice(KEEP)) removeRegular(path.join(dir, day + '.sqlite'), source);
+  if (days.length <= KEEP) return;
+  let valid = 0;
+  for (const day of days.sort().reverse()) {
+    const file = path.join(dir, day + '.sqlite');
+    try {
+      const snapshot = await checkExisting(file, source, { pruning: true });
+      if (!snapshot) continue;
+      const current = fs.lstatSync(file, { bigint: true });
+      if (current.dev !== snapshot.dev || current.ino !== snapshot.ino ||
+          current.ctimeNs !== snapshot.ctimeNs || current.nlink !== 1n) continue;
+    } catch {
+      // Leave unverifiable files for inspection. They cannot replace a recovery point.
+      continue;
+    }
+    if (++valid > KEEP) removeRegular(file, source);
+  }
 }
 
-async function checkExisting(output, source) {
+async function checkExisting(output, source, { pruning = false } = {}) {
   requireDirectory(path.dirname(output));
-  const entry = fs.lstatSync(output, { throwIfNoEntry: false });
-  if (!entry) return false;
+  const existing = fs.lstatSync(output, { bigint: true, throwIfNoEntry: false });
+  if (!existing) return false;
+  // Concurrent publication briefly links today's file to its staging name.
+  if (pruning && existing.nlink !== 1n) return false;
   const live = fs.statSync(source, { bigint: true });
-  const existing = fs.lstatSync(output, { bigint: true });
-  if (!entry.isFile() || !samePath(resolveDatabasePath(output), output) ||
+  if (!existing.isFile() || !samePath(resolveDatabasePath(output), output) ||
       (existing.dev === live.dev && existing.ino === live.ino)) throw new Error('Daily snapshot path is occupied.');
   await validateBackupFile(output, { allowOlder: true });
-  return true;
+  return existing;
 }
 
 async function dailyBackup({ databasePath, backupDir, now = new Date() } = {}) {
@@ -113,7 +129,7 @@ async function dailyBackup({ databasePath, backupDir, now = new Date() } = {}) {
     const fd = fs.openSync(dir, 'r');
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   }
-  prune(dir, source, today);
+  await prune(dir, source, today);
   return { status, output };
 }
 
