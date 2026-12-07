@@ -105,6 +105,7 @@ await Q.execute(async()=>{
       assert.equal(actions.length,0);
       assert.ok(rows.some(s=>s.data?.rows?.some(item=>item.id==='stamp'&&item.quantity===6&&item.totalPoints===24&&item.gap===1)));
     }else if(scenario==='item-award'){
+      assert.equal(rows.length,1);
       assert.equal(actions.length,1);
       assert.equal(actions[0].action.type,'points.add');
       assert.equal(actions[0].action.payload.points,4);
