@@ -35,6 +35,7 @@ function modelContext(state,now,context,options) {
   const view=context.form && context.form!=='assistant'?context.view:'';
   return {scope:context.scope,lastCalendarTask:reference?T.copy(reference,['id','title','type','date','time']):undefined,familyDay:parts.date,weekStart:monday,nextWeekStart:M.addDays(monday,7,T.ZONE),selectedDate:context.selectedDate||undefined,notificationStatus:context.notificationStatus,localTime:parts.time,view,form:context.form || '',targetId:context.targetId || '',
     pointCategories:context.form==='points' || context.form==='pointItem' || context.scope==='points' || context.scope==='pointItems' ? T.modelPointCategories(state) : [],
+    giftCatalog:!context.scope || context.scope==='general'?{currency:'积分',lookup:'load_skill',skill:'gifts'}:undefined,
     pointItems:project(state.pointItems,['id','name','points','enabled','categoryId']),rewards:project(state.rewards,['id','name','points','category','enabled']),
     tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done']),
     requests:project((state.requests || []).filter(row=>row.status==='pending'),['id','rewardId','name','points','status'])};
