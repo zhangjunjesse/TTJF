@@ -20,4 +20,6 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm test
+      - name: Verify calendar edit cards, forms and confirmed SQLite records
+        run: node test/calendar-editor-agent-browser.cjs
       - run: npm run test:saas
