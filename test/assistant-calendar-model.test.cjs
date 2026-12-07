@@ -85,6 +85,17 @@ test('calendar chat uses only the structured date and time on the second turn',a
   assert.equal(state.tasks[1].deleted,false);
 });
 
+test('a time edit on the current form does not send a replacement for unsaved note fields',()=>{
+  const state=family(),id='task-first';
+  const context={form:'task',targetId:id};
+  const edit=T.executeTool('draft_reminder',{id,time:'11:00'},state,now,{context});
+  const editor={...state.tasks.find(row=>row.id===id),note:'另外带帽子'};
+  const applied={...editor,...edit.action.payload.task};
+  assert.equal(applied.note,'另外带帽子');
+  assert.equal(applied.time,'11:00');
+  assert.match(edit.summary,/郊游.*09:00.*11:00/);
+});
+
 test('stale reminder edits compare persisted fields even for a legacy untrimmed draft',()=>{
   const state=family(),id='task-first';
   const context={form:'task',targetId:id};
