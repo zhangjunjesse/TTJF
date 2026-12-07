@@ -10,6 +10,9 @@ const restore = 'Restoring the saved time keeps the unsaved note through PIN ver
 const saved = 'Saved note edit leaves an unapplied pending meeting move behind';
 const applied = 'Applied move is removed from the editor when only the saved meeting note is changed';
 const swimming = 'Swimming draft keeps its target and date with a dirty meeting editor open';
+const manualTime = 'Pending note keeps the hand-edited time in the card, editor, PIN and SQLite';
+const explicitTime = 'Explicitly requesting the prior time replaces a manual time override';
+const skippedTime = 'A changed time from an unapplied intermediate card reaches the editor';
 const date = '2027-02-12', nextDay = '2027-02-13';
 const original = {date, time:'16:00', note:'带笔'};
 const onlyNote = '以当前已保存的家长会为准，只改备注为带浴巾，刚才的改期先不做';
@@ -20,7 +23,7 @@ const move = (taskId, change) => ({taskId, operation:'move', ...change});
 const fields = ({title, date, time, note}) => ({title, date, time, note});
 
 Q.execute(async () => {
-  Q.configureSelection([multi, restore, saved, applied, swimming].map(label => ({label})));
+  Q.configureSelection([multi, restore, saved, applied, swimming, manualTime, explicitTime, skippedTime].map(label => ({label})));
   const calls = [];
   const assistantService = createAssistantService({apiKey:'fixture', chatEnabled:true, fetch:async (_url, init) => {
     const [name, args] = calls.shift();
@@ -103,8 +106,9 @@ Q.execute(async () => {
       await Q.click(page, apply);
       return fields(await page.$eval('#editor-form', el => Object.fromEntries(new FormData(el))));
     }
-    async function confirm(card, target, expectedCard, expectedForm = expectedCard) {
+    async function confirm(card, target, expectedCard, expectedForm = expectedCard, expectedPreview) {
       const patch = card.action.payload.task;
+      const preview = await page.$eval('.assistant-draft-pending', el => el.innerText);
       const editor = await applyCard();
       await Q.click(page, Q.save);
       await page.waitForSelector('#parent-form [name="answer"]');
@@ -119,6 +123,7 @@ Q.execute(async () => {
       assert.deepEqual({id:patch.id, card:fields({...target, ...patch}), editor,
         pin:fields({title:review['提醒'], date:review['日期'], time:review['时间'], note:review['备注']}), sqlite:fields(updated)},
       {id:target.id, card:expectedCard, editor:expectedForm, pin:expectedForm, sqlite:expectedForm});
+      if (expectedPreview) assert.ok(preview.includes(expectedPreview), preview);
     }
     return {page, meeting, swim, openPanel, openTask, turn, applyCard, confirm};
   }
@@ -178,5 +183,36 @@ Q.execute(async () => {
     await confirm(card, swim, {...fields(swim), date:nextDay, time:'17:00'});
     assert.match(card.summary, /游泳课.*→ 2027-02-13 17:00/);
   });
+  for (const label of [manualTime, explicitTime, skippedTime]) {
+    await Q.check(label, async () => {
+      const {page, meeting, openTask, turn, openPanel, applyCard, confirm} = await fixture();
+      await openTask(meeting);
+      const moved = {...fields(meeting), date:nextDay, time:'17:00'};
+      await turn('家长会改到2月13日17点', moveCalendar, 'draft_calendar_item',
+        move(meeting.id, {date:nextDay, time:'17:00'}));
+      assert.deepEqual(await applyCard(), moved);
+      await Q.B.fillForm(page, {time:'17:30'});
+      await openPanel();
+      if (label === skippedTime) {
+        await turn('把草稿时间改成18点', moveCalendar, 'draft_calendar_item',
+          move(meeting.id, {base:'pending', time:'18:00'}));
+      }
+      const card = await turn('继续这张草稿，只把备注改成带水', calendar, 'draft_reminder',
+        {id:meeting.id, base:'pending', note:'带水'});
+      const expected = {...moved, time:label === skippedTime ? '18:00' : '17:00', note:'带水'};
+      const withManualTime = {...expected, time:'17:30'};
+      if (label === explicitTime) {
+        assert.deepEqual(await applyCard(), withManualTime);
+        await openPanel();
+        const next = await turn('还是改成17点', moveCalendar, 'draft_calendar_item',
+          move(meeting.id, {base:'pending', time:'17:00'}));
+        await confirm(next, meeting, expected);
+      } else if (label === manualTime) {
+        await confirm(card, meeting, expected, withManualTime, '17:30');
+      } else {
+        await confirm(card, meeting, expected);
+      }
+    });
+  }
   assert.deepEqual(Q.report.pageErrors, []);
 });
