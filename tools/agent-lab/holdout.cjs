@@ -84,12 +84,23 @@ async function run(spec,config,script,save) {
       const request={forwarded};
       active.requests.push(request);
       const start=performance.now();
+      let response;
       try {
         if(!script) assert.equal(new URL(url).origin,'https://api.deepseek.com');
-        const response=script ? script() : await fetch(url,{...init,redirect:'error'});
+        response=script ? script() : await fetch(url,{...init,redirect:'error'});
         request.http=response.status;
-        return response;
       } finally {request.headersMs=Math.round(performance.now()-start);}
+      if(response.ok) {
+        try {
+          const envelope=await response.clone().json();
+          request.calls=(envelope.choices[0].message.tool_calls??[]).map(({function:fn})=>({
+            name:fn.name,fields:Object.keys(JSON.parse(fn.arguments))
+          }));
+        } catch {
+          request.invalidEnvelope=true;
+        }
+      }
+      return response;
     }});
   save(report);
   try {
