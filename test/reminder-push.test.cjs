@@ -170,6 +170,81 @@ test('provider retries stop after five attempts and expired sessions stay silent
   assert.equal(calls.length, 5);
 });
 
+test('a slow push cannot age other devices out of the catch-up window', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 12; i++) await f.addDevice('device-' + i);
+  await f.setTasks([task]);
+  f.clock.value += 60 * 60_000;
+  const sent = [];
+  const worker = f.service(async device => {
+    sent.push(device.endpoint);
+    if (sent.length === 1) {
+      // Let ready devices drain before simulating a timeout past the cutoff.
+      await new Promise(resolve => setImmediate(resolve));
+      f.clock.value += 61_000;
+      throw new Error('timeout');
+    }
+  });
+  await Promise.all([worker.tick(), worker.tick()]);
+  assert.equal(new Set(sent).size, 12);
+  assert.equal(sent.length, 12);
+  await worker.tick();
+  assert.equal(sent.length, 12);
+});
+
+test('push concurrency is bounded and queued devices are reauthorized before sending', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 12; i++) await f.addDevice('device-' + i);
+  await f.setTasks([task]);
+  f.clock.value += 60_000;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const sent = [];
+  const worker = f.service(async device => {
+    sent.push(device.endpoint);
+    started.resolve();
+    await release.promise;
+  });
+  const tick = worker.tick();
+  try {
+    await started.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    await f.db.query('UPDATE saas_sessions SET revoked_at=$1', [new Date(f.clock.value)]);
+  } finally {
+    release.resolve();
+    await tick;
+  }
+  assert.equal(sent.length, 8);
+});
+
+test('a receipt error does not let tick or shutdown finish while another send is pending', async t => {
+  const f = await fixture(t);
+  await f.addDevice('delivered');
+  await f.addDevice('pending');
+  await f.setTasks([task]);
+  f.clock.value += 60_000;
+  await f.db.exec(`CREATE TEMP TRIGGER reject_receipt BEFORE UPDATE ON saas_push_deliveries
+    WHEN NEW.retry_at IS NULL BEGIN SELECT RAISE(ABORT, 'receipt failed'); END;`);
+  const release = Promise.withResolvers();
+  const worker = f.service(async device => {
+    if (device.endpoint.endsWith('/pending')) {
+      await release.promise;
+      throw new Error('timeout');
+    }
+  });
+  let finished = false;
+  const tick = worker.tick().finally(() => { finished = true; });
+  const failed = assert.rejects(tick, /receipt failed/);
+  await new Promise(resolve => setImmediate(resolve));
+  const early = finished;
+  const closing = worker.close();
+  release.resolve();
+  await failed;
+  assert.equal(early, false);
+  await assert.rejects(closing, /receipt failed/);
+  const retries = await f.db.query('SELECT 1 FROM saas_push_deliveries WHERE retry_at=$1', [f.clock.value + 60_000]);
+  assert.equal(retries.rowCount, 1);
+});
+
 async function localProvider(t, handle) {
   const http = require('node:http');
   const server = http.createServer((req, res) => { req.resume(); handle(req, res); });

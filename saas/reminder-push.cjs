@@ -5,6 +5,7 @@ const { calendarTimestamp } = require('../model.js');
 const MINUTE = 60_000;
 const CATCH_UP = 60 * MINUTE;
 const MAX_ATTEMPTS = 5;
+const MAX_CONCURRENT_DEVICES = 8;
 const AUTHORIZED = `FROM saas_push_subscriptions p
   JOIN saas_sessions s ON s.token_hash=p.session_hash AND s.user_id=p.user_id
   JOIN saas_memberships m ON m.family_id=p.family_id AND m.user_id=p.user_id
@@ -89,16 +90,33 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
     const { rows } = await db.query(`SELECT p.id,p.family_id,p.created_at,f.revision ${AUTHORIZED}`, [at]);
     const active = new Set(rows.map(device => device.family_id));
     for (const familyId of schedules.keys()) if (!active.has(familyId)) schedules.delete(familyId);
-    for (const device of rows) {
-      if (closed) return;
-      const tasks = await tasksFor(device);
-      for (const task of tasks) {
+    // One producer shares the family cache. A device stays with one worker so
+    // later reminders see any revocation or 410 from the preceding delivery.
+    async function* devices() {
+      for (const device of rows) {
         if (closed) return;
-        if (task.due <= +at && task.due >= +at - CATCH_UP && task.due >= +device.created_at) {
-          await deliver(device, task);
+        yield { device, tasks: await tasksFor(device) };
+      }
+    }
+    const queue = devices();
+    async function consume() {
+      while (!closed) {
+        const next = await queue.next();
+        if (next.done) return;
+        const { device, tasks } = next.value;
+        for (const task of tasks) {
+          if (closed) return;
+          if (task.due <= +at && task.due >= +at - CATCH_UP && task.due >= +device.created_at) {
+            await deliver(device, task);
+          }
         }
       }
     }
+    // Keep tick and close waiting for in-flight sends even if a database operation fails.
+    const count = Math.min(MAX_CONCURRENT_DEVICES, rows.length);
+    const results = await Promise.allSettled(Array.from({ length: count }, consume));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   function tick() {
