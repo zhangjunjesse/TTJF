@@ -449,7 +449,8 @@ async function directRepriced() {
       assert.match(text, /申请时.*8 分.*本次.*11 分/);
     }
     await click(page, SAVE);
-    await B.fill(page, '#parent-form [name="answer"]', PIN); await click(page, Q.parentSubmit); await Q.settled(page);
+    await B.fill(page, pinAnswer, PIN); await click(page, Q.parentSubmit);
+    await page.waitForSelector('#toast.gift-receipt', { visible: true });
     const {state} = await sql();
     assert.equal(state.requests[0].points, 8);
     assert.equal(state.requests[0].redemptionId, state.redemptions[0].id);
