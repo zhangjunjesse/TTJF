@@ -98,7 +98,7 @@ Q.execute(async () => {
   });
   await Q.check('Changing only the time through the assistant preserves the unsaved note through confirmation',async()=>{
     await Q.B.fillForm(page,{note:'带家长通知单'});
-    const form=await applyEdit('只改到下午四点一刻','draft_calendar_change',{operation:'move',reference:'last',time:'16:15'});
+    const form=await applyEdit('只改到下午四点一刻','draft_calendar_change',{operation:'move',title:'家长会',base:'saved',time:'16:15'});
     assert.equal(form.time,'16:15');
     assert.equal(form.note,'带家长通知单');
     assert.equal((await persisted())[0].note,'带笔');
