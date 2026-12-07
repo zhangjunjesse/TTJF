@@ -173,6 +173,14 @@ function createGifts({state,now,options={}}) {
   }
   const statedTotal={...positive,description:'用户明确说出的合计扣分，必须如实传入。'};
   const tools={
+    inspect_gift_name:tool('先提取原话中的物品名称，由家庭目录核实它的身份。此步不判断物品的用途，也不需要知道家长想换什么。',{
+      name:{type:'string',maxLength:120,description:'原话里出现的具体事物名词，去掉数量、量词和价格。原话中完全没有提及物品时填写空字符串。'}
+    },['name'],({name})=>{
+      name=name.trim();
+      if(!name) return clarify('想兑换哪件礼品？请告诉我礼品的完整名称。');
+      const matches=state.rewards.filter(row=>row.name.trim()===name).length;
+      return {observation:{name,matches,currency:'积分'}};
+    }),
     draft_new_gift_redemption:tool('仅家长明确选择新建礼品并当场兑换时准备确认卡。普通兑换、只报价格或目录未命中都不代表同意新建。',{
       rewardName:giftName,quantity:positive,totalPoints:statedTotal,afterBalance
     },['rewardName','quantity','totalPoints'],createAndRedeem),
