@@ -85,12 +85,18 @@ function existingProposal(original,patch,base,state,options,normalize,now,move=f
   const edit=base==='pending'?{...pending.edit,...patch}:patch;
   const selected=options.context?.form==='task' && options.context.targetId===original.id;
   const start=base==='pending'?pending.task:original;
-  if (move && !selected && Object.keys(patch).every(key=>patch[key]===start[key])) return clarify('请提供要改到的新日期或时间。');
+  const discardsEdit=base==='saved' && pending && Object.keys(pending.edit).some(key=>pending.edit[key]!==original[key]);
+  if (move && !selected && !discardsEdit && Object.keys(patch).every(key=>patch[key]===start[key])) {
+    return clarify('请提供要改到的新日期或时间。');
+  }
   const stale=options.draftStatus?.stale ? rowsOf(options.draft)
     .filter(row=>row?.action?.type==='task.save' && row.action.payload.task.id===original.id)
     .map(row=>row.action.payload.task) : [];
-  const full=move || stale.length>0;
-  const task={...(full?Object.fromEntries(editableFields.filter(key=>original[key]!==undefined).map(key=>[key,original[key]])):{}),id:original.id,...edit};
+  const task={id:original.id};
+  if (move || stale.length) {
+    for (const key of editableFields) if (original[key]!==undefined) task[key]=original[key];
+  }
+  Object.assign(task,edit);
   const result=proposal(task,state,options,normalize,now,{original,base:base??'saved',edit});
   if (!stale.length || result.kind!=='action') return result;
   const normalized=Object.fromEntries(Object.keys(patch).map(key=>[key,result.action.payload.task[key]]));
@@ -117,10 +123,10 @@ function deviceNotificationNote(status) {
   return {enabled:'此设备已开启通知，到时按设置提醒。',disabled:'此设备尚未开启通知，可前往「设置」手动开启。',unavailable:'当前无法使用本机系统通知。'}[status] || '可前往「设置」查看本机通知状态。';
 }
 function editDescription(base,fields,actual) {
-  const captions={date:'日期',time:'时间',title:'标题「'+actual.title+'」',
-    note:actual.note?'备注「'+actual.note+'」':'清空备注',type:actual.type==='event'?'类型为活动':'类型为待办',
+  const captions={date:'调整日期',time:actual.time?'调整时间':'清除具体时刻',title:'标题设为「'+actual.title+'」',
+    note:actual.note?'备注设为「'+actual.note+'」':'清空备注',type:actual.type==='event'?'设为重要事件':'设为待办',
     remindDays:'提前 '+actual.remindDays+' 天提醒'};
-  return (base==='pending'?'接着上份草稿':'从已保存的日程')+'修改'+fields.map(key=>captions[key]).join('、')+'。';
+  return (base==='pending'?'接着上份草稿修改':'以已保存的日程为准')+'，'+fields.map(key=>captions[key]).join('、')+'。';
 }
 function proposal(task,state,options,normalize,now,change) {
   if (!task.id) task={type:'task',time:'',...task};
@@ -166,11 +172,14 @@ function changeError(args,expected) {
   const hasTarget=expected.date!==undefined || expected.time!==undefined;
   if ((expected.operation && expected.operation!==args.operation) || (expected.base && expected.base!==args.base) ||
       (hasTarget && (expected.date!==args.date || expected.time!==args.time))) {
-    return '核对的操作或目标时间发生变化，请重新确认要怎样处理这条日程。';
+    return '操作、目标时间或选用的日程版本发生变化，请重新核对。';
   }
 }
 function prepareChange(task,args,state,now,options,normalize) {
-  if (args.operation==='cancel') return task.id?normalize({type:'task.delete',payload:{taskId:task.id}},state,now):clarify('这条日程仍是草稿，可以取消草稿。');
+  if (args.operation==='cancel') {
+    if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是删除已保存的日程？请核对后再操作。');
+    return normalize({type:'task.delete',payload:{taskId:task.id}},state,now);
+  }
   if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
   const patch={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
   if (!task.id) {
@@ -195,7 +204,7 @@ function calendarChange(args,state,now,options,normalize) {
     matches=[task];
     if (args.base===undefined && prior.status==='pending') args={...args,base:'pending'};
   } else {
-    if (!args.title && !args.sourceDate && args.sourceTime===undefined) return clarify('想改哪条日程？请说原来的日期或事项名称。');
+    if (!args.title && !args.sourceDate && !args.sourceTime) return clarify('想改哪条日程？请说原来的日期或事项名称。');
     matches=matchingTasks(state.tasks,args);
   }
   if (choices && (choices.stale || matches.some(task=>!choices.rows.some(row=>row.id===task.id)))) {

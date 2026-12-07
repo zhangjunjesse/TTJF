@@ -58,7 +58,7 @@ function createCalendar({state,now,options={}}) {
   }
 
   function draft(args) {
-    const error=validateChange(draftSchema,args,checkedChange ?? choices?.change);
+    const error=validateChange(draftSchema,args,choices?.change) || Calendar.changeError(args,checkedChange);
     if (error) return clarify(error);
     const {taskId,...change}=args;
     const task=active(taskId);
