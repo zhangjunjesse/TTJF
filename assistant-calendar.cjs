@@ -70,10 +70,11 @@ function reminderEdit(args,state,options,normalize,now) {
   if (result.kind!=='action') return result;
   const proposed=result.action.payload.task;
   for (const task of snapshots) {
-    // Older drafts may contain raw model input. Compare both edits as task.save would store them.
-    const previous=normalize({type:'task.save',payload:{task}},state,now);
+    // A historical date is comparable even when task.save can no longer move an item to it.
+    const {date,...comparable}=task;
+    const previous=normalize({type:'task.save',payload:{task:comparable}},state,now);
     if (previous.kind!=='action') return conflict();
-    const old=previous.action.payload.task;
+    const old={...previous.action.payload.task,date};
     if (editableFields.some(key=>current[key]!==proposed[key] && old[key]===proposed[key])) return conflict();
   }
   return result;
