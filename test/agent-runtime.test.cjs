@@ -218,7 +218,7 @@ const applyGift=['prepare_request',{}];
 const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
 test('a missing gift can be left unspecified without fabricating a price or an item',async()=>{
   const plan=['load_skill',{skills:['gifts'],giftPurpose:'request_if_eligible'}];
-  const {service,requests}=replay([plan],[['inspect_gift_name',{}]]);
+  const {service,requests}=replay([plan],[['inspect_gift_name',{name:''}]]);
   const result=await service.chat('给我申请两件，名字我还没说',giftFamily(23),now);
   assert.equal(result.kind,'clarify');
   assert.match(result.question,/礼品.*名称/);
@@ -235,7 +235,7 @@ test('an uncertain gift name can be checked without reading a directory or chang
   const result=await service.chat('够两个足球就换，不够报差额',state,now);
   assert.equal(result.data.rows[0].gap,6);
   const found=JSON.parse(requests[2].messages.at(-1).content);
-  assert.deepEqual(found,{name:'足球',matches:1,currency:'积分'});
+  assert.deepEqual(found,{name:'足球',matches:1,currency:'积分',order:{purpose:'direct',calendar:false,next:'quote'}});
   assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_OTHER/);
   await assert.rejects(replay([plan],[inspect],[football]).service.chat('兑换',state,now),/ASSISTANT_UNAVAILABLE/);
 });
