@@ -281,13 +281,13 @@
     if (value && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) { fail('时间必须为 HH:mm'); }
     return value;
   }
-  function validateRows(rows, label, validate) {
+  function validateRows(rows, label, validate, checkId) {
     var seen = Object.create(null);
     var i;
     if (!Array.isArray(rows)) { fail(label + '格式无效'); }
     for (i = 0; i < rows.length; i += 1) {
       object(rows[i], label);
-      id(rows[i].id, label + '标识');
+      (checkId || id)(rows[i].id, label + '标识');
       if (seen[rows[i].id]) { fail(label + '标识重复'); }
       seen[rows[i].id] = true;
       validate(rows[i]);
@@ -306,6 +306,11 @@
     if (name === '未分类') { fail('“未分类”是保留名称'); }
     return name;
   }
+  function categoryId(value) {
+    // Derived 'category-' + action.id must still fit when the public action ID is 200 characters.
+    if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,209}$/.test(value)) { fail('加分分类标识无效'); }
+    return value;
+  }
   function categoryIndex(state) {
     var names = Object.create(null), byId = Object.create(null);
     validateRows(pointCategoryCatalog(state), '加分分类', function (row) {
@@ -314,15 +319,15 @@
       names[name] = true;
       bool(row.archived, '分类停用状态');
       byId[row.id] = row;
-    });
+    }, categoryId);
     return byId;
   }
   function checkStoredCategory(byId, value) {
-    if (value !== undefined && value !== '' && !byId[id(value, '加分分类标识')]) { fail('加分分类不存在'); }
+    if (value !== undefined && value !== '' && !byId[categoryId(value)]) { fail('加分分类不存在'); }
   }
   function setPointCategory(categories, record, value) {
     if (value === '') { record.categoryId = ''; return; }
-    var category = find(categories, id(value, '加分分类标识'));
+    var category = find(categories, categoryId(value));
     if (!category) { fail('加分分类不存在'); }
     if (category.archived && category.id !== record.categoryId) { fail('该分类已停用，请重新选择'); }
     record.categoryId = category.id;
@@ -331,10 +336,10 @@
     actionFields(action, ['category']);
     var input = object(action.category, '加分分类');
     if (Object.keys(input).some(function (key) { return ['id', 'name', 'archived'].indexOf(key) < 0; })) { fail('加分分类包含无效字段'); }
-    var key = optionalId(input.id, '加分分类标识');
+    var key = input.id === undefined || input.id === null || input.id === '' ? '' : categoryId(input.id);
     var previous = key ? find(categories, key) : null;
     if (key && !previous) { fail('加分分类不存在'); }
-    var record = { id: key || id('category-' + action.id, '加分分类标识'), name: categoryName(field(input, previous, 'name')),
+    var record = { id: key || categoryId('category-' + action.id), name: categoryName(field(input, previous, 'name')),
       archived: bool(field(input, previous, 'archived', false), '分类停用状态') };
     if (previous) { categories[categories.indexOf(previous)] = record; }
     else { categories.push(record); }
@@ -932,7 +937,7 @@
     state.points.forEach(function (record) {
       var day = dateKey(record.at, zone);
       if (day < previousFrom || day > to) { return; }
-      var row = byId[record.categoryId || ''];
+      var row = byId[record.categoryId || ''] || byId[''];
       if (day <= previousTo) { row.previousPoints += record.points; row.previousCount += 1; }
       else if (day >= from) { row.points += record.points; row.count += 1; }
     });

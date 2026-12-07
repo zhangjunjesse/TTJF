@@ -115,14 +115,18 @@ async function dailyBackup({ databasePath, backupDir, now = new Date() } = {}) {
   let status = 'current';
   if (!await checkExisting(output, source)) {
     const stage = path.join(dir, '.stage-' + process.pid + '-' + processStart + '-' + crypto.randomBytes(16).toString('hex') + '.sqlite');
-    await backupDatabase({ databasePath: source, output: stage });
     try {
+      await backupDatabase({ databasePath: source, output: stage, skipSourceChecks: true });
       requireDirectory(dir);
       try { fs.linkSync(stage, output); status = 'created'; }
       catch (error) {
         if (error.code !== 'EEXIST' || !await checkExisting(output, source)) throw error;
       }
-    } finally { removeRegular(stage, source); }
+    } finally {
+      for (const suffix of ['', '-journal', '-wal', '-shm']) {
+        removeRegular(stage + suffix, source);
+      }
+    }
   }
   // Make publication durable before expiring any older recovery point.
   if (process.platform !== 'win32') {
@@ -136,7 +140,9 @@ async function dailyBackup({ databasePath, backupDir, now = new Date() } = {}) {
 module.exports = { dailyBackup };
 if (require.main === module) {
   const databasePath = process.env.SQLITE_FILE || path.resolve(__dirname, '..', 'data', 'ttjf.sqlite');
-  dailyBackup({ databasePath, backupDir: process.env.SQLITE_BACKUP_DIR }).then(result => console.log(JSON.stringify(result))).catch(() => {
+  const rawBackupDir = process.env.SQLITE_BACKUP_DIR;
+  const backupDir = rawBackupDir && rawBackupDir.trim() ? rawBackupDir : undefined;
+  dailyBackup({ databasePath, backupDir }).then(result => console.log(JSON.stringify(result))).catch(() => {
     console.error('Daily SQLite backup failed. Check the private paths, available disk space and database integrity.');
     process.exitCode = 1;
   });

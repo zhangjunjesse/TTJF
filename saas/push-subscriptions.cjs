@@ -71,13 +71,18 @@ function createPushSubscriptions({ store, auth, now, publicKey }) {
       if (!view.enabled) S.fail(503, 'PUSH_DISABLED', '此服务尚未启用设备推送');
       const sampled = new Date(now());
       const { endpoint, p256dh, auth: secret } = readSubscription(body?.subscription, sampled);
-      const existing = (await client.query('SELECT * FROM saas_push_subscriptions WHERE endpoint=$1', [endpoint])).rows[0];
+      const existing = (await client.query(`SELECT p.*,
+        (s.token_hash IS NULL OR s.revoked_at IS NOT NULL OR s.expires_at <= $2 OR m.user_id IS NULL) AS stale
+        FROM saas_push_subscriptions p
+        LEFT JOIN saas_sessions s ON s.token_hash=p.session_hash AND s.user_id=p.user_id
+        LEFT JOIN saas_memberships m ON m.family_id=p.family_id AND m.user_id=p.user_id
+        WHERE p.endpoint=$1`, [endpoint, sampled])).rows[0];
       if (existing) {
         const sameScope = existing.session_hash === session && existing.family_id === view.familyId;
         const sameKeys = S.equal(existing.auth, secret) && S.equal(existing.p256dh, p256dh);
-        if (sameScope && sameKeys) return { subscribed: true };
-        // A new session must present the registered device secret and public key.
-        if (!sameScope && !sameKeys) invalidSubscription();
+        if (!existing.stale && sameScope && sameKeys) return { subscribed: true };
+        // A new session must present the registered device secret and public key unless the old binding is stale.
+        if (!existing.stale && !sameScope && !sameKeys) invalidSubscription();
         // A fresh id isolates in-flight provider replies and delivery receipts.
         await client.query('DELETE FROM saas_push_subscriptions WHERE id=$1', [existing.id]);
       }

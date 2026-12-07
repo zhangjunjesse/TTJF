@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'partner-game.js'), 'utf8');
+const { gameHtml } = require('../saas/partner-games.cjs');
 const CHANNEL = 'ttjf-partner-game-v1';
 
 function fixture(options = {}) {
@@ -31,7 +32,7 @@ function fixture(options = {}) {
       const frame = { attributes: {}, messages: [], releases: 0, focused: false,
         setAttribute(key, value) { this.attributes[key] = value; },
         focus() { document.activeElement = this; },
-        contentWindow: { postMessage(value, origin) { frame.messages.push({ value, origin }); },
+        contentWindow: { postMessage(value, origin) { frame.messages.push({ value: JSON.parse(JSON.stringify(value)), origin }); },
           focus() { frame.focused = true; }, releasePartnerGame() { frame.releases++; } }
       };
       frames.push(frame); return frame;
@@ -60,7 +61,7 @@ function fixture(options = {}) {
     }
   });
   function message(value, override = {}) {
-    listeners.message({ origin: window.location.origin, source: frames.at(-1)?.contentWindow, data: { channel: CHANNEL, ...value }, ...override });
+    listeners.message({ origin: 'null', source: frames.at(-1)?.contentWindow, data: { channel: CHANNEL, ...value }, ...override });
   }
   function launch(id = 'demo-one') {
     api.afterRender();
@@ -78,7 +79,8 @@ test('partner page opens only the operator entry, then waits for its first actua
   assert.doesNotMatch(f.api.page(), /积分操作|data-action="farm-open"|选择游戏/);
   const frame = f.launch();
   assert.equal(frame.src, '/games/demo-one/index.html');
-  assert.equal(frame.attributes.sandbox, 'allow-scripts allow-same-origin');
+  assert.equal(frame.attributes.sandbox, 'allow-scripts');
+  assert.equal(frame.attributes.referrerpolicy, 'no-referrer');
   assert.equal(f.api.diagnostics().state, 'loading');
   assert.equal(f.nodes.enter.disabled, true);
   if (frame.onload) frame.onload(); assert.equal(f.api.diagnostics().state, 'loading');
@@ -98,7 +100,7 @@ test('ordinary parent renders preserve the attached frame and do not repeat cata
   assert.equal(f.frames.length, 1);
   assert.equal(f.calls.length, 1);
   assert.equal(f.host.children[0], frame);
-  assert.equal(frame.releases, 0);
+  assert.equal(frame.messages.length, 0);
 });
 
 test('an empty selection displays a settled status and no game controls or frame', () => {
@@ -136,12 +138,12 @@ test('leaving the game releases WebGL, removes the frame and aborts pending work
   f.message({ type: 'ready' }); f.listeners.focus();
   const request = f.calls.at(-1);
   f.active(false); f.api.beforeRender(false);
-  assert.equal(frame.releases, 1);
+  assert.deepEqual(frame.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
   assert.equal(frame.parentNode, null);
   assert.equal(request.aborts, 1);
   assert.equal(f.timers.size, 0);
   request.done(200, { game: null });
-  assert.equal(frame.messages.length, 0);
+  assert.equal(frame.messages.length, 1);
   assert.equal(f.api.diagnostics().active, false);
 });
 
@@ -155,10 +157,10 @@ test('family switches ignore old catalog results and old game responses', () => 
   old.done(200, { game: null });
   f.message({ type: 'ready' }, { source: previous.contentWindow });
   assert.equal(f.api.diagnostics().state, 'loading');
-  assert.equal(previous.messages.length, 0);
+  assert.deepEqual(previous.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
   f.message({ type: 'ready' });
   assert.equal(f.api.diagnostics().state, 'ready');
-  assert.equal(current.releases, 0);
+  assert.equal(current.messages.length, 0);
 });
 
 test('loading failures have a keyboard reachable retry and retry mounts only one fresh frame', () => {
@@ -168,7 +170,7 @@ test('loading failures have a keyboard reachable retry and retry mounts only one
   assert.equal(f.document.activeElement, f.nodes.retry);
   assert.equal(f.nodes.title.textContent, '伙伴');
   assert.doesNotMatch(f.nodes.message.textContent, /private details/);
-  assert.equal(previous.releases, 1);
+  assert.deepEqual(previous.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
   f.click(f.nodes.retry); assert.equal(f.document.activeElement, f.nodes.panel);
   f.calls.at(-1).done(200, { game: { id: 'demo-one', title: 'First game', entry: '/games/demo-one/index.html' } });
   f.message({ type: 'ready' });
@@ -182,11 +184,11 @@ test('live operator changes replace the scene, while unchanged selection preserv
   [...f.timers.values()][0]();
   assert.equal(f.calls.at(-1).url, '/api/partner-game');
   f.calls.at(-1).done(200, { selectionRevision: 2, game: { id: 'demo-one', title: 'Same game', entry: '/games/demo-one/index.html' } });
-  assert.equal(f.frames.length, 1); assert.equal(initial.releases, 0);
+  assert.equal(f.frames.length, 1); assert.equal(initial.messages.length, 0);
   assert.equal(initial.title, 'Same game'); assert.equal(f.nodes.title.textContent, 'Same game');
   f.listeners.focus();
   f.calls.at(-1).done(200, { selectionRevision: 3, game: { id: 'demo-two', title: 'Second game', entry: '/games/demo-two/index.html' } });
-  assert.equal(initial.releases, 1); assert.equal(f.frames.length, 2);
+  assert.deepEqual(initial.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]); assert.equal(f.frames.length, 2);
   assert.equal(f.frames[1].src, '/games/demo-two/index.html');
   if (f.frames[1].onload) f.frames[1].onload();
   assert.equal(f.api.diagnostics().state, 'loading');
@@ -201,7 +203,7 @@ test('live operator changes replace the scene, while unchanged selection preserv
 test('an open partner page releases a withdrawn game and picks up the next published game', () => {
   const f = fixture(), initial = f.launch(); f.message({ type: 'ready' });
   initial.focus(); f.listeners.focus(); f.calls.at(-1).done(200, { game: null });
-  assert.equal(initial.releases, 1);
+  assert.deepEqual(initial.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
   assert.equal(f.host.children.length, 0);
   assert.equal(f.nodes.title.textContent, '伙伴');
   assert.equal(f.document.activeElement, f.nodes.panel);
@@ -215,13 +217,51 @@ test('an open partner page releases a withdrawn game and picks up the next publi
   assert.equal(f.document.activeElement, f.nodes.enter);
 });
 
-test('an alternate bundled game without a release hook explicitly loses its actual canvas context', () => {
+test('disposing a sandboxed cross-origin frame notifies via postMessage without touching contentDocument', () => {
   const f = fixture(), frame = f.launch('demo-two');
-  let losses = 0;
-  delete frame.contentWindow.releasePartnerGame;
-  frame.contentDocument = { querySelectorAll: () => [{ getContext: () => ({ getExtension: () => ({ loseContext() { losses++; } }) }) }] };
+  Object.defineProperty(frame, 'contentDocument', { get() { throw new Error('Blocked cross-origin access'); } });
+  Object.defineProperty(frame.contentWindow, 'releasePartnerGame', { get() { throw new Error('Blocked cross-origin access'); } });
   f.api.dispose();
-  assert.equal(losses, 1); assert.equal(frame.parentNode, null);
+  assert.deepEqual(frame.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
+  assert.equal(frame.parentNode, null);
+});
+
+test('sandboxed startup observer notifies parent with wildcard origin and releases hooks/canvas on parent release message', () => {
+  const html = gameHtml(Buffer.from('<!doctype html><canvas></canvas><script>play();</script>'), {
+    id: 'demo-two', title: 'Demo Two', entry: '/games/demo-two/index.html', readyOnLoad: true
+  }).toString('utf8');
+  const scriptMatch = /^<!doctype html><script>([\s\S]*?)<\/script>/i.exec(html);
+  assert.ok(scriptMatch, 'gameHtml injects startup observer script');
+  const listeners = {}, sent = [];
+  let hookCalls = 0, webgl2Losses = 0, webglLosses = 0;
+  const parent = { postMessage(value, origin) { sent.push({ value: JSON.parse(JSON.stringify(value)), origin }); } };
+  const canvases = [
+    { getContext: type => type === 'webgl2' ? { getExtension: ext => ext === 'WEBGL_lose_context' ? { loseContext() { webgl2Losses++; } } : null } : null },
+    { getContext: type => type === 'webgl' ? { getExtension: ext => ext === 'WEBGL_lose_context' ? { loseContext() { webglLosses++; } } : null } : null }
+  ];
+  const win = {
+    parent,
+    location: { origin: 'null' },
+    releasePartnerGame() { hookCalls++; },
+    addEventListener(name, cb) { (listeners[name] ||= []).push(cb); },
+    removeEventListener(name, cb) { listeners[name] = (listeners[name] || []).filter(fn => fn !== cb); }
+  };
+  vm.runInNewContext(scriptMatch[1], {
+    window: win,
+    document: { querySelectorAll: selector => selector === 'canvas' ? canvases : [] },
+    setTimeout(fn) { fn(); return 1; }
+  });
+  listeners.load[0]();
+  assert.deepEqual(sent, [{ value: { channel: CHANNEL, type: 'ready' }, origin: '*' }]);
+  listeners.message.forEach(fn => fn({ source: {}, data: { channel: CHANNEL, type: 'release' } }));
+  listeners.message.forEach(fn => fn({ source: parent, data: { channel: 'other', type: 'release' } }));
+  assert.equal(hookCalls, 0);
+  assert.equal(webgl2Losses, 0);
+  assert.equal(webglLosses, 0);
+  listeners.message.forEach(fn => fn({ source: parent, data: { channel: CHANNEL, type: 'release' } }));
+  assert.equal(hookCalls, 1);
+  assert.equal(webgl2Losses, 1);
+  assert.equal(webglLosses, 1);
 });
 
 test('a failed scene ignores a previously started catalog refresh until the user retries', () => {
@@ -250,6 +290,7 @@ test('a canonical server-returned game needs no duplicated client catalog and ha
   assert.equal(frame.src, '/games/new-game-2/index.html');
   if (frame.onload) frame.onload();
   assert.equal(f.api.diagnostics().state, 'loading');
+  f.message({ type: 'ready' }, { origin: 'https://family.test' });
   f.message({ type: 'ready' }, { origin: 'https://other.test' });
   f.message({ type: 'ready' }, { source: {} });
   f.message({ type: 'ready', channel: 'other' });
@@ -262,7 +303,7 @@ test('a canonical server-returned game needs no duplicated client catalog and ha
   assert.equal(frame.messages.length, 0);
   f.message({ type: 'error' });
   assert.equal(f.api.diagnostics().state, 'error');
-  assert.equal(frame.releases, 1);
+  assert.deepEqual(frame.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
 });
 
 test('noncanonical game identifiers and mismatched paths cannot mount a frame', () => {
@@ -291,7 +332,7 @@ test('server titles stay plain text and malformed live selections release the ol
   const frame = f.frames[0]; f.message({ type: 'ready' }); f.listeners.focus();
   f.calls.at(-1).done(200, { game: { id: 'new-game-2', entry: 'https://other.test/game', title } });
   assert.equal(f.api.diagnostics().state, 'error');
-  assert.equal(frame.releases, 1);
+  assert.deepEqual(frame.messages, [{ value: { channel: CHANNEL, type: 'release' }, origin: '*' }]);
   assert.equal(f.host.children.length, 0);
 });
 

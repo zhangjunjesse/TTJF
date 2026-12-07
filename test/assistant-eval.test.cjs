@@ -8,7 +8,7 @@ const path = require('node:path');
 const { runEvaluation, FIXED_NOW, EXIT, parseArgs } = require('../tools/eval-assistant-intent.cjs');
 
 function directory(t) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-assistant-eval-'));
+  const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ttjf-assistant-eval-'));
   t.after(() => {
     assert.equal(path.dirname(base), fs.realpathSync(os.tmpdir()));
     fs.rmSync(base, { recursive: true, force: true });

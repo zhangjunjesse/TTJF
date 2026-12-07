@@ -8,9 +8,12 @@ const SHANGHAI_OFFSET = 8 * 60 * 60 * 1000;
 const RETRY_DELAY = 15 * 60 * 1000;
 
 async function runBackupWorker(databasePath) {
-  const worker = new Worker(require.resolve('./daily-backup.cjs'), {
-    env: { ...process.env, SQLITE_FILE: databasePath }
-  });
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'SQLITE_FILE') delete env[key];
+  }
+  env.SQLITE_FILE = databasePath;
+  const worker = new Worker(require.resolve('./daily-backup.cjs'), { env });
   const [code] = await once(worker, 'exit');
   if (code !== 0) throw new Error('Daily backup worker failed');
 }
@@ -20,21 +23,30 @@ function startDailyBackups({ databasePath, reportError, runBackup = runBackupWor
   let timer;
   let running;
 
+  function schedule(delay, target) {
+    if (!closed) timer = setTimeout(() => start(target), delay).unref();
+  }
+
   async function check() {
     const started = Date.now();
     const nextMidnight = started + DAY - ((started + SHANGHAI_OFFSET) % DAY);
-    let delay;
     try {
       await runBackup(databasePath);
-      delay = Math.max(0, nextMidnight - Date.now());
+      schedule(Math.max(0, nextMidnight - Date.now()), nextMidnight);
     } catch {
       reportError('DAILY_BACKUP_FAILED');
-      delay = RETRY_DELAY;
+      schedule(RETRY_DELAY, Date.now() + RETRY_DELAY);
     }
-    if (!closed) timer = setTimeout(start, delay).unref();
   }
 
-  function start() { running = check(); }
+  function start(target) {
+    const now = Date.now();
+    if (target !== undefined && now < target) {
+      schedule(Math.min(DAY, target - now), target);
+      return;
+    }
+    running = check();
+  }
   start();
   return async function stopDailyBackups() {
     closed = true;

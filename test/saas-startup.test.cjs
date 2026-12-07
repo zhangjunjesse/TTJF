@@ -16,7 +16,8 @@ test('removed PostgreSQL constructor options fail before opening a new database'
 });
 
 test('direct Node startup initializes the configured account and explicit test mail, preserving accounts after restart', { timeout: 30000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-startup-'));
+  const tmpRoot = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(tmpRoot, 'ttjf-startup-'));
   const databasePath = path.join(directory, 'app.sqlite'), mailDirectory = path.join(directory, 'mail');
   const portProbe = net.createServer();
   await new Promise(resolve => portProbe.listen(0, '127.0.0.1', resolve));
@@ -39,7 +40,7 @@ test('direct Node startup initializes the configured account and explicit test m
   }
   t.after(async () => {
     await stop();
-    assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(directory), tmpRoot);
     assert.match(path.basename(directory), /^ttjf-startup-[A-Za-z0-9]+$/);
     assert.equal(fs.realpathSync(directory), directory);
     fs.rmSync(directory, { recursive: true, force: true });
@@ -99,9 +100,10 @@ test('direct Node startup initializes the configured account and explicit test m
 });
 
 test('ordinary CLI startup fails without SMTP instead of silently creating a file mailbox', { timeout: 15000 }, t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-no-smtp-'));
+  const tmpRoot = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(tmpRoot, 'ttjf-no-smtp-'));
   t.after(() => {
-    assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(directory), tmpRoot);
     assert.match(path.basename(directory), /^ttjf-no-smtp-[A-Za-z0-9]+$/);
     assert.equal(fs.realpathSync(directory), directory);
     fs.rmSync(directory, { recursive: true, force: true });

@@ -201,7 +201,7 @@ async function createSaasServer(options = {}) {
         const query = new URL(request.url, publicOrigin).searchParams;
         const selected = query.size === 1 && query.getAll('gameId').length === 1 && partnerGameCatalog.find(game => game.id === query.get('gameId'));
         if (!selected) S.fail(400, 'VALIDATION_ERROR', '请选择已上架的游戏进行预览');
-        return serveHtml(request, response, readGameHtml(selected, selected.entry), { 'Content-Security-Policy': GAME_POLICY + '; sandbox allow-scripts' });
+        return serveHtml(request, response, readGameHtml(selected, selected.entry), { 'Content-Security-Policy': GAME_POLICY });
       }
       return serveHtml(request, response, readHtmlFile('operator-partner-games.html'), { 'Content-Security-Policy': OPERATOR_POLICY, 'X-Frame-Options': 'DENY' });
     });

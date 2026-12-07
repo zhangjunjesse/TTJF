@@ -394,10 +394,11 @@ async function run() {
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_OPERATOR_CASE');
   Q.phase('partner-operator-' + CASE);
   const options = { partnerGameOperatorEmails: [operator] };
+  const tmpRoot = fs.realpathSync(os.tmpdir());
   let staticRoot;
   try {
     if (CASE !== 'empty') {
-      staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-operator-catalog-'));
+      staticRoot = fs.mkdtempSync(path.join(tmpRoot, 'ttjf-operator-catalog-'));
       writeSampleRoot(staticRoot);
       const game = { ...sample };
       if (CASE === 'sync-failure' || CASE === 'load-failure') {
@@ -422,7 +423,7 @@ async function run() {
     assert.deepEqual(Q.report.pageErrors.map(error => error.message), expectedErrors);
   } finally {
     if (staticRoot) {
-      assert.equal(path.dirname(staticRoot), path.resolve(os.tmpdir()));
+      assert.equal(path.dirname(staticRoot), tmpRoot);
       assert.match(path.basename(staticRoot), /^ttjf-operator-catalog-[A-Za-z0-9]+$/);
       assert.equal(fs.realpathSync(staticRoot), staticRoot);
       fs.rmSync(staticRoot, { recursive: true, force: true });

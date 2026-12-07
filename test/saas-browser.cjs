@@ -227,11 +227,12 @@ async function reservePort() {
   assert.notEqual(port, 4178); assert.notEqual(port, 4180); return port;
 }
 async function createEnvironment(options = {}) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-saas-browser-'));
+  const tmpRoot = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(tmpRoot, 'ttjf-saas-browser-'));
   const databasePath = path.join(directory, 'browser.sqlite');
   let database;
   function removeTemporary() {
-    assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(directory), tmpRoot);
     assert.match(path.basename(directory), /^ttjf-saas-browser-[A-Za-z0-9]+$/);
     assert.equal(fs.realpathSync(directory), directory);
     fs.rmSync(directory, { recursive: true, force: true });

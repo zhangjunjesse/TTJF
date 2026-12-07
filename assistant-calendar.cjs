@@ -54,7 +54,7 @@ function priorCalendar(state,options) {
   const card=rowsOf(options.draft)[entry.index];
   if (entry.status!=='pending' || card?.action?.type!=='task.save') return;
   const task=card.action.payload.task;
-  if (!task.id) return {status:'pending',task};
+  if (!task.id) return {status:'pending',task,fields:card.calendarProposalFields};
   const saved=activeTask(state,task.id);
   if (!saved) return;
   // Older cards have no field list. Only values they actually included can be inherited.
@@ -128,7 +128,8 @@ function editDescription(base,fields,actual,original) {
     remindDays:'提前 '+actual.remindDays+' 天提醒'};
   return (base==='pending'?'接着上份草稿修改':'以已保存的日程为准')+'，'+fields.map(key=>captions[key]).join('、')+'。';
 }
-function proposal(task,state,options,normalize,now,change) {
+function proposal(task,state,options,normalize,now,change,explicitFields) {
+  const supplied = !task.id && !change ? (explicitFields || editableFields.filter(key=>Object.hasOwn(task,key))) : null;
   if (!task.id) task={type:'task',time:'',...task};
   const duplicate = !task.id && state.tasks.find(t=>!t.deleted && t.title===task.title && t.date===task.date && t.time===(task.time||''));
   if (duplicate) return clarify(details(duplicate)+' 已在日历中。请核对已有事项。');
@@ -142,6 +143,8 @@ function proposal(task,state,options,normalize,now,change) {
       result.calendarEditFields=editableFields.filter(key=>Object.hasOwn(change.edit,key));
       result.calendarTurnFields=editableFields.filter(key=>Object.hasOwn(change.patch,key));
       editSummary=editDescription(change.base,result.calendarEditFields,actual,original);
+    } else if (supplied) {
+      result.calendarProposalFields=supplied;
     }
     const moved=original && (original.date!==actual.date || original.time!==actual.time);
     const description=moved ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
@@ -176,7 +179,7 @@ function changeError(args,expected) {
     return '操作、目标时间或选用的日程版本发生变化，请重新核对。';
   }
 }
-function prepareChange(task,args,state,now,options,normalize) {
+function prepareChange(task,args,state,now,options,normalize,priorFields) {
   if (args.operation==='cancel') {
     if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是删除已保存的日程？请核对后再操作。');
     return normalize({type:'task.delete',payload:{taskId:task.id}},state,now);
@@ -185,7 +188,8 @@ function prepareChange(task,args,state,now,options,normalize) {
   const patch={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
   if (!task.id) {
     if (args.base==='saved') return clarify('这条日程还没有保存，要接着上份草稿改吗？');
-    return proposal({...task,...patch},state,options,normalize,now);
+    const fields=editableFields.filter(key=>(priorFields?priorFields.includes(key):Object.hasOwn(task,key)) || Object.hasOwn(patch,key));
+    return proposal({...task,...patch},state,options,normalize,now,null,fields);
   }
   return existingProposal(task,patch,args.base,state,options,normalize,now,true);
 }
@@ -196,13 +200,14 @@ function calendarChange(args,state,now,options,normalize) {
   if ((args.sourceDate!==undefined && !validDate(args.sourceDate)) || (args.date!==undefined && !validDate(args.date))) {
     return clarify('请核对日历日期。');
   }
-  let matches;
+  let matches, priorFields;
   if (args.reference==='last') {
     const prior=priorCalendar(state,options);
     if (!prior) return clarify('上次的日程无法继续使用，请重新核对当前日程的日期和名称。');
     const task=prior.saved ?? prior.task;
     if (!matchingTasks([task],args).length) return clarify('指定的原事项与上次的日程不一致，请核对要修改哪一条。');
     matches=[task];
+    priorFields=prior.fields;
     if (args.base===undefined && prior.status==='pending') args={...args,base:'pending'};
   } else {
     if (!args.title && !args.sourceDate && !args.sourceTime) return clarify('想改哪条日程？请说原来的日期或事项名称。');
@@ -213,7 +218,7 @@ function calendarChange(args,state,now,options,normalize) {
   }
   if (!matches.length) return clarify('在当前家庭日历中找不到对应事项，请核对原日期和事项名称。');
   if (matches.length>1) return choicesFor(matches,args);
-  return prepareChange(matches[0],args,state,now,options,normalize);
+  return prepareChange(matches[0],args,state,now,options,normalize,priorFields);
 }
 
 module.exports={calendarRead,calendarChange,prepareChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,priorCalendar,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};

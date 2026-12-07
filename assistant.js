@@ -53,9 +53,16 @@
     var row = find(M.pointCategories(state), choice.categoryId);
     return row ? answer('「' + row.name + '」已在家庭分类中，加分时可以直接选用。') : clarify('请说要创建的积分分类名称。');
   }
-  function pointCategoryCaption(fields, decision, category) {
+  function resolveAwardCategory(state, fields, decision, item) {
+    var categoryId = fields.categoryId !== undefined ? fields.categoryId :
+      (!fields.newCategoryName && !fields.suggestedCategoryName && !decision.suggestedCategoryName && item ? item.categoryId : undefined);
+    var category = categoryId ? find(M.pointCategories(state), categoryId) : null;
+    return {categoryId:categoryId, category:category, unresolved:!!(categoryId && (!category || category.archived))};
+  }
+  function pointCategoryCaption(fields, decision, category, missingOrArchived) {
     if (fields.newCategoryName) { return '新建并归入「' + fields.newCategoryName + '」'; }
     if (decision.suggestedCategoryName) { return '未分类，可新建「' + decision.suggestedCategoryName + '」'; }
+    if (missingOrArchived) { return category ? '原分类已归档，请重选分类' : '原分类已更新，请重选分类'; }
     return category ? category.name : '未分类';
   }
   function plain(value) { return !!value && Object.prototype.toString.call(value) === '[object Object]'; }
@@ -188,8 +195,9 @@
     try { M.apply(state, flat, now); }
     catch (error) { return clarify(error.message); }
     if (type === 'points.add') {
+      var resolved = resolveAwardCategory(state, payload, decision, row);
       summary = '+' + payload.points + ' 分 · ' + payload.name + (payload.reason ? ' · ' + payload.reason : '') + ' · ' +
-        pointCategoryCaption(payload, decision, find(M.pointCategories(state), payload.categoryId));
+        pointCategoryCaption(payload, decision, resolved.category, resolved.unresolved);
     }
     return Object.assign({kind:'action', action:{type:type,payload:payload}, title:title, summary:summary},decision);
   }
@@ -218,6 +226,6 @@
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
   return {normalize:normalize, query:query, fillPointCategory:fillPointCategory, namedPointCategory:namedPointCategory,
-    pointCategoryCreationDraft:pointCategoryCreationDraft, pointCategoryCaption:pointCategoryCaption,
+    pointCategoryCreationDraft:pointCategoryCreationDraft, resolveAwardCategory:resolveAwardCategory, pointCategoryCaption:pointCategoryCaption,
     configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

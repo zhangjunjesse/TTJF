@@ -637,3 +637,137 @@ test('model: balance, ledger, week, rules, requests and settings are determinist
   assert.equal((await modelTool('read_family_settings').chat('查看家庭积分设置',state,now)).data.monthEndDays,3);
   assert.equal(JSON.stringify(state),before);
 });
+
+test('points.add with itemId and omitted categoryId reflects active or archived template category across tools and assistant.js',async()=>{
+  const A=require('../assistant.js');
+  const T=require('../assistant-tools.cjs');
+  const state=seed();
+  state.pointCategories=[...M.pointCategories(state),{id:'stage',name:'舞台表达',archived:false},{id:'old',name:'旧活动',archived:true}];
+  state.pointItems.push(
+    {id:'story-active',name:'讲故事',points:4,enabled:true,categoryId:'stage'},
+    {id:'story-archived',name:'旧台词',points:3,enabled:true,categoryId:'old'}
+  );
+  const before=JSON.stringify(state);
+  const activeDraft=await awardTool({itemId:'story-active'}).chat('按讲故事加分',state,now);
+  assert.match(activeDraft.summary,/舞台表达/);
+  assert.doesNotMatch(activeDraft.summary,/未分类/);
+  const activeLegacy=A.normalize({kind:'action',action:{type:'points.add',payload:{itemId:'story-active'}}},state,now);
+  assert.match(activeLegacy.summary,/舞台表达/);
+  assert.doesNotMatch(activeLegacy.summary,/未分类/);
+  assert.equal(M.apply(state,{id:'confirm-active',type:'points.add',...activeDraft.action.payload},now,T.ZONE).points.at(-1).categoryId,'stage');
+
+  const archivedDraft=await awardTool({itemId:'story-archived'}).chat('按旧台词加分',state,now);
+  assert.match(archivedDraft.summary,/原分类已归档，请重选分类/);
+  assert.doesNotMatch(archivedDraft.summary,/未分类/);
+  const archivedLegacy=A.normalize({kind:'action',action:{type:'points.add',payload:{itemId:'story-archived'}}},state,now);
+  assert.match(archivedLegacy.summary,/原分类已归档，请重选分类/);
+  assert.doesNotMatch(archivedLegacy.summary,/未分类/);
+
+  const overrideClear=await awardTool({itemId:'story-archived',categoryId:''}).chat('按旧台词加分，这次未分类',state,now);
+  assert.match(overrideClear.summary,/未分类/);
+  assert.doesNotMatch(overrideClear.summary,/已归档/);
+  assert.equal(JSON.stringify(state),before);
+});
+
+test('read_category_trends matches categoryName case-insensitively and defers newly created category names with after',async()=>{
+  const T=require('../assistant-tools.cjs');
+  let state=M.apply(seed(),{id:'cat-music',type:'pointCategory.save',category:{name:'Music'}},now,T.ZONE);
+  const musicId=state.pointCategories.at(-1).id;
+  state=M.apply(state,{id:'award-music',type:'points.add',name:'练琴',points:6,categoryId:musicId},now,T.ZONE);
+  const matched=await trends({categoryName:'music',period:'week'}).chat('Music这周多少分',state,now);
+  assert.equal(matched.kind,'answer');
+  assert.equal(matched.data.rows[0].categoryId,musicId);
+  assert.equal(matched.data.rows[0].points,6);
+
+  const empty=seed();
+  const award=T.executeTool('draft_award',{name:'弹钢琴',points:5,newCategoryName:'Piano'},empty,now);
+  const deferred=T.executeTool('read_category_trends',{categoryName:'piano',period:'week',after:[0]},empty,now);
+  assert.equal(deferred.kind,'answer');
+  assert.equal(deferred.deferred,true);
+  assert.deepEqual(deferred.after,[0]);
+  const plan=T.joinSteps([award,deferred]);
+  assert.equal(plan.steps[1].deferred,true);
+  const booked=M.apply(empty,{id:'create-piano',type:'points.add',...award.action.payload},now,T.ZONE);
+  const resolved=T.resolveFollowup(plan,booked,now,{committedIndexes:[0]});
+  assert.equal(resolved.steps[1].deferred,false);
+  assert.equal(resolved.steps[1].kind,'answer');
+  assert.equal(resolved.steps[1].data.rows[0].name,'Piano');
+  assert.equal(resolved.steps[1].data.rows[0].points,5);
+
+  // Invalid combinations still reject immediately even when after is present.
+  assert.equal(T.executeTool('read_category_trends',{categoryName:'Piano',days:7,period:'week',after:[0]},empty,now).kind,'clarify');
+  assert.equal(T.executeTool('read_category_trends',{categoryName:'   ',after:[0]},empty,now).kind,'clarify');
+  assert.equal(T.executeTool('read_category_trends',{categoryName:'Piano',categoryId:'study',after:[0]},empty,now).kind,'clarify');
+});
+
+test('app.js card controls, draft presentation and confirm apply stay consistent for itemId with omitted categoryId',()=>{
+  const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
+  const T=require('../assistant-tools.cjs');
+  const Home=require('../home-points.js');
+  let chatConfig, enter, state=seed();
+  state.pointCategories=[...M.pointCategories(state),{id:'stage',name:'舞台表达',archived:false},{id:'old',name:'旧活动',archived:true}];
+  state.pointItems.push(
+    {id:'story-active',name:'讲故事',points:4,enabled:true,categoryId:'stage'},
+    {id:'story-archived',name:'旧台词',points:3,enabled:true,categoryId:'old'}
+  );
+  const elements=new Map();
+  const makeEl=(id='')=>({id,innerHTML:'',textContent:'',className:'',style:{},scrollTop:0,hidden:false,disabled:false,attributes:{},children:[],
+    getAttribute(k){return this.attributes[k]||null;},setAttribute(k,v){this.attributes[k]=v;},removeAttribute(k){delete this.attributes[k];},
+    focus(){},querySelector:()=>null,querySelectorAll:()=>[],classList:{add(){},remove(){},toggle(){}},
+    appendChild(n){this.children.push(n);},removeChild(){},contains:()=>false,getClientRects:()=>[]});
+  for (const id of ['app','toast','main','sheet-title','parent-error','form-error']) elements.set(id,makeEl(id));
+  const docListeners={}, doc={hidden:false,body:makeEl('body'),documentElement:{style:{setProperty(){}},classList:{toggle(){}}},activeElement:null,
+    addEventListener(name,fn){(docListeners[name]||(docListeners[name]=[])).push(fn);},getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>makeEl()};
+  const challenges=[];
+  const win={__TTJF_SAAS__:true,FamilyModel:M,FamilyHomePoints:Home,innerWidth:390,innerHeight:844,
+    performance:{now:()=>0},localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    location:{protocol:'https:',hash:'',pathname:'/',search:''},history:{replaceState(){}},
+    addEventListener(){},requestAnimationFrame(){},matchMedia:()=>({matches:false}),getComputedStyle:()=>({getPropertyValue:()=>''}),
+    FamilySaas:{ready:()=>true,owns:()=>true,isOwner:()=>true,capture:()=>({}),current:()=>true,track:()=>()=>{},
+      request(method,url,body,cb){
+        if (url==='/api/parent/device') return cb(200,{enabled:false});
+        if (url==='/api/parent/challenge') { challenges.push(body); return cb(200,{challengeId:'c1',method:'pin',expiresAt:new Date(now.getTime()+60000).toISOString()}); }
+      },
+      start(opts){enter=opts.enter;}},
+    FamilyAssistantPanel:{init(cfg){chatConfig=cfg;},isOpen:()=>false,open(){}}};
+  const ctx={window:win,document:doc,location:win.location,localStorage:win.localStorage,Date,console,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}};
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8'),ctx);
+  enter({state:structuredClone(state),revision:1,familyDay:'2026-11-22',serverNow:now.toISOString(),parent:{configured:true,method:'pin'}});
+
+  const copy=value=>JSON.parse(JSON.stringify(value));
+  const activeCard=T.executeTool('draft_award',{itemId:'story-active'},state,now);
+  assert.deepEqual(copy(chatConfig.cardControls(activeCard)),{category:true,confirm:'记入「舞台表达」并加 4 分'});
+  const uncatCard=T.executeTool('draft_award',{itemId:'story-active',categoryId:''},state,now);
+  assert.deepEqual(copy(chatConfig.cardControls(uncatCard)),{category:true,confirm:'按未分类加 4 分'});
+
+  const archivedCard=T.executeTool('draft_award',{itemId:'story-archived'},state,now);
+  assert.deepEqual(copy(chatConfig.cardControls(archivedCard)),{category:true});
+  // Existing summary with archived notice is not duplicated; stale summary before archive gets annotated.
+  assert.equal(chatConfig.presentDraft(archivedCard).summary,archivedCard.summary);
+  const preArchiveCard={kind:'action',title:'确认本次加分',summary:'旧台词 · +3 分 · 旧活动',action:{type:'points.add',payload:{itemId:'story-archived'}}};
+  const presented=chatConfig.presentDraft(preArchiveCard);
+  assert.match(presented.summary,/原分类已归档/);
+  assert.deepEqual(copy(chatConfig.cardControls(presented)),{category:true});
+
+  // Opening archived-category card via category mode keeps categorySource='unresolved' without blank newCategoryName.
+  const draft={generation:'g',turnId:'t',sourceRevision:1,familyDay:'2026-11-22',actions:[{index:0,type:'points.add',status:'pending',actionId:'act-1'}]};
+  assert.equal(chatConfig.applyResult(archivedCard,{draft,index:0,mode:'category'}),true);
+  const ui=win.FamilyDemo.getUI();
+  assert.equal(ui.form,'points');
+  assert.equal(ui.authPhase,'confirm');
+  assert.match(elements.get('app').innerHTML,/value="@choose" selected/);
+  assert.match(elements.get('app').innerHTML,/name="newCategoryName"[^>]*disabled/);
+  // Close parent confirm dialog and form, then verify whitespace suggestedCategoryName stays unclassified without opening @new.
+  for (const act of ['parent-cancel','form-close']) {
+    const btn=makeEl();btn.attributes['data-action']=act;
+    docListeners.click.forEach(fn=>fn({target:btn,preventDefault(){}}));
+  }
+  const blankSuggestion={kind:'action',suggestedCategoryName:'   ',action:{type:'points.add',payload:{name:'读书',points:3,categoryId:''}}};
+  assert.deepEqual(copy(chatConfig.cardControls(blankSuggestion)),{category:true,confirm:'按未分类加 3 分'});
+  assert.equal(chatConfig.applyResult(blankSuggestion,{draft,index:0,mode:'confirm'}),true);
+  assert.equal(challenges.length,1);
+  assert.equal(challenges[0].action.categoryId,'');
+  assert.equal(challenges[0].action.newCategoryName,undefined);
+  assert.equal(elements.get('form-error').textContent,'');
+});

@@ -7,7 +7,7 @@
   var hasMore = false, nextCursor = null, historyExpanded = false;
   var loaded = false, text = '', notice = '', error = '', retry = '', confirming = false;
   var opener = null, openingContext, hasOpeningContext = false, voice = null, voiceEpoch = 0;
-  var conversationDate = '', calendarTurnId = '';
+  var conversationDate = null, calendarTurnId = '';
   var listening = false, voiceNote = '', applying = false, holding = null, editing = false, holdClickUntil = 0;
   var composerPress = null, composerClick = null, composing = false;
   var MIN_HOLD_MS = 300, HOLD_PRESS_MS = 360, HOLD_MOVE_PX = 12;
@@ -73,7 +73,10 @@
   function contextLabel() { return typeof config.contextLabel === 'function' ? String(config.contextLabel() || '') : ''; }
   function contextValue() {
     var value = copy(hasOpeningContext ? openingContext : typeof config.context === 'function' ? config.context() : config.context || 'general');
-    if (conversationDate && value && value.view === 'reminders') value.selectedDate = conversationDate;
+    if (conversationDate !== null && value && value.view === 'reminders') {
+      if (conversationDate) value.selectedDate = conversationDate;
+      else delete value.selectedDate;
+    }
     return value;
   }
   function parts(result) { return result && result.kind === 'steps' && Array.isArray(result.steps) ? result.steps : result ? [result] : []; }
@@ -211,7 +214,8 @@
     var sending = !!active && active.kind === 'turn' || !!serverPending, clearing = !!active && active.kind === 'clear';
     var status = holding && holding.held ? '' : voiceNote || (listening ? '正在听写，只会转成文字。' : clearing ? '正在清空对话…' : sending ? '正在整理，可以收起后再来看。' : active && active.kind === 'read' ? '正在同步对话…' : notice);
     doc.getElementById('assistant-chat-status').textContent = status;
-    var context = conversationDate ? '提醒 · ' + conversationDate : contextLabel(), contextNode = doc.getElementById('assistant-panel-context');
+    var activeContext = contextValue();
+    var context = conversationDate ? '提醒 · ' + conversationDate : (conversationDate === '' && activeContext && activeContext.view === 'reminders' && !activeContext.form ? '提醒' : contextLabel()), contextNode = doc.getElementById('assistant-panel-context');
     contextNode.textContent = context;
     contextNode.hidden = !context;
     var speechSupported = speechAvailable();
@@ -290,7 +294,7 @@
   function accept(snapshot, earlier, cleared) {
     var previousGeneration = generation, changed = generation !== snapshot.generation, wasLoaded = loaded, top = log.scrollTop, height = log.scrollHeight;
     if (generation && changed) { stopVoice(); pendingTurn = null; text = ''; input.value = ''; editing = false; voiceNote = ''; }
-    if (changed) { historyExpanded = false; conversationDate = ''; calendarTurnId = ''; }
+    if (changed) { historyExpanded = false; conversationDate = null; calendarTurnId = ''; }
     generation = snapshot.generation;
     // A first history read establishes the recording's generation; it is not a conversation reset.
     if (holding && !previousGeneration && !holding.generation) holding.generation = generation;
@@ -302,7 +306,10 @@
     if (calendarTurnId) {
       var reply = messages.find(function (row) { return row.role === 'assistant' && row.turnId === calendarTurnId; });
       if (reply) {
-        var days = parts(reply.result).reduce(function (all, part) { return all.concat(part.calendarDates || []); }, []);
+        var days = parts(reply.result).reduce(function (all, part) {
+          (part.calendarDates || []).forEach(function (day) { if (all.indexOf(day) < 0) all.push(day); });
+          return all;
+        }, []);
         if (days.length) conversationDate = days.length === 1 ? days[0] : '';
         calendarTurnId = '';
       }
@@ -747,7 +754,7 @@
     build(); if (scope && scope !== scopeKey()) reset();
     if (opened) { fit(); updateControls(); focus(box); if (!active) read(false); return true; }
     opener = options.trigger || doc.activeElement; hasOpeningContext = Object.prototype.hasOwnProperty.call(options, 'context'); openingContext = options.context;
-    conversationDate = ''; calendarTurnId = '';
+    conversationDate = null; calendarTurnId = '';
     var opening = contextValue();
     box.querySelector('.assistant-examples').outerHTML = examples(opening && opening.view === 'reminders');
     renderConversation(false);
@@ -784,7 +791,7 @@
     close({ restoreFocus: false, reason: 'reset' }); epoch++; cancelActive(); stopPoll(); stopVoice();
     generation = ''; messages = []; draft = null; serverPending = null; pendingTurn = null; failedTurnId = ''; loaded = false;
     hasMore = false; nextCursor = null; historyExpanded = false;
-    text = ''; notice = ''; error = ''; retry = ''; confirming = false; opener = null; openingContext = null; hasOpeningContext = false; scope = ''; voiceNote = ''; editing = false; composerClick = null; composing = false;
+    text = ''; notice = ''; error = ''; retry = ''; confirming = false; opener = null; openingContext = null; hasOpeningContext = false; scope = ''; voiceNote = ''; editing = false; composerClick = null; composing = false; conversationDate = null; calendarTurnId = '';
     if (input) input.value = ''; renderConversation(false); updateControls();
   }
   function getState() { return { open: opened, loaded: loaded, busy: busy(), generation: generation, messageCount: messages.length, draft: copy(draft), pendingTurnId: pendingTurn ? pendingTurn.turnId : '', listening: listening, holding: !!holding && holding.held, voiceCancelling: !!holding && holding.cancel, voiceReview: !!holding && holding.review, voiceFinishing: !!holding && holding.released, confirming: confirming, hasMore: hasMore, error: error }; }

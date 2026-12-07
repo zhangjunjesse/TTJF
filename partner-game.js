@@ -42,12 +42,7 @@
     // Removing the browsing context also releases its canvas, timers and inputs.
     previous.onload = previous.onerror = null;
     try {
-      if (typeof previous.contentWindow.releasePartnerGame === 'function') previous.contentWindow.releasePartnerGame();
-      else previous.contentDocument.querySelectorAll('canvas').forEach(function (canvas) {
-        var context = canvas.getContext('webgl2') || canvas.getContext('webgl');
-        var extension = context && context.getExtension('WEBGL_lose_context');
-        if (extension) extension.loseContext();
-      });
+      if (previous.contentWindow) previous.contentWindow.postMessage({ channel: entry.channel, type: 'release' }, '*');
     } catch (error) {}
     if (previous.parentNode) previous.parentNode.removeChild(previous);
   }
@@ -89,8 +84,8 @@
     frame = document.createElement('iframe');
     frame.className = 'partner-game-frame';
     frame.title = game.title;
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
-    frame.setAttribute('referrerpolicy', 'same-origin');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('aria-describedby', 'partner-game-keyboard');
     frame.onerror = function () { if (current(generation)) fail(); };
     frame.src = game.entry;
@@ -134,7 +129,7 @@
     readSelection();
   }
   function receive(event) {
-    if (!frame || !game || event.source !== frame.contentWindow || event.origin !== root.location.origin || !current(epoch)) return;
+    if (!frame || !game || event.source !== frame.contentWindow || event.origin !== 'null' || !current(epoch)) return;
     var value = event.data;
     if (!value || value.channel !== entry.channel) return;
     if (value.type === 'ready') { markReady(); return; }

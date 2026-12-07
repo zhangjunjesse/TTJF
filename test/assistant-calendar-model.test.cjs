@@ -149,3 +149,137 @@ test('stale reminder edits compare persisted fields even for a legacy untrimmed 
   const fresh=edit({title:'放风筝',note:'带线轴',time:'11:00'},false).action.payload.task;
   assert.deepEqual([fresh.title,fresh.note,fresh.time],['放风筝','带线轴','11:00']);
 });
+
+test('new reminder proposals track supplied fields without altering normalized task payloads',()=>{
+  const state=family();
+  const implicit=propose(state,{title:'带水杯',date});
+  assert.deepEqual(implicit.action.payload.task,{type:'task',title:'带水杯',date,time:''});
+  assert.deepEqual(implicit.calendarProposalFields,['title','date']);
+  const moved=change(state,{operation:'move',reference:'last',date:'2026-12-06'},{
+    draft:implicit,draftStatus:{actions:[{index:0,type:'task.save',status:'pending'}]}
+  });
+  assert.deepEqual(moved.action.payload.task,{type:'task',title:'带水杯',date:'2026-12-06',time:''});
+  assert.deepEqual(moved.calendarProposalFields,['title','date']);
+  const explicit=propose(state,{title:'带水杯',date,time:'19:30',type:'event'});
+  assert.deepEqual(explicit.calendarProposalFields,['type','title','date','time']);
+});
+
+test('app.js preserves hand-filled time and type on a manual new-task editor when applying a new reminder card without time',()=>{
+  const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
+  const state=family();
+  let chatConfig, enter;
+  const elements=new Map(), docListeners={};
+  const makeEl=(id='')=>({id,innerHTML:'',textContent:'',className:'',style:{},scrollTop:0,hidden:false,disabled:false,attributes:{},children:[],
+    getAttribute(k){return this.attributes[k]||null;},setAttribute(k,v){this.attributes[k]=v;},removeAttribute(k){delete this.attributes[k];},
+    focus(){},querySelector:()=>null,querySelectorAll:()=>[],classList:{add(){},remove(){},toggle(){}},
+    appendChild(n){this.children.push(n);},removeChild(){},contains:()=>false,getClientRects:()=>[]});
+  for (const id of ['app','toast','main','sheet-title']) elements.set(id,makeEl(id));
+  const overrides={};
+  const appEl=elements.get('app');
+  let appHtml='';
+  Object.defineProperty(appEl,'innerHTML',{get(){return appHtml;},set(v){appHtml=v;for (const k of Object.keys(overrides)) delete overrides[k];}});
+  const formEl={id:'editor-form',get elements(){
+    const html=elements.get('app').innerHTML, list=[];
+    for (const m of html.matchAll(/<(?:input|textarea)\b[^>]*\bname="([^"]+)"[^>]*>/g)) {
+      const name=m[1], val=m[0].match(/\bvalue="([^"]*)"/)?.[1]??'';
+      list.push({name,value:Object.hasOwn(overrides,name)?overrides[name]:val,disabled:/\bdisabled\b/.test(m[0]),type:m[0].match(/\btype="([^"]*)"/)?.[1]||'text'});
+    }
+    return list;
+  }};
+  const doc={hidden:false,body:makeEl('body'),documentElement:{style:{setProperty(){}},classList:{toggle(){}}},activeElement:null,
+    addEventListener(name,fn){(docListeners[name]||(docListeners[name]=[])).push(fn);},
+    getElementById:id=>id==='editor-form'?(elements.get('app').innerHTML.includes('id="editor-form"')?formEl:null):elements.get(id)||null,
+    querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>makeEl()};
+  const win={__TTJF_SAAS__:true,FamilyModel:M,FamilyHomePoints:require('../home-points.js'),innerWidth:390,innerHeight:844,
+    performance:{now:()=>0},localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+    location:{protocol:'https:',hash:'',pathname:'/',search:''},history:{replaceState(){}},
+    addEventListener(){},requestAnimationFrame(){},matchMedia:()=>({matches:false}),getComputedStyle:()=>({getPropertyValue:()=>''}),
+    FamilySaas:{ready:()=>true,owns:()=>true,isOwner:()=>true,capture:()=>({}),current:()=>true,track:()=>()=>{},request(){},start(opts){enter=opts.enter;}},
+    FamilyAssistantPanel:{init(cfg){chatConfig=cfg;},isOpen:()=>false,open(){}}};
+  const ctx={window:win,document:doc,location:win.location,localStorage:win.localStorage,Date,console,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}};
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8'),ctx);
+  enter({state:structuredClone(state),revision:1,familyDay:'2026-12-02',serverNow:now.toISOString(),parent:{configured:true,method:'pin'}});
+
+  const click=(action,id)=>{const el=makeEl();el.attributes['data-action']=action;if(id)el.attributes['data-id']=id;docListeners.click.forEach(fn=>fn({target:el,preventDefault(){}}));};
+  const setTime=value=>{overrides.time=value;const target=Object.assign(makeEl(),{name:'time',value,form:formEl});docListeners.input.forEach(fn=>fn({type:'input',target}));};
+  click('nav','reminders');
+  click('task-new');
+  click('form-task-type','event');
+  setTime('19:30');
+  const formVal=name=>Object.hasOwn(overrides,name)?overrides[name]:elements.get('app').innerHTML.match(new RegExp(`name="${name}"[^>]*value="([^"]*)"`))?.[1];
+  assert.equal(formVal('type'),'event');
+  assert.equal(formVal('time'),'19:30');
+
+  const draft={generation:'g',turnId:'t',sourceRevision:1,familyDay:'2026-12-02',actions:[{index:0,type:'task.save',status:'pending',actionId:'task-act-1'}]};
+  // Case 1: proposal omitted time/type.
+  assert.equal(chatConfig.applyResult(propose(state,{title:'带水杯',date}),{draft,index:0}),true);
+  assert.equal(formVal('title'),'带水杯');
+  assert.equal(formVal('type'),'event');
+  assert.equal(formVal('time'),'19:30');
+
+  // Case 2: fresh manual form where model explicitly sent default type='task' & time=''.
+  click('form-close');
+  click('task-new');
+  click('form-task-type','event');
+  setTime('19:30');
+  assert.equal(chatConfig.applyResult(propose(state,{title:'带雨衣',date,type:'task',time:''}),{draft,index:0}),true);
+  assert.equal(formVal('title'),'带雨衣');
+  assert.equal(formVal('type'),'event');
+  assert.equal(formVal('time'),'19:30');
+
+  // Case 3: explicit non-empty time updates time.
+  assert.equal(chatConfig.applyResult(propose(state,{title:'带雨衣',date,time:'08:00'}),{draft,index:0}),true);
+  assert.equal(formVal('time'),'08:00');
+});
+
+test('assistant-panel does not revert to background selectedDate after a multi-day calendar query',()=>{
+  const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
+  const ids={};
+  const makeNode=(id='')=>{const listeners={};const n={id,innerHTML:'',textContent:'',value:'',hidden:false,disabled:false,readOnly:false,scrollTop:0,scrollHeight:0,clientHeight:0,
+    style:{},attributes:{},listeners,classList:{toggle(){},add(){},remove(){}},
+    addEventListener(type,fn){(listeners[type]||(listeners[type]=[])).push(fn);},removeEventListener(){},focus(){},
+    setAttribute(k,v){this.attributes[k]=v;},getAttribute(k){return this.attributes[k]||null;},removeAttribute(k){delete this.attributes[k];},
+    contains:()=>false,getClientRects:()=>[],querySelector:sel=>sel==='.assistant-examples'?examples:makeNode(),querySelectorAll:()=>[],
+    appendChild(){}};if(id)ids[id]=n;return n;};
+  const examples=makeNode(), host=makeNode('family-assistant-host');
+  for (const id of ['family-assistant-panel','assistant-chat-input','assistant-chat-log','assistant-chat-status','assistant-panel-context',
+    'assistant-chat-send','assistant-chat-count','assistant-chat-feedback','assistant-chat-error','assistant-clear-confirm','assistant-chat-form']) makeNode(id);
+  const doc={hidden:false,body:makeNode('body'),activeElement:null,addEventListener(){},getElementById:id=>ids[id]||null,createElement:()=>host};
+  const win={document:doc,innerWidth:390,innerHeight:844,addEventListener(){},requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){}};
+  const ctx={window:win,document:doc,Date,console};
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..','assistant-panel.js'),'utf8'),ctx);
+
+  const requests=[];
+  let nextResult=null;
+  const messages=[];
+  const panel=win.FamilyAssistantPanel;
+  panel.init({
+    scope:()=>'fam-1',
+    context:()=>({view:'reminders',selectedDate:'2026-12-03'}),
+    contextLabel:()=>'提醒 · 2026-12-03',
+    request(_method,url,body,cb){
+      if (url.endsWith('/read')) return cb(200,{generation:'gen-1',messages:[...messages],draft:null,hasMore:false,nextCursor:null});
+      requests.push(body);
+      messages.push({role:'user',turnId:body.turnId,text:body.text});
+      messages.push({role:'assistant',turnId:body.turnId,text:'ok',result:nextResult});
+      cb(200,{generation:'gen-1',messages:[...messages],draft:null,hasMore:false,nextCursor:null});
+    }
+  });
+  panel.open();
+  const send=(text,result)=>{
+    nextResult=result;
+    ids['assistant-chat-input'].value=text;
+    ids['assistant-chat-input'].listeners.input.forEach(fn=>fn());
+    host.listeners.submit.forEach(fn=>fn({target:ids['assistant-chat-form'],preventDefault(){},stopPropagation(){}}));
+  };
+  send('下周五有什么安排？',{kind:'answer',answer:'2026-12-11',calendarDates:['2026-12-11']});
+  assert.equal(requests[0].context.selectedDate,'2026-12-03');
+  assert.equal(ids['assistant-panel-context'].textContent,'提醒 · 2026-12-11');
+  send('下周有什么安排？',{kind:'answer',answer:'多日安排',calendarDates:['2026-12-07','2026-12-08','2026-12-09']});
+  assert.equal(requests[1].context.selectedDate,'2026-12-11');
+  assert.doesNotMatch(ids['assistant-panel-context'].textContent,/2026-12-03/);
+  send('再查一下',{kind:'answer',answer:'请指定日期'});
+  assert.equal(requests[2].context.selectedDate,undefined);
+});

@@ -100,3 +100,47 @@ test('removing a family member or deleting a login removes just its device subsc
   await f.database.query('DELETE FROM saas_sessions WHERE user_id=$1', [owner.userId]);
   assert.equal((await f.database.query('SELECT 1 FROM saas_push_subscriptions')).rowCount, 0);
 });
+
+test('logged-out or expired old session allows a new session with rotated keys to replace the same endpoint', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const f = await H.fixture(t, { pushTransport: { publicKey, send: async () => {} } });
+  const owner = await H.family(f, await H.register(f, 'push-stale-owner@example.test'));
+  const other = await H.family(f, await H.register(f, 'push-stale-other@example.test'));
+  const subscribe = (user, sub) => H.request(f.server, 'POST', '/api/push/subscribe', { subscription: sub }, user);
+  const firstKeys = keys(), secondKeys = keys(), thirdKeys = keys();
+  assert.equal((await subscribe(owner, { endpoint, keys: firstKeys })).status, 200);
+  // Active owner blocks another session with different keys.
+  assert.equal((await subscribe(other, { endpoint, keys: secondKeys })).status, 400);
+  // After owner logs out, old session is revoked so other can replace the stale endpoint with new keys.
+  assert.equal((await H.request(f.server, 'POST', '/api/auth/logout', {}, owner)).status, 200);
+  assert.deepEqual((await subscribe(other, { endpoint, keys: secondKeys })).body, {
+    familyId: other.familyId, userId: other.userId, enabled: true, subscribed: true
+  });
+  // After other's session expires, a fresh session can replace the expired endpoint with rotated keys.
+  const freshOwner = await H.login(f, 'push-stale-owner@example.test');
+  freshOwner.familyId = owner.familyId;
+  await f.database.query('UPDATE saas_sessions SET expires_at=$2 WHERE user_id=$1', [other.userId, new Date(f.clock.value - 1000)]);
+  assert.deepEqual((await subscribe(freshOwner, { endpoint, keys: thirdKeys })).body, {
+    familyId: freshOwner.familyId, userId: freshOwner.userId, enabled: true, subscribed: true
+  });
+  const rows = (await f.database.query('SELECT user_id,family_id,auth FROM saas_push_subscriptions WHERE endpoint=$1', [endpoint])).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].user_id, freshOwner.userId);
+  assert.equal(rows[0].auth, thirdKeys.auth);
+
+  // Verify push-sw.js truncates oversized notification tag to 200 chars.
+  const listeners = {};
+  let shown;
+  const self = {
+    addEventListener(type, fn) { listeners[type] = fn; },
+    registration: { showNotification(title, options) { shown = { title, options }; return Promise.resolve(); } },
+    clients: { openWindow() { return Promise.resolve(); } }
+  };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'push-sw.js'), 'utf8'), { self });
+  let pending;
+  listeners.push({ data: { json: () => ({ familyId: 'fam-1', taskId: 'task-1', title: '带水杯', tag: 't'.repeat(300) }) }, waitUntil(p) { pending = p; } });
+  await pending;
+  assert.equal(shown.options.tag.length, 200);
+});

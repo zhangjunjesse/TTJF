@@ -13,7 +13,7 @@ const S = require('../saas/security.cjs');
 const AT = new Date('2026-11-17T00:00:00.000Z');
 const AFTER = new Date(+AT + 3600000);
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-sqlite-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ttjf-sqlite-test-'));
   const resources = [];
   t.after(async () => {
     const results = await Promise.allSettled(resources.reverse().map(resource => resource.close()));

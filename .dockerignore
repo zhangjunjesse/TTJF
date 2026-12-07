@@ -53,6 +53,8 @@
 !saas/*.cjs
 !saas/migrations/
 !saas/migrations/*.sql
+!saas/migrations/legacy-garden/
+!saas/migrations/legacy-garden/*.sql
 !tools/
 !tools/saas-data.cjs
 !tools/saas-db.cjs
@@ -64,3 +66,7 @@ saas/testing.cjs
 **/*.key
 **/*.pfx
 **/*.p12
+**/*.db
+**/*.sqlite*
+**/data/
+**/data/**

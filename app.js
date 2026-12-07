@@ -1252,7 +1252,8 @@
   function assistantCategoryPatch(patch, suggestion) {
     if (!patch) return patch;
     if (patch.newCategoryName !== undefined) return Object.assign({}, patch, { categorySource: 'assistant' });
-    if (suggestion) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved', suggestedCategoryName: suggestion });
+    var suggested = typeof suggestion === 'string' ? suggestion.trim() : '';
+    if (suggested) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved', suggestedCategoryName: suggested });
     if (patch.categoryId === undefined) {
       if (patch.id) return patch;
       var preset = patch.itemId && find(state.pointItems, patch.itemId);
@@ -1439,9 +1440,13 @@
       if (kept.length) return Object.assign({}, result, {formPreview:'填入表单时会保留你手填的' + kept.join('、') + '。'});
     }
     if (!state || !p || action.type !== 'points.add') return result;
-    if (p.categoryId) {
-      var selected = find(M.pointCategories(state), p.categoryId);
-      if (!selected || selected.archived) return Object.assign({}, result, { summary:(result.summary || p.name || '加分') + ' · 原分类' + (selected ? '已归档' : '已更新') + '，请选择分类' });
+    var rule = p.categoryId === undefined && p.newCategoryName === undefined && !result.suggestedCategoryName && p.itemId ? find(state.pointItems, p.itemId) : null;
+    var effectiveCategoryId = p.categoryId !== undefined ? p.categoryId : (rule && rule.categoryId);
+    if (effectiveCategoryId) {
+      var selected = find(M.pointCategories(state), effectiveCategoryId);
+      if ((!selected || selected.archived) && !/原分类已(归档|更新)/.test(result.summary || '')) {
+        return Object.assign({}, result, { summary:(result.summary || p.name || (rule && rule.name) || '加分') + ' · 原分类' + (selected ? '已归档' : '已更新') + '，请选择分类' });
+      }
     }
     return result;
   }
@@ -1451,11 +1456,14 @@
     var a = result.action, p = a.payload || {};
     if (a.type === 'pointCategory.save' && p.category && !p.category.id) return { confirm: '确认新建「' + p.category.name + '」' };
     if (a.type !== 'points.add') return null;
-    var name = p.newCategoryName || result.suggestedCategoryName, category = p.categoryId && find(M.pointCategories(state), p.categoryId);
+    var name = (p.newCategoryName !== undefined ? p.newCategoryName : (result.suggestedCategoryName || '')).trim();
+    if (p.newCategoryName !== undefined && !name) return { category: true };
     var rule = p.itemId && find(state.pointItems, p.itemId), points = p.points || rule && rule.points;
     if (!points) return null;
-    if (p.categoryId && (!category || category.archived)) return { category: true };
-    var target = name || category ? awardCategoryName(p.categoryId, name, true) + '并加 ' : '按未分类加 ';
+    var effectiveCategoryId = name ? undefined : (p.categoryId !== undefined ? p.categoryId : (rule ? rule.categoryId : undefined));
+    var category = effectiveCategoryId && find(M.pointCategories(state), effectiveCategoryId);
+    if (effectiveCategoryId && (!category || category.archived)) return { category: true };
+    var target = name || category ? awardCategoryName(effectiveCategoryId, name || undefined, true) + '并加 ' : '按未分类加 ';
     return { category: true, confirm: target + points + ' 分' };
   }
   function calendarCardFields(form, result, patch, binding, reuseEditor) {
@@ -1483,6 +1491,21 @@
     });
     return {data:data, applied:applied};
   }
+  function newTaskPatchKeys(form, result, patch) {
+    var previous = form.assistantDraft && form.assistantDraft.appliedTask;
+    var explicit = Array.isArray(result.calendarProposalFields) ? result.calendarProposalFields : null;
+    return Object.keys(patch).filter(function (key) {
+      if (explicit && explicit.indexOf(key) < 0) return false;
+      var value = patch[key];
+      if (value === undefined) return false;
+      var current = form.data[key];
+      if (key === 'time' && value === '' && current && (!previous || String(current) !== String(previous.time || ''))) return false;
+      if (key === 'type' && value === 'task' && current === 'event' && (!previous || previous.type !== 'event')) return false;
+      if (key === 'note' && value === '' && current && (!previous || String(current) !== String(previous.note || ''))) return false;
+      if (key === 'remindDays' && Number(value) === 0 && Number(current) > 0 && (!previous || Number(current) !== Number(previous.remindDays || 0))) return false;
+      return true;
+    });
+  }
   function applyAssistantCard(result, meta) {
     if (!assistantAvailable() || !result) return false;
     if (result.kind === 'route') return openAssistantRoute(result.route);
@@ -1503,7 +1526,7 @@
     var reuseEditor = sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview';
     if (reuseEditor) {
       if (staleTaskEditor()) { toast(reopenTask); return false; }
-      if (!ui.form.originalTask) applyAssistantFields(ui.form, editor.patch);
+      if (!ui.form.originalTask) applyAssistantFields(ui.form, editor.patch, editor.kind === 'task' ? newTaskPatchKeys(ui.form, result, editor.patch) : null);
       ui.form.openedRevision = revision;
     } else {
       if (ui.form && ui.form.kind === 'points' && editor.kind === 'points' && ui.form.data.categorySource === 'manual') {
@@ -1521,10 +1544,14 @@
       var calendar = calendarCardFields(ui.form, result, editor.patch, binding, reuseEditor);
       ui.form.data = calendar.data;
       bindingData.appliedCalendarFields = calendar.applied;
+    } else if (editor.kind === 'task') {
+      bindingData.appliedTask = clone(editor.patch);
     }
     ui.form.assistantDraft = bindingData;
     if (mode === 'category') ui.form.assistantDraft.categoryReview = true;
-    if (mode === 'confirm' && ui.form.data.categorySource === 'unresolved') choosePointCategory(ui.form, '@new');
+    if (mode === 'confirm' && ui.form.data.categorySource === 'unresolved') {
+      if ((ui.form.data.suggestedCategoryName || '').trim()) choosePointCategory(ui.form, '@new');
+    }
     else if (mode === 'confirm' && editor.kind === 'points' && ui.form.data.categoryId === undefined && ui.form.data.newCategoryName === undefined) choosePointCategory(ui.form, '');
     awardPhotos(ui.form);
     render(false);

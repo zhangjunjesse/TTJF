@@ -13,7 +13,7 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification('小小向前 · 到点提醒', {
     body: typeof reminder.title === 'string' ? reminder.title.slice(0, 120) : '打开查看提醒',
     icon: '/assets/app-icon-192.png',
-    tag: typeof reminder.tag === 'string' ? reminder.tag : undefined,
+    tag: typeof reminder.tag === 'string' ? reminder.tag.slice(0, 200) : undefined,
     data: { familyId: reminder.familyId, taskId: reminder.taskId }
   }));
 });

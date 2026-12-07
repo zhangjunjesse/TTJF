@@ -109,15 +109,15 @@
       var timestamp = record.timestamp;
       if (timestamp < startAt || timestamp >= endAt) return;
       record.day = M.dateKey(record.at, zone);
-      var category = categories.get(record.categoryId);
-      record.categoryName = category.name;
+      var category = categories.get(record.categoryId) || categories.get('');
+      record.categoryName = category ? category.name : '未分类';
       if (record.day < report.from) {
         previous.earned += record.points; previous.count += 1;
         previousDates.add(record.day); previous.records.push(record);
         return;
       }
       var index = byDay[record.day], day = days[index];
-      category.dailyPoints[index] += record.points;
+      if (category) category.dailyPoints[index] += record.points;
       day.points += record.points; day.count += 1; earned += record.points; count += 1; records.push(record);
       day.records.push(record);
     });

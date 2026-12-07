@@ -5,17 +5,33 @@ const entry = require('../partner-game-entry.js');
 // Each reviewed entry has an id, title and /games/<id>/index.html entry.
 // Its HTML file is packaged at the same relative path under the static root.
 const GAMES = Object.freeze([]);
-const GAME_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+const GAME_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts";
 // Runs in the sandbox before game scripts, including handlers registered for load.
 function observeStartup(channel) {
   let failed = false;
   function notify(type) {
-    window.parent.postMessage({ channel, type }, window.location.origin);
+    window.parent.postMessage({ channel, type }, '*');
   }
   function fail() {
     if (!failed) notify('error');
     failed = true;
   }
+  window.addEventListener('message', event => {
+    const value = event.data;
+    if (event.source !== window.parent || !value || value.channel !== channel || value.type !== 'release') return;
+    if (typeof window.releasePartnerGame === 'function') {
+      try { window.releasePartnerGame(); } catch (_) {}
+    }
+    document.querySelectorAll('canvas').forEach(canvas => {
+      for (const type of ['webgl2', 'webgl']) {
+        try {
+          const context = canvas.getContext(type);
+          const extension = context && context.getExtension('WEBGL_lose_context');
+          if (extension) { extension.loseContext(); break; }
+        } catch (_) {}
+      }
+    });
+  });
   window.addEventListener('error', fail);
   window.addEventListener('unhandledrejection', fail);
   window.addEventListener('load', () => setTimeout(() => {

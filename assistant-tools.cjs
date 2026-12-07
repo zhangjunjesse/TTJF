@@ -76,18 +76,25 @@ function categoryRankSummary(rows,rankBy) {
   if (most>0) return tied+'增分最多的是'+names+'，比上期多 '+most+' 分。';
   return most===0?'没有分类比上期增分，'+names+'的分数持平。':'这些分类都比上期少，'+names+'的降幅最小（'+Math.abs(most)+' 分）。';
 }
-function categoryTrends(args,state,now) {
+function categoryTrends(args,state,now,{defer=false}={}) {
   if (args.days && args.period) return clarify('想查哪个日历时段，或最近多少天？请选择一种。');
   const rankBy=args.rankBy || (args.rankGrowth?'growth':'');
   if (args.rankGrowth && rankBy!=='growth') return clarify('想比较本期积分、加分次数，还是比上期多了多少分？');
-  const window=reportWindow(args,now);
-  const report=M.categoryAnalysis(state,window.end,window.days,ZONE,window.offset);
-  const {from,to,previousFrom,previousTo}=report;
-  const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
-  const nameMatch=own(args,'categoryName') && catalog.find(row=>row.name===args.categoryName);
-  if (own(args,'categoryName') && !nameMatch) return clarify('当前家庭没有「'+args.categoryName+'」这个积分分类。请核对分类名称。');
   const selectors=['categoryId','categoryIds','categoryName'].filter(key=>own(args,key));
   if (selectors.length>1) return clarify('请按分类名称或选定的分类查询。');
+  const window=reportWindow(args,now);
+  const targetName=own(args,'categoryName') ? clean(args.categoryName) : '';
+  if (own(args,'categoryName') && !targetName) return clarify('当前家庭没有「'+args.categoryName+'」这个积分分类。请核对分类名称。');
+  const catalog=[...M.pointCategories(state),{id:'',name:'未分类'}];
+  const nameMatch=targetName && catalog.find(row=>row.name.toLowerCase()===targetName.toLowerCase());
+  if (own(args,'categoryName') && !nameMatch) {
+    if (!defer) return clarify('当前家庭没有「'+args.categoryName+'」这个积分分类。请核对分类名称。');
+    const limit=args.limit || 12;
+    const query={type:'category_trends',...(args.days?{days:args.days}:{period:args.period || 'last7'}),categoryName:targetName,...copy(args,['rankBy','rankGrowth']),limit};
+    return answer('分类加分对比','',query,{});
+  }
+  const report=M.categoryAnalysis(state,window.end,window.days,ZONE,window.offset);
+  const {from,to,previousFrom,previousTo}=report;
   const ids=args.categoryIds || (own(args,'categoryId')?[args.categoryId]:nameMatch?[nameMatch.id]:[]);
   const targets=ids.map(id=>catalog.find(row=>row.id===id));
   if ((selectors.length && !targets.length) || targets.some(row=>!row)) return clarify('当前家庭没有这个积分分类。请说出分类名称，或查看全部分类统计。');
@@ -205,8 +212,8 @@ function ledgerRows(state, since, until, categoryId) {
   // ties keep source priority and reverse append order without inventing dates.
   return rows.sort((a,b)=>b.timestamp-a.timestamp || b.actionIndex-a.actionIndex || a.sourceOrder-b.sourceOrder || b.index-a.index).map(row=>row.value);
 }
-function read(name, args, state, now) {
-  if (name === 'read_category_trends') return categoryTrends(args,state,now);
+function read(name, args, state, now, readOptions={}) {
+  if (name === 'read_category_trends') return categoryTrends(args,state,now,readOptions);
   const today = M.dateKey(now,ZONE), totals = M.totals(state);
   if (name === 'read_balance') return answer('积分余额','现在可用 ' + totals.available + ' 分，累计获得 ' + totals.earned + ' 分，已消费 ' + totals.spent + ' 分。',{type:'balance'},totals);
   if (name === 'read_ledger' || name === 'read_week_summary') {
@@ -331,8 +338,10 @@ function normalizeAction(action,state,now,options) {
   const pointFields=type==='points.add'?p:type==='pointItem.save'?p.item:null;
   const decision=pointFields ? A.fillPointCategory(state,pointFields,options,type==='points.add') : {};
   if (decision.question) return clarify(decision.question);
-  const category=pointFields && entity(M.pointCategories(state),pointFields.categoryId ?? (p.item && entity(state.pointItems,p.item.id)?.categoryId));
-  const categoryLabel=pointFields && A.pointCategoryCaption(pointFields,decision,category);
+  const resolved=type==='points.add'
+    ? A.resolveAwardCategory(state,pointFields,decision,p.itemId?entity(state.pointItems,p.itemId):null)
+    : {category:pointFields && entity(M.pointCategories(state),pointFields.categoryId ?? (p.item && entity(state.pointItems,p.item.id)?.categoryId)),unresolved:false};
+  const categoryLabel=pointFields && A.pointCategoryCaption(pointFields,decision,resolved.category,resolved.unresolved);
   if (type==='pointItem.save' && !p.item.id && (!p.item.name || !p.item.points)) {
     const fields = copy(p.item,['name','points','reason','enabled','categoryId']);
     const missing = ['name','points'].filter(key => !fields[key]);
@@ -390,7 +399,7 @@ function executeTool(name,args,state,now,options={}) {
   if (name.startsWith('read_')) {
     const readArgs={...args}; delete readArgs.after;
     let result;
-    try { result=read(name,readArgs,state,now); }
+    try { result=read(name,readArgs,state,now,{defer:Boolean(args.after)}); }
     catch (error) { return clarify(error.message); }
     if (!args.after || result.kind!=='answer') return result;
     return {kind:'answer',title:'确认后再核对',answer:'先确认前面的候选，完成后会按最新记录重新核对。',query:result.query,deferred:true,after:args.after.slice()};

@@ -3,9 +3,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const H = require('../saas/testing.cjs');
 const { createDatabase } = require('../saas/sqlite.cjs');
 const { dailyBackup } = require('../saas/daily-backup.cjs');
+const { startDailyBackups } = require('../saas/backup-schedule.cjs');
 const { restoreDatabase } = require('../tools/saas-db.cjs');
 
 test('daily backup of a live family restores the owner, ledger and award receipt', async t => {
@@ -168,5 +170,113 @@ test('service shutdown closes the HTTP listener and finishes its first snapshot'
   } finally {
     if (previousDir === undefined) delete process.env.SQLITE_BACKUP_DIR;
     else process.env.SQLITE_BACKUP_DIR = previousDir;
+  }
+});
+
+test('daily backup completes alongside active write transactions without locking HTTP requests and restores consistently', async t => {
+  const f = await H.fixture(t);
+  const owner = await H.family(f, await H.register(f, 'concurrent-owner@example.test'));
+  await H.setup(f, owner);
+  assert.equal((await H.request(f.server, 'POST', '/api/parent/device', { enabled: true, credential: H.PIN }, owner)).status, 200);
+  const initialAction = H.credit('concurrent-initial', 10);
+  const initialRes = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: initialAction }, owner);
+  assert.equal(initialRes.status, 200);
+
+  // 1) A write transaction holding BEGIN IMMEDIATE must not block read-only dailyBackup.
+  let releaseTx;
+  let enteredTx;
+  const txEntered = new Promise(resolve => { enteredTx = resolve; });
+  const txGate = new Promise(resolve => { releaseTx = resolve; });
+  const heldTx = f.database.transaction(async client => {
+    await client.query('SELECT count(*) FROM saas_families');
+    enteredTx();
+    await txGate;
+  });
+  await txEntered;
+  const txDayBackup = await dailyBackup({ databasePath: f.databasePath, now: new Date('2026-12-03T10:00:00Z') });
+  releaseTx();
+  await heldTx;
+  assert.equal(txDayBackup.status, 'created');
+
+  // 2) Concurrent HTTP writes and background Worker backup both succeed without 503 or lock timeouts.
+  const errors = [];
+  const previousLower = process.env.sqlite_file;
+  const previousDir = process.env.SQLITE_BACKUP_DIR;
+  process.env.sqlite_file = path.join(path.dirname(f.databasePath), 'wrong-case-ignored.sqlite');
+  process.env.SQLITE_BACKUP_DIR = '   ';
+  let revision = initialRes.body.revision;
+  let backupDone = false;
+  const stopWorker = startDailyBackups({
+    databasePath: f.databasePath,
+    reportError: code => errors.push(code)
+  });
+  try {
+    const writes = (async () => {
+      for (let i = 1; i <= 15 || !backupDone; i++) {
+        if (i > 40) break;
+        const res = await H.request(f.server, 'POST', '/api/action', {
+          revision,
+          action: H.credit('concurrent-step-' + i, 5)
+        }, owner);
+        assert.equal(res.status, 200, 'HTTP write must not return 503 during live backup');
+        revision = res.body.revision;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    })();
+    const directBackup = dailyBackup({ databasePath: f.databasePath, now: new Date('2026-12-04T10:00:00Z') })
+      .finally(() => { backupDone = true; });
+    const [saved] = await Promise.all([directBackup, writes]);
+    assert.equal(saved.status, 'created');
+    assert.deepEqual(fs.readdirSync(path.dirname(saved.output)).filter(name => name.startsWith('.stage-')), []);
+
+    await f.server.closeSaas();
+    const recoveredPath = path.join(path.dirname(f.databasePath), 'concurrent-recovered.sqlite');
+    await restoreDatabase({ source: saved.output, output: recoveredPath, appStopped: true });
+    const recoveredDb = await createDatabase({ databasePath: recoveredPath, mustExist: true });
+    try {
+      const server = await f.start({ database: recoveredDb });
+      try {
+        const fresh = { ...await H.login(f, owner.email, H.PASSWORD, server), familyId: owner.familyId };
+        const state = await H.request(server, 'GET', '/api/state', undefined, fresh);
+        assert.equal(state.status, 200);
+        assert.ok(state.body.revision >= initialRes.body.revision);
+        assert.ok(state.body.revision <= revision);
+        assert.equal(state.body.state.points[0].reason, '主动分享故事');
+        assert.equal(state.body.state.points.length, state.body.revision - 2);
+      } finally { await server.closeSaas(); }
+    } finally { await recoveredDb.close(); }
+  } finally {
+    await stopWorker();
+    if (previousLower === undefined) delete process.env.sqlite_file;
+    else process.env.sqlite_file = previousLower;
+    if (previousDir === undefined) delete process.env.SQLITE_BACKUP_DIR;
+    else process.env.SQLITE_BACKUP_DIR = previousDir;
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('backupDir rejects blank and unsafe paths while blank SQLITE_BACKUP_DIR env falls back to default', async t => {
+  const f = await H.fixture(t);
+  for (const invalidDir of ['   ', '', 'file:unsafe-backup', 'assets/backups', '../outside-backups', 'bad\0dir']) {
+    await assert.rejects(
+      dailyBackup({ databasePath: f.databasePath, backupDir: invalidDir }),
+      /backup directory|private|absolute|assets/i
+    );
+  }
+
+  for (const blankEnv of ['', '   ']) {
+    const result = spawnSync(process.execPath, [path.resolve(__dirname, '..', 'saas', 'daily-backup.cjs')], {
+      env: { ...process.env, SQLITE_FILE: f.databasePath, SQLITE_BACKUP_DIR: blankEnv },
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.status, blankEnv === '' ? 'created' : 'current');
+    const expectedRoot = path.join(path.dirname(f.databasePath), 'backups');
+    const rel = path.relative(expectedRoot, parsed.output);
+    assert.ok(rel && !rel.startsWith('..') && !path.isAbsolute(rel), 'blank SQLITE_BACKUP_DIR should fall back to default backups dir');
   }
 });

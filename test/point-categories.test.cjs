@@ -220,3 +220,37 @@ test('category comparisons count earned records by two equal Shanghai calendar w
   for (const size of [0, -1, 1.5, '7']) assert.throws(() => M.categoryAnalysis(state, now, size), /天数/);
   assert.throws(() => M.categoryAnalysis(state, now, 4, 'Asia/Shanghai', 2), /对比间隔/);
 });
+
+test('categoryAnalysis and home-points safely fall back orphan categoryIds to 未分类, and 200-char action IDs create valid category IDs', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const state = empty();
+  state.points.push({ id: 'orphan-point', itemId: '', name: '旧外部记录', points: 6, reason: '', categoryId: 'orphan-category', at: now });
+  const report = M.categoryAnalysis(state, now);
+  assert.deepEqual(report.rows, [{ categoryId: '', name: '未分类', points: 6, count: 1, previousPoints: 0, previousCount: 0 }]);
+
+  // Exercise home-points.js fallback directly when a record's categoryId is absent from categoryAnalysis rows.
+  const sandbox = { window: undefined, self: undefined };
+  sandbox.FamilyModel = { ...M, totals: () => ({ earned: 6, spent: 0, available: 6 }) };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'home-points.js'), 'utf8'), sandbox);
+  const summary = sandbox.FamilyHomePoints.analyze({ state, now, zone: 'Asia/Shanghai' });
+  assert.equal(summary.recent[0].categoryName, '未分类');
+  assert.equal(summary.days[6].points, 6);
+  const valid = award(empty(), '有效记录', 'study');
+  sandbox.FamilyModel = { ...M, categoryAnalysis: (...args) => ({ ...M.categoryAnalysis(...args), rows: [] }) };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'home-points.js'), 'utf8'), sandbox);
+  const missingBucket = sandbox.FamilyHomePoints.analyze({ state: valid, now, zone: 'Asia/Shanghai' });
+  assert.equal(missingBucket.recent[0].categoryName, '未分类');
+  assert.equal(missingBucket.days[6].points, 5);
+
+  const longActionId = 'a'.repeat(200);
+  let longState = M.apply(empty(), { id: longActionId, type: 'pointCategory.save', category: { name: '长标识分类' } }, now, 'Asia/Shanghai');
+  const created = longState.pointCategories.at(-1);
+  assert.equal(created.id, 'category-' + longActionId);
+  assert.deepEqual(M.normalize(JSON.parse(JSON.stringify(longState))), longState);
+  longState = M.apply(longState, { id: 'award-under-long-cat', type: 'points.add', name: '测试', points: 3, categoryId: created.id }, now, 'Asia/Shanghai');
+  assert.equal(longState.points.at(-1).categoryId, created.id);
+  longState = M.apply(longState, { id: 'archive-long-cat', type: 'pointCategory.save', category: { id: created.id, archived: true } }, now, 'Asia/Shanghai');
+  assert.equal(longState.pointCategories.find(row => row.id === created.id).archived, true);
+});
