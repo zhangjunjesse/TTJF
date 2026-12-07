@@ -7,7 +7,7 @@ const positive = {type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
 const giftName = {type:'string',minLength:1,maxLength:120};
 const purpose={type:'string',enum:['quote_only','request_if_eligible','direct'],
   description:'核对指定礼品的总价或资格选 quote_only，提交申请选 request_if_eligible，家长明确要现在扣分兑换选 direct。'};
-const orderFields={giftPurpose:purpose,withReminder:{type:'boolean',
+const orderFields={giftPurpose:{...purpose,description:purpose.description+' 仅用于指定礼品报价或办理。此计划同时选 calendar 表示还要新增提醒。'},withReminder:{type:'boolean',
   description:'申请或兑换还要新增一条提醒时传 true，同时加载 gifts 和 calendar。'}};
 const afterBalance = {type:'boolean',description:'仅家长要求办理完成后再查实际余额时传 true。'};
 const result = card => ({result:card});

@@ -72,7 +72,7 @@ function serviceTools(input) {
     parameters:{type:'object',properties:{skills:{type:'array',description:'先区分家长要得到物品还是奖励行为。物品申请选 gifts，物品数量及报价由该技能核对。行为得分选 points。',items:{type:'string',enum:allowedSkills},
       minItems:1,maxItems:allowedSkills.length,uniqueItems:true},
       ...(allowedSkills.includes('gifts')?{...gifts.orderFields,subject:{type:'string',minLength:1,maxLength:120,
-        description:'涉及具体物品或行为时，提供不含数量和价格的名称，核对家庭中是否有同名礼品或行为模板。'}}:{}),
+        description:'填写家长提到的物品或行为名称，去掉件数和价格。即使不确定它是否为礼品，也先传入候选名称核对本家目录。'}}:{}),
       calendarOperation:{type:'string',enum:['move','cancel'],description:'只办理已有日程改期或取消时选择，连同 calendar 加载。'},
       balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
@@ -82,7 +82,7 @@ function serviceTools(input) {
         const calendar=skills.includes('calendar');
         if(!giftPurpose || !skills.includes('gifts') || skills.length!==(calendar?2:1) ||
           (withReminder!==undefined && withReminder!==calendar) || (calendar && giftPurpose==='quote_only')) fail();
-        plan.order={purpose:giftPurpose,calendar,withReminder};
+        plan.order={purpose:giftPurpose,calendar};
       }
       if(calendarOperation && (skills.length!==1 || skills[0]!=='calendar' || loaded.size)) fail();
       if(balance && (skills.length!==1 || skills[0]!=='points' || loaded.size || form==='pointItemCreate')) fail();
@@ -92,6 +92,9 @@ function serviceTools(input) {
       synthesis=requested;
       return {observation:skills.map(key=>{
         loaded.add(key);
+        if(key==='calendar' && plan.order) {
+          return {skill:key,instructions:'先核价。核价通过后用 draft_reminder 新增一条提醒，保留家长要求的日期、时刻和内容。',context:{newReminderOnly:true}};
+        }
         const data=context[key];
         const facts=typeof data==='function'?data():data;
         if(key==='gifts' && plan.order) facts.order=plan.order;
@@ -224,7 +227,7 @@ async function runAgent(input) {
       if(name==='quote') {
         if(plan.order && (args?.purpose!==plan.order.purpose ||
           (args.withReminder!==undefined && args.withReminder!==plan.order.calendar))) fail();
-        reminderExpected=plan.order?.withReminder || args?.withReminder===true || names.includes('draft_reminder');
+        reminderExpected=plan.order?.calendar || args?.withReminder===true || names.includes('draft_reminder');
       }
       if(!T.valid(all.get(name).parameters,args)) fail();
       const validate=all.get(name).validate;
@@ -241,7 +244,7 @@ async function runAgent(input) {
     if(next) {
       const asking=names.length===1 && names[0]==='ask_clarification';
       if(!asking && names.filter(n=>n===next).length!==1) fail();
-      if(!asking && (reminderExpected || plan.order?.calendar) && !parallelQuote &&
+      if(!asking && reminderExpected && !parallelQuote &&
         names.filter(name=>name==='draft_reminder').length!==1) fail();
     } else if(names.length>1 && names.filter(n=>n==='quote').length===1 &&
       names.every(n=>n==='quote'||giftCompanions.includes(n))) {
@@ -290,8 +293,8 @@ async function runAgent(input) {
     if(card.kind!=='action') return withheld(card,toolNames.includes('draft_reminder'));
     if(completed.some((outcome,i)=>giftCompanions.includes(toolNames[i]) && outcome?.result?.kind!=='action')) fail();
   }
-  if(reminderExpected) {
-    const card=completed[toolNames.indexOf(confirming?'ask_clarification':'quote')]?.result;
+  if(reminderExpected || plan.order?.calendar) {
+    const card=completed.find((_,i)=>['ask_clarification','quote'].includes(toolNames[i]))?.result;
     if(card) return withheld(card,true);
   }
   if(parallelQuote) {
