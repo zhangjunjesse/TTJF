@@ -64,10 +64,12 @@ function createPoints({state,now,options={}}) {
       }
     }
   };
-  const {draft,draftStatus}=options;
+  const {draft:result,draftStatus}=options;
   const pending=draftStatus?.actions?.length===1 && draftStatus.actions[0];
+  const rows=result?.kind==='steps'?result.steps:[result];
+  const draft=Number.isInteger(pending?.index)?rows?.[pending.index]:undefined;
   if(draft?.kind==='form' && draft.form==='pointItem' && !draftStatus?.stale &&
-    pending?.status==='pending' && pending.type==='pointItem.save' && pending.index===0 &&
+    pending.status==='pending' && pending.type==='pointItem.save' &&
     draft.missing?.length===1 && ['name','points'].includes(draft.missing[0])) {
     const field=draft.missing[0];
     const fields=T.copy(draft.fields,['name','points','categoryId','reason','enabled']);

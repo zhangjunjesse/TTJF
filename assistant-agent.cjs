@@ -248,7 +248,7 @@ async function runAgent(input) {
     }
     observeBalance=calls.length===2 && calls.some(c=>c.function.name==='load_skill') &&
       calls.some(c=>c.function.name==='read_balance' && !JSON.parse(c.function.arguments).after);
-    if(plan.order && !names.length) fail();
+    if((plan.order || plan.balance || plan.calendarOperation) && !names.length) fail();
     if(next) {
       const asking=names.length===1 && names[0]==='ask_clarification';
       if(!asking && names.filter(n=>n===next).length!==1) fail();
@@ -286,6 +286,7 @@ async function runAgent(input) {
       }
       if(plan.order) return {activeTools:[...active],toolChoice:'required',
         instructions:SYSTEM+'\n本轮已选办理方式为 '+plan.order.purpose+'。核价沿用此方式，如需改动先请家长确认。'};
+      if(plan.balance || plan.calendarOperation) return {activeTools:[...active],toolChoice:'required'};
       return {activeTools:[...active]};
     },
     stopWhen:[stepCountIs(MAX_STEPS),()=>terminal||failed],
@@ -337,7 +338,8 @@ async function runAgent(input) {
     row.after.length===after.length && after.every(index=>row.after.includes(index)))) {
     rows.push(T.executeTool('read_balance',{after},input.state,input.now,input.options));
   }
-  const result=combine(rows,last.text,toolNames);
+  // A declared operation reports progress through its checked cards and receipts.
+  const result=combine(rows,plan.balance || plan.order || plan.calendarOperation?'':last.text,toolNames);
   if(evidence.size && result.scope==='conversation') return T.joinSteps([...evidence.values(),result]);
   if(!balance) return result;
   // Keep final-step dependencies relative to the same tool batch.
