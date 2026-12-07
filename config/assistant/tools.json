@@ -452,7 +452,7 @@
       "type": "function",
       "function": {
         "name": "draft_rule",
-        "description": "家长明确要建立或修改以后反复使用的常用行为规则时使用，支持改名、改分、预设原因、启用停用；id只用于真实现有项。普通行为加分值默认用draft_award准备本次加分。已确定是在建规则但缺名称或分值时，可填写新建表单。",
+        "description": "新建或修改以后反复使用的常用行为规则。新建时将已知字段交给本工具，缺失的名称或分值由表单追问。补充时合并已知字段，完整后生成确认卡。修改已有项才传真实 id。单次加分使用 draft_award。",
         "parameters": {
           "type": "object",
           "properties": {

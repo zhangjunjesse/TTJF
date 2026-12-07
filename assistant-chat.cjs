@@ -99,7 +99,14 @@ function createChat({apiKey,endpoint,model,fetchImpl,timeoutMs,readBounded,obser
     const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
     try {
       const redact=value=>redactSecrets(value).split(apiKey).join('[已隐藏]');
-      const modelInput=JSON.stringify({context:modelContext(state,now,context,options),messages:historyForModel(options.messages,redact),draft:safeDraft(options.draft),draftStatus:modelDraftStatus(options.draftStatus),instruction:text.trim()},(_key,value)=>typeof value==='string'?redact(value):value);
+      const messages=historyForModel(options.messages,redact);
+      const previous=Array.isArray(options.messages)?options.messages.at(-1):null;
+      const replyTo=previous?.role==='assistant' && previous.result?.kind==='clarify' && messages.at(-1)?.role==='assistant'
+        ?messages.at(-1).text:undefined;
+      const questionOnly=options.draft?.kind==='clarify' && messages.length>0;
+      const modelInput=JSON.stringify({context:modelContext(state,now,context,options),messages,
+        draft:questionOnly?null:safeDraft(options.draft),draftStatus:questionOnly?null:modelDraftStatus(options.draftStatus),
+        replyTo,instruction:text.trim()},(_key,value)=>typeof value==='string'?redact(value):value);
       const signal=controller.signal;
       const result=await Promise.race([
         runAgent({apiKey,endpoint,model,fetchImpl,readBounded,redact,signal,modelInput,state,now,options,observe}),

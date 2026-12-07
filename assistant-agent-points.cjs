@@ -6,7 +6,9 @@ const T = require('./assistant-tools.cjs');
 const pageSize = 12;
 const offset = {type:'integer',minimum:0,maximum:Number.MAX_SAFE_INTEGER};
 const ruleFields = ['id','name','points','enabled','categoryId'];
-const ledger = T.toolDefinitions().find(tool=>tool.function.name==='read_ledger').function.parameters;
+const definitions = T.toolDefinitions();
+const ledger = definitions.find(tool=>tool.function.name==='read_ledger').function.parameters;
+const rule = definitions.find(tool=>tool.function.name==='draft_rule').function.parameters;
 
 function page(rows,start=0) {
   const end=start+pageSize;
@@ -62,6 +64,21 @@ function createPoints({state,now,options={}}) {
       }
     }
   };
+  const {draft,draftStatus}=options;
+  const pending=draftStatus?.actions?.length===1 && draftStatus.actions[0];
+  if(draft?.kind==='form' && draft.form==='pointItem' && !draftStatus?.stale &&
+    pending?.status==='pending' && pending.type==='pointItem.save' && pending.index===0 &&
+    draft.missing?.length===1 && ['name','points'].includes(draft.missing[0])) {
+    const field=draft.missing[0];
+    const fields=T.copy(draft.fields,['name','points','categoryId','reason','enabled']);
+    tools.complete_point_rule={
+      skills:[],exclusive:true,
+      description:'直接补全上一轮新建的常用行为。只提供所问的'+(field==='points'?'每次积分值，单位已知':'行为名称')+'，原有字段自动保留。修改已填字段用 load_skill 加载 points 重新拟定，放弃用 cancel_draft，数值有歧义先追问。',
+      parameters:{type:'object',properties:{[field]:rule.properties[field]},required:[field],additionalProperties:false},
+      validate:args=>T.validateCall('draft_rule',{...fields,...args}),
+      execute:args=>({result:T.executeTool('draft_rule',{...fields,...args},state,now,options)})
+    };
+  }
   return {context,analysisContext:categories,tools};
 }
 
