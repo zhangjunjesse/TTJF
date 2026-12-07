@@ -1,9 +1,15 @@
 'use strict';
 const assert = require('node:assert/strict');
 const Q = require('./saas-browser.cjs');
+const {createAssistantService} = require('./assistant-fixture.cjs');
 
 Q.execute(async () => {
-  const env = await Q.initialize();
+  const assistantService = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async()=>{
+    const args={operation:'move',reference:'last',time:'16:15'};
+    const tool={type:'function',function:{name:'draft_calendar_change',arguments:JSON.stringify(args)}};
+    return Response.json({choices:[{message:{tool_calls:[tool]}}]});
+  }});
+  const env = await Q.initialize({assistantService});
   env.clock(Date.parse('2026-12-02T10:00:00+08:00'));
   const page = await env.newPage({ width: 390, height: 844, controlledClock: true });
   Q.active(page); Q.phase('calendar');
@@ -66,6 +72,27 @@ Q.execute(async () => {
     await Q.shot(page, 'calendar-rescheduled');
     await click('task-edit', taskId);
     assert.equal(await page.$eval('[name="time"]', e => e.value), '16:00');
+  });
+  await Q.check('Changing only the time through the assistant preserves the unsaved note through confirmation',async()=>{
+    await Q.B.fillForm(page,{note:'带家长通知单'});
+    await Q.click(page,'.sheet .assistant-sheet-entry');
+    await page.waitForFunction(()=>window.FamilyAssistantPanel?.getState().loaded);
+    await Q.B.fill(page,'#assistant-chat-input','只改到下午四点一刻');
+    await Q.click(page,'#assistant-chat-send');
+    const apply='[data-assistant-action="apply"]';
+    await page.waitForSelector(apply,{visible:true,timeout:5000});
+    await Q.click(page,apply);
+    const form=await page.$eval('#editor-form',el=>Object.fromEntries(new FormData(el)));
+    assert.equal(form.time,'16:15');
+    assert.equal(form.note,'带家长通知单');
+    assert.equal((await persisted())[0].note,'带笔');
+    await Q.click(page,Q.save);
+    await verify();
+    const [saved]=await persisted();
+    assert.deepEqual([saved.time,saved.note],['16:15','带家长通知单']);
+    await page.waitForSelector('#assistant-chat-input',{visible:true,timeout:5000});
+    await Q.click(page,'[data-assistant-action="close"]');
+    await click('task-edit',taskId);
   });
   async function concurrentWrite(action) {
     const {revision} = (await env.request('/api/state', { headers: apiHeaders })).body;
