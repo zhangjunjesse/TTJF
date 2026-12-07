@@ -90,8 +90,7 @@ Q.execute(async () => {
     await verify();
     const [saved]=await persisted();
     assert.deepEqual([saved.time,saved.note],['16:15','带家长通知单']);
-    await page.waitForSelector('#assistant-chat-input',{visible:true,timeout:5000});
-    await Q.click(page,'[data-assistant-action="close"]');
+    assert.match(await page.$eval('.reminder-list',el=>el.innerText),/带家长通知单/);
     await click('task-edit',taskId);
   });
   async function concurrentWrite(action) {

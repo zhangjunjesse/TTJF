@@ -1464,7 +1464,12 @@
     if (sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview') {
       if (staleTaskEditor()) { toast(reopenTask); return false; }
       // A partially filled form can contain a reason or time the parent didn't ask to replace.
-      applyAssistantFields(ui.form, editor.patch);
+      // A reschedule card can carry the entire stored task for review.
+      var original = ui.form.originalTask;
+      var changed = original && Object.keys(editor.patch).filter(function (key) {
+        return editor.patch[key] !== original[key];
+      });
+      applyAssistantFields(ui.form, editor.patch, changed);
       ui.form.openedRevision = revision;
     } else {
       if (ui.form && ui.form.kind === 'points' && editor.kind === 'points' && ui.form.data.categorySource === 'manual') {
