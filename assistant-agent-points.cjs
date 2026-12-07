@@ -9,6 +9,21 @@ const ruleFields = ['id','name','points','enabled','categoryId'];
 const definitions = T.toolDefinitions();
 const ledger = definitions.find(tool=>tool.function.name==='read_ledger').function.parameters;
 const rule = definitions.find(tool=>tool.function.name==='draft_rule').function.parameters;
+const ruleQuestions={
+  name:'这个常用行为叫什么？',
+  points:'这个常用行为每次加多少分？',
+  categoryId:'这个常用行为要放在哪个分类？',
+  reason:'这个常用行为的预设原因怎么写？',
+  enabled:'这个常用行为要启用还是停用？',
+  target:'你想修改哪一条常用行为？'
+};
+const ruleFieldQuestion={
+  exclusive:true,
+  description:'需要澄清时，选择要向家长核对的字段。目标不明确时选 target。',
+  parameters:{type:'object',properties:{field:{type:'string',enum:Object.keys(ruleQuestions)}},
+    required:['field'],additionalProperties:false},
+  execute:({field})=>({result:T.clarify(ruleQuestions[field])})
+};
 
 function page(rows,start=0) {
   const end=start+pageSize;
@@ -110,4 +125,4 @@ function awardContract(def,state,now,options) {
     }
   };
 }
-module.exports={createPoints,awardContract};
+module.exports={createPoints,awardContract,ruleFieldQuestion};

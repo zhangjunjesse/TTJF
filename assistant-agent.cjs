@@ -8,7 +8,7 @@ const T = require('./assistant-tools.cjs');
 const Calendar = require('./assistant-calendar.cjs');
 const { createGifts,isLegacyRedemption } = require('./assistant-agent-gifts.cjs');
 const { createCalendar } = require('./assistant-agent-calendar.cjs');
-const { createPoints,awardContract } = require('./assistant-agent-points.cjs');
+const { createPoints,awardContract,ruleFieldQuestion } = require('./assistant-agent-points.cjs');
 
 const prompt = name => fs.readFileSync(path.join(__dirname,'config','assistant',name+'.md'),'utf8').trim();
 const SYSTEM = prompt('system');
@@ -63,7 +63,9 @@ function serviceTools(input) {
     }
     if(name==='draft_rule' && pendingRule) {
       const revising=()=>plan.ruleOperation==='revise_pending';
-      add(name,{...def,enabled:()=>Boolean(plan.ruleOperation),
+      const editingRule=()=>Boolean(plan.ruleOperation);
+      add('clarify_rule_field',{...ruleFieldQuestion,enabled:editingRule},['points']);
+      add(name,{...def,enabled:editingRule,
         validate:args=>revising()?pendingRule.validate(args):T.validateCall(name,args),
         execute:args=>revising()?pendingRule.execute(args):{result:T.executeTool(name,args,state,now,options)}},['points']);
       continue;
@@ -125,7 +127,7 @@ function serviceTools(input) {
     }
   },[]);
   function available() {
-    if(plan.ruleOperation) return ['inspect_point_categories','inspect_point_rules','draft_rule','ask_clarification'];
+    if(plan.ruleOperation) return ['inspect_point_categories','inspect_point_rules','draft_rule','clarify_rule_field'];
     if(plan.balance) return ['inspect_point_categories','inspect_point_rules','draft_award','ask_clarification'];
     if(plan.calendarOperation) return ['ask_clarification',...(calendar.awaitingSelection()?[]:['find_calendar_tasks']),
       ...(all.get('draft_calendar_item').enabled()?['draft_calendar_item']:[])];
