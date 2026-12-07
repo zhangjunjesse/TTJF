@@ -322,6 +322,25 @@ test('a named gift plan distinguishes a price check, an application and immediat
     assert.equal(wrong.requests.length,1);
   }
 });
+test('the model can fill just the missing field of a live rule without changing its other fields',async()=>{
+  const state=records(4,7);
+  const draftStatus={actions:[{type:'pointItem.save',index:0,status:'pending'}]};
+  const draft={kind:'form',form:'pointItem',fields:{name:'阅读',categoryId:'study'},missing:['points']};
+  const fill=['complete_point_rule',{points:1}];
+  const {service}=replay([fill]);
+  const card=await service.chat('1',state,now,{draft,draftStatus});
+  assert.equal(card.action.type,'pointItem.save');
+  assert.deepEqual(card.action.payload.item,{...draft.fields,points:1});
+  const named=await replay([['complete_point_rule',{name:'阅读'}]]).service.chat('阅读',state,now,
+    {draft:{...draft,fields:{points:3},missing:['name']},draftStatus});
+  assert.equal(named.action.payload.item.points,3);
+  assert.equal(named.action.payload.item.name,'阅读');
+  for(const options of [{},{draft,draftStatus:{...draftStatus,stale:true}},
+    {draft,draftStatus:{actions:[{...draftStatus.actions[0],status:'committed'}]}}]){
+    await assert.rejects(replay([fill]).service.chat('1',state,now,options),/ASSISTANT_UNAVAILABLE/);
+  }
+  await assert.rejects(replay([['complete_point_rule',{points:1,name:'别的行为'}]]).service.chat('1',state,now,{draft,draftStatus}),/ASSISTANT_UNAVAILABLE/);
+});
 test('the latest clarification is a question being answered, not an actionable saved draft',async()=>{
   const question='这个行为每次奖励多少分？';
   const draft={kind:'clarify',question};
