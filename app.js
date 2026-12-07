@@ -1444,6 +1444,23 @@
     var target = name || category ? awardCategoryName(p.categoryId, name, true) + '并加 ' : '按未分类加 ';
     return { category: true, confirm: target + points + ' 分' };
   }
+  function applyCalendarCard(form, result, patch, reuseEditor) {
+    var original = form.originalTask;
+    var changed = result.calendarEditFields || Object.keys(patch).filter(function (key) { return patch[key] !== original[key]; });
+    var previous = form.assistantDraft && form.assistantDraft.appliedCalendarFields;
+    // Remove the prior card's contribution while keeping fields the parent edited by hand.
+    if (reuseEditor && result.calendarEditBase && previous) Object.keys(previous).forEach(function (key) {
+      var field = previous[key];
+      if (String(form.data[key]) === String(field.applied)) form.data[key] = field.before;
+    });
+    var before = reuseEditor ? form.data : original, applied = {};
+    changed.forEach(function (key) {
+      if (patch[key] === undefined) return;
+      applied[key] = { before:before[key], applied:patch[key] };
+      form.data[key] = patch[key];
+    });
+    return applied;
+  }
   function applyAssistantCard(result, meta) {
     if (!assistantAvailable() || !result) return false;
     if (result.kind === 'route') return openAssistantRoute(result.route);
@@ -1461,14 +1478,10 @@
     var sameTarget = ui.form && ['id','itemId','rewardId','requestId','taskId'].every(function (field) {
       return (ui.form.data[field] || '') === (editor.data[field] || '');
     });
-    if (sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview') {
+    var reuseEditor = sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview';
+    if (reuseEditor) {
       if (staleTaskEditor()) { toast(reopenTask); return false; }
-      // Older cards carry a review snapshot without the list of fields to apply.
-      var original = ui.form.originalTask;
-      var changed = original && (result.calendarEditFields || Object.keys(editor.patch).filter(function (key) {
-        return editor.patch[key] !== original[key];
-      }));
-      applyAssistantFields(ui.form, editor.patch, changed);
+      if (!ui.form.originalTask) applyAssistantFields(ui.form, editor.patch);
       ui.form.openedRevision = revision;
     } else {
       if (ui.form && ui.form.kind === 'points' && editor.kind === 'points' && ui.form.data.categorySource === 'manual') {
@@ -1481,7 +1494,9 @@
       openForm(editor.kind, editor.data, false, false, true);
     }
     if (result.kind === 'form' && (result.missing || []).indexOf('points') >= 0 && !ui.form.data.templatePointsChosen && Number(ui.form.data.points) === 5) ui.form.data.points = '';
-    ui.form.assistantDraft = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
+    var bindingData = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
+    if (editor.kind === 'task' && ui.form.originalTask) bindingData.appliedCalendarFields = applyCalendarCard(ui.form, result, editor.patch, reuseEditor);
+    ui.form.assistantDraft = bindingData;
     if (mode === 'category') ui.form.assistantDraft.categoryReview = true;
     if (mode === 'confirm' && ui.form.data.categorySource === 'unresolved') choosePointCategory(ui.form, '@new');
     else if (mode === 'confirm' && editor.kind === 'points' && ui.form.data.categoryId === undefined && ui.form.data.newCategoryName === undefined) choosePointCategory(ui.form, '');
