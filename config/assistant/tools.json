@@ -666,7 +666,7 @@
       "type": "function",
       "function": {
         "name": "draft_reminder",
-        "description": "拟定单日待办。新建默认 type=task，未指定时间用空字符串；只有明确重要事件或提前准备才用 event。现有事项改期或取消请用 draft_calendar_change。",
+        "description": "仅在日期已明确时拟定单日待办。缺少日期用 ask_clarification，不默认今天。日期已知但没有指定时刻时 time 用空字符串。新建默认 type=task，只有明确重要事件或提前准备才用 event。现有事项改期或取消请用 draft_calendar_change。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -732,6 +732,7 @@
               "maxLength": 120
             },
             "sourceDate": {
+              "description": "用来查找原日程的日期。",
               "type": "string",
               "maxLength": 10,
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
@@ -742,6 +743,7 @@
               "pattern": "^(?:|(?:[01]\\d|2[0-3]):[0-5]\\d)$"
             },
             "date": {
+              "description": "只填要改到的新日期。只改时刻时省略，原日期填 sourceDate。",
               "type": "string",
               "maxLength": 10,
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"

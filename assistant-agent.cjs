@@ -68,13 +68,15 @@ function serviceTools(input) {
   const form=options.context.scope;
   const allowedSkills=['points','pointItems','pointItemCreate'].includes(form)?['points']:Object.keys(catalog);
   add('load_skill',{
-    description:'按家长想完成的业务选择技能。gifts 处理物品的报价、数量、申请、兑换、审批和设置。points 记录孩子的行为得分、常用行为与分类，物品数量和价格不是行为得分。calendar 日历和通知，改期或取消时指定 calendarOperation。analysis 账本、统计和成长建议。可同时加载多项。',
-    parameters:{type:'object',properties:{skills:{type:'array',items:{type:'string',enum:allowedSkills},
+    description:'按业务目的选技能，可同时选多项。gifts 负责申请物品、核对价格和兑换审批，是唯一能提交礼品申请的技能。points 负责给孩子已完成的行为增加积分、维护行为模板和分类，没有申请流程。calendar 负责日历和通知，单独改期或取消时指定 calendarOperation。analysis 负责账本、统计和成长建议。',
+    parameters:{type:'object',properties:{skills:{type:'array',description:'先区分家长要得到物品还是奖励行为。物品申请选 gifts，物品数量及报价由该技能核对。行为得分选 points。',items:{type:'string',enum:allowedSkills},
       minItems:1,maxItems:allowedSkills.length,uniqueItems:true},
+      ...(allowedSkills.includes('gifts')?{subject:{type:'string',minLength:1,maxLength:120,
+        description:'涉及具体物品或行为时，提供不含数量和价格的名称，核对家庭中是否有同名礼品或行为模板。'}}:{}),
       calendarOperation:{type:'string',enum:['move','cancel'],description:'只办理已有日程改期或取消时选择，连同 calendar 加载。'},
       balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
-    execute:({skills,synthesis:requested,calendarOperation,balance})=>{
+    execute:({skills,synthesis:requested,calendarOperation,balance,subject})=>{
       if(skills.some(key=>loaded.has(key))) fail();
       if(calendarOperation && (skills.length!==1 || skills[0]!=='calendar' || loaded.size)) fail();
       if(balance && (skills.length!==1 || skills[0]!=='points' || loaded.size || form==='pointItemCreate')) fail();
@@ -85,7 +87,13 @@ function serviceTools(input) {
       return {observation:skills.map(key=>{
         loaded.add(key);
         const data=context[key];
-        return {skill:key,instructions:guides[key],context:typeof data==='function'?data():data};
+        const facts=typeof data==='function'?data():data;
+        if(subject && (key==='points' || key==='gifts')) {
+          const name=subject.trim();
+          const hasName=row=>row.name.trim()===name;
+          facts.subject={name,reward:state.rewards.some(hasName),pointItem:state.pointItems.some(hasName)};
+        }
+        return {skill:key,instructions:guides[key],context:facts};
       })};
     }
   },[]);
