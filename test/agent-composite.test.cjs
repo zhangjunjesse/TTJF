@@ -35,11 +35,13 @@ function scripted(scenario) {
   return async (_url,init) => {
     const {model} = JSON.parse(init.body);
     if (scenario==='failedAfterQuote' && replies.length===1) return new Response(null,{status:503});
-    const tool_calls = replies.shift().map(([name,args],i)=>({
+    const step=replies.shift();
+    const {calls,content}=Array.isArray(step)?{calls:step,content:null}:step;
+    const tool_calls = calls.map(([name,args],i)=>({
       id:'call-'+replies.length+'-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}
     }));
     return Response.json({id:'fixture',object:'chat.completion',created:1,model,
-      choices:[{index:0,finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls}}]});
+      choices:[{index:0,finish_reason:calls.length?'tool_calls':'stop',message:{role:'assistant',content,tool_calls}}]});
   };
 }
 
@@ -153,6 +155,49 @@ async function verifyFailure(t,scenario) {
 
 if (!live) for (const scenario of ['invalidTime','invalidDate','failedAfterQuote']) {
   test(scenario+' leaves no actionable card from the failed turn',t=>verifyFailure(t,scenario));
+}
+
+if (!live) {
+  const plan=['load_skill',{skills:['points'],balance:'before_and_after'}];
+  const instruction='阅读加三分，告诉我加分前后余额';
+  const content='已加分并查询余额，现在有26分。';
+  test('a balance plan cannot report success without preparing the award',async t=>{
+    const {turn,read,ledger,before}=await fixture(t,[[plan],{content,calls:[]}],instruction);
+    assert.equal(turn.status,503);
+    const chat=await read();
+    assert.equal(chat.retryTurn.text,instruction);
+    assert.equal(chat.draft,undefined);
+    assert.ok(!JSON.stringify(chat).includes(content));
+    assert.deepEqual(await ledger(),before);
+  });
+  test('a planned award shows pending balances without premature completion prose',async t=>{
+    const award=['draft_award',{name:'阅读',points:3,amountSource:'explicit'}];
+    const {turn,read}=await fixture(t,[[plan],{content,calls:[award]}],instruction);
+    assert.equal(turn.status,200);
+    const chat=await read();
+    assert.ok(!JSON.stringify(chat).includes(content));
+    const rows=chat.draft.result.steps;
+    assert.equal(rows[0].action.type,'points.add');
+    assert.deepEqual(rows[1].after,[0]);
+    assert.equal(rows[1].data,undefined);
+    assert.equal(rows[2].data.available,23);
+  });
+  test('a rule form followed by prose can be completed from its stored action index',async t=>{
+    const scenario=[
+      [['load_skill',{skills:['points']}]],
+      {calls:[['draft_rule',{name:'阅读',categoryId:'study'}]],content:'请补充每次分值。'},
+      [['complete_point_rule',{points:1}]]
+    ];
+    const {turn,read,post,ledger,before}=await fixture(t,scenario,'新建一个阅读的常用行为');
+    assert.equal(turn.status,200);
+    const {generation,draft}=await read();
+    assert.deepEqual(draft.result.steps.map(row=>row.kind),['form','answer']);
+    const reply=await post('assistant/chat/turn',{generation,text:'1',turnId:randomUUID()});
+    assert.equal(reply.status,200);
+    const saved=await read();
+    assert.deepEqual(saved.draft.result.action,{type:'pointItem.save',payload:{item:{name:'阅读',points:1,categoryId:'study'}}});
+    assert.deepEqual(await ledger(),before);
+  });
 }
 
 if (!live) for (const order of [[0,1],[1,0]]) {

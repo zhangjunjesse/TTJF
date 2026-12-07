@@ -341,6 +341,17 @@ test('the model can fill just the missing field of a live rule without changing 
   }
   await assert.rejects(replay([['complete_point_rule',{points:1,name:'别的行为'}]]).service.chat('1',state,now,{draft,draftStatus}),/ASSISTANT_UNAVAILABLE/);
 });
+test('a single pending rule may follow a read-only card but must match the stored index',async()=>{
+  const draft={kind:'steps',steps:[{kind:'answer',answer:'说明'},{kind:'form',form:'pointItem',fields:{name:'阅读'},missing:['points']}]};
+  const entry={type:'pointItem.save',index:1,status:'pending'};
+  const fill=(actions,stale=false)=>replay([['complete_point_rule',{points:1}]]).service
+    .chat('1',records(4,7),now,{draft,draftStatus:{actions,stale}});
+  assert.equal((await fill([entry])).action.payload.item.name,'阅读');
+  for(const actions of [[{...entry,index:0}],[{...entry,index:2}],[entry,entry],[{...entry,status:'committed'}]]) {
+    await assert.rejects(fill(actions),/ASSISTANT_UNAVAILABLE/);
+  }
+  await assert.rejects(fill([entry],true),/ASSISTANT_UNAVAILABLE/);
+});
 test('the latest clarification is a question being answered, not an actionable saved draft',async()=>{
   const question='这个行为每次奖励多少分？';
   const draft={kind:'clarify',question};
