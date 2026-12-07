@@ -171,6 +171,53 @@ test('a lookup for a move cannot turn into cancellation or a different time on t
     assert.equal((await service.chat('改到三点',state,now)).kind,'clarify');
   }
 });
+const movePlan=['load_skill',{skills:['calendar'],calendarOperation:'move'}];
+function calendarFamily() {
+  let state={...M.createSeed(now),tasks:[]};
+  for(const [id,title] of [['meeting','家长会'],['practice','训练']]) {
+    state=M.apply(state,{type:'task.save',id,task:{title,date:'2026-12-05',time:'16:00'}},now,'Asia/Shanghai');
+  }
+  return state;
+}
+function calendarMove(state,options,taskId,fields,lookup) {
+  const steps=[[movePlan]];
+  if (lookup) steps.push([['find_calendar_tasks',{title:lookup,operation:'move',...fields}]]);
+  steps.push([['draft_calendar_item',{taskId,operation:'move',...fields}]]);
+  return replay(...steps).service.chat('把这条日程改回去',state,now,options);
+}
+test('a calendar move can restore the saved time to the open editor for review',async()=>{
+  const state=calendarFamily(),task=state.tasks[0];
+  const before=structuredClone(state);
+  const options={context:{form:'task',targetId:task.id}};
+  const card=await calendarMove(state,options,task.id,{time:'16:00'});
+  assert.equal(card.kind,'action');
+  assert.equal(card.action.type,'task.save');
+  assert.deepEqual(card.calendarEditFields,['time']);
+  assert.deepEqual([card.action.payload.task.id,card.action.payload.task.time],[task.id,'16:00']);
+  assert.equal((await calendarMove(state,options,task.id,{})).kind,'clarify');
+  assert.equal((await calendarMove(state,options,'foreign',{time:'16:00'})).kind,'clarify');
+  assert.deepEqual(state,before);
+});
+test('a calendar move compares the requested fields to the same pending edit in chat',async()=>{
+  const state=calendarFamily(),[task,other]=state.tasks;
+  const draft=await calendarMove(state,{},task.id,{date:'2026-12-06'},task.title);
+  assert.equal(draft.kind,'action',draft.question);
+  const entry={type:'task.save',index:0,status:'pending'};
+  const pending={draft,draftStatus:{actions:[entry]}};
+  const next=await calendarMove(state,pending,task.id,{time:'17:00'});
+  assert.deepEqual(next.calendarEditFields,['date','time']);
+  assert.equal(next.action.payload.task.date,'2026-12-06');
+  const restore=await calendarMove(state,pending,task.id,{date:task.date});
+  assert.deepEqual(restore.calendarEditFields,['date']);
+  assert.equal(restore.action.payload.task.date,task.date);
+  assert.equal((await calendarMove(state,pending,task.id,{date:'2026-12-06'})).kind,'clarify');
+  const otherEditor={...pending,context:{form:'task',targetId:task.id}};
+  assert.equal((await calendarMove(state,otherEditor,other.id,{date:task.date},other.title)).kind,'clarify');
+  for(const options of [{}, {...pending,draftStatus:{stale:true,actions:[entry]}},
+    {...pending,draftStatus:{actions:[{...entry,status:'committed',savedTaskId:task.id}]}}]) {
+    assert.equal((await calendarMove(state,options,task.id,{date:task.date},task.title)).kind,'clarify');
+  }
+});
 test('an estimate or a value inconsistent with a template never becomes a ledger candidate',async()=>{
   const state=M.createSeed(now);
   for(const args of [{amountSource:'uncertain',name:'阅读',points:2},
