@@ -215,6 +215,23 @@ test('equivalent balance dependencies in different orders only produce one snaps
 const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
+test('a model-selected subject can be checked across catalogs without disclosing unrelated family data',async()=>{
+  const state=giftFamily(23);
+  state.rewards.push({...state.rewards[0],id:'hide',name:'PRIVATE_REWARD'});
+  const select=['load_skill',{skills:['points'],subject:'足球'}];
+  const {service,requests}=replay([select],[load('gifts')],[football],[applyGift]);
+  const result=await service.chat('两件足球帮我提申请',state,now);
+  assert.equal(result.action.type,'redemption.request');
+  const observation=JSON.parse(requests[1].messages.at(-1).content);
+  assert.deepEqual(observation[0].context.subject,{name:'足球',reward:true,pointItem:false});
+  assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_REWARD/);
+  const award=['draft_award',{amountSource:'explicit',name:'足球',points:4}];
+  const add=await replay([select],[award]).service.chat('足球训练表现好，足球加四分',state,now);
+  assert.equal(add.action.type,'points.add');
+  const restricted=replay([select],[award]);
+  await assert.rejects(restricted.service.chat('足球',state,now,{context:{scope:'pointItemCreate'}}),/ASSISTANT_UNAVAILABLE/);
+  assert.equal(restricted.requests.length,1);
+});
 test('the model can request both balance snapshots before preparing multiple awards',async()=>{
   const plan=['load_skill',{skills:['points'],balance:'before_and_after'}];
   const award=name=>['draft_award',{name,points:3,amountSource:'explicit'}];
