@@ -61,11 +61,14 @@ function createCalendar({state,now,options={}}) {
     const {taskId,...change}=args;
     const task=active(taskId);
     if (!task || !targets.some(row => row.id===taskId)) return clarify('请重新查找并选择一条当前家庭的日程。');
-    if (change.operation==='move' && (change.date ?? task.date)===task.date && (change.time ?? task.time)===task.time) {
-      return clarify('请提供要改到的新日期或时间。');
+    if (change.operation==='move' && selected?.id!==taskId) {
+      const current={...task,...Calendar.pendingTaskEdit(task,options)};
+      if (['date','time'].every(key=>change[key]===undefined || change[key]===current[key])) {
+        return clarify('请提供要改到的新日期或时间。');
+      }
     }
     return {result:T.executeTool('draft_calendar_change',{...change,reference:'last'},state,now,{
-      messages:options.messages,context:{...options.context,form:'task',targetId:taskId}
+      ...options,context:{...options.context,form:'task',targetId:taskId}
     })};
   }
 
