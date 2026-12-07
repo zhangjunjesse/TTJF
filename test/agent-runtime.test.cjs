@@ -218,12 +218,15 @@ const applyGift=['prepare_request',{}];
 test('the model can request both balance snapshots before preparing multiple awards',async()=>{
   const plan=['load_skill',{skills:['points'],balance:'before_and_after'}];
   const award=name=>['draft_award',{name,points:3,amountSource:'explicit'}];
-  const {service}=replay([plan],[award('阅读'),award('运动')]);
+  const {service,requests}=replay([plan],[award('阅读'),award('运动')]);
   const result=await service.chat('给我看看记分前后的余额，阅读运动各加三分',records(4,7),now);
   assert.deepEqual(result.steps.map(s=>s.action?.type??s.query.type),['points.add','points.add','balance','balance']);
   assert.deepEqual(result.steps[2].after,[0,1]);
   assert.equal(result.steps[2].data,undefined);
   assert.equal(result.steps[3].data.available,11);
+  assert.ok(!names(requests[1]).includes('read_balance'));
+  await assert.rejects(replay([plan],[['read_balance',{}]]).service.chat('先查再加',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
+  await assert.rejects(replay([plan],[['draft_rule',{name:'运动',points:6}]]).service.chat('先查再加',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
   const wrong=replay([['load_skill',{skills:['calendar'],balance:'before_and_after'}]],[pickup]);
   await assert.rejects(wrong.service.chat('提醒我',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
 });
