@@ -41,6 +41,7 @@ function serviceTools(input) {
   const points=createPoints(input),calendar=createCalendar(input),gifts=createGifts(input);
   const context={points:points.context,analysis:points.analysisContext,calendar:calendar.context,gifts:gifts.context};
   const loaded=new Set();
+  const plan={};
   let synthesis;
   const all=new Map();
   function add(name,contract,skills) {
@@ -67,12 +68,18 @@ function serviceTools(input) {
   const form=options.context.scope;
   const allowedSkills=['points','pointItems','pointItemCreate'].includes(form)?['points']:Object.keys(catalog);
   add('load_skill',{
-    description:'按需加载业务说明和工具，可同时选择多项。points 加分、常用行为与分类；gifts 礼品积分资格、兑换申请与审批、直接兑换和兑换设置；calendar 日历和通知；analysis 账本流水、统计和成长建议。',
+    description:'按家长想完成的业务选择技能。gifts 处理物品的报价、数量、申请、兑换、审批和设置。points 记录孩子的行为得分、常用行为与分类，物品数量和价格不是行为得分。calendar 日历和通知，改期或取消时指定 calendarOperation。analysis 账本、统计和成长建议。可同时加载多项。',
     parameters:{type:'object',properties:{skills:{type:'array',items:{type:'string',enum:allowedSkills},
       minItems:1,maxItems:allowedSkills.length,uniqueItems:true},
+      calendarOperation:{type:'string',enum:['move','cancel'],description:'只办理已有日程改期或取消时选择，连同 calendar 加载。'},
+      balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
-    execute:({skills,synthesis:requested})=>{
+    execute:({skills,synthesis:requested,calendarOperation,balance})=>{
       if(skills.some(key=>loaded.has(key))) fail();
+      if(calendarOperation && (skills.length!==1 || skills[0]!=='calendar' || loaded.size)) fail();
+      if(balance && (skills.length!==1 || skills[0]!=='points' || loaded.size || form==='pointItemCreate')) fail();
+      if(calendarOperation) plan.calendarOperation=calendarOperation;
+      if(balance) plan.balance=balance;
       if(requested && (skills.length!==1 || skills[0]!=='analysis')) fail();
       synthesis=requested;
       return {observation:skills.map(key=>{
@@ -83,6 +90,9 @@ function serviceTools(input) {
     }
   },[]);
   function available() {
+    if(plan.balance) return ['inspect_point_categories','inspect_point_rules','draft_award','ask_clarification'];
+    if(plan.calendarOperation) return ['ask_clarification',...(calendar.awaitingSelection()?[]:['find_calendar_tasks']),
+      ...(all.get('draft_calendar_item').enabled()?['draft_calendar_item']:[])];
     const next=gifts.nextTool();
     if(next) return [next,'ask_clarification',...giftCompanions.filter(name=>loaded.has(owners.get(name)))];
     if(synthesis) return [...analysisTools];
@@ -94,7 +104,7 @@ function serviceTools(input) {
       return !def.enabled || def.enabled();
     }).map(([name])=>name);
   }
-  return {all,available,nextGift:gifts.nextTool,synthesizing:()=>synthesis};
+  return {all,available,plan,nextGift:gifts.nextTool,synthesizing:()=>synthesis};
 }
 
 function combine(rows,prose,names) {
@@ -112,7 +122,7 @@ function combine(rows,prose,names) {
 // starting it, and only publish terminal cards in the provider's original order.
 async function runAgent(input) {
   const {apiKey,endpoint,model,fetchImpl,readBounded,redact,signal,modelInput}=input;
-  const {all,available,nextGift,synthesizing}=serviceTools(input);
+  const {all,available,plan,nextGift,synthesizing}=serviceTools(input);
   const evidence=new Map();
   let summaryRead=false;
   let active,terminal=false,failed=false,observeBalance=false;
@@ -182,6 +192,7 @@ async function runAgent(input) {
         typeof call.id!=='string'|| !call.id || ids.has(call.id)) fail();
       ids.add(call.id);
       const args=JSON.parse(raw);
+      if(plan.calendarOperation && name!=='ask_clarification' && args?.operation!==plan.calendarOperation) fail();
       if((quoting || next) && name==='draft_reminder' && args?.id!==undefined) fail();
       if(name==='quote') reminderExpected=args?.withReminder===true || names.includes('draft_reminder');
       if(!T.valid(all.get(name).parameters,args)) fail();
@@ -259,9 +270,14 @@ async function runAgent(input) {
   }
   const rows=completed.map(outcome=>outcome?.result);
   if(rows.some(row=>!row)) fail();
-  if(nextGift() && rows.length>1 && rows.some(r=>r.kind!=='action')) fail();
-  const after=completed.flatMap((outcome,i)=>outcome.afterBalance && rows[i].kind==='action'?[i]:[]);
-  if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred &&
+  if((nextGift() || plan.balance) && rows.length>1 && rows.some(r=>r.kind!=='action')) fail();
+  const after=completed.flatMap((outcome,i)=>rows[i].kind==='action' && (outcome.afterBalance || plan.balance)?[i]:[]);
+  if(plan.balance && after.length) {
+    balance??=T.executeTool('read_balance',{},input.state,input.now,input.options);
+    balance={...balance,answer:'加分前的余额快照：'+balance.answer};
+    const pending=T.executeTool('read_balance',{after},input.state,input.now,input.options);
+    rows.push({...pending,answer:'全部加分确认后，会按实际记录更新余额。'});
+  } else if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred &&
     row.after.length===after.length && after.every(index=>row.after.includes(index)))) {
     rows.push(T.executeTool('read_balance',{after},input.state,input.now,input.options));
   }

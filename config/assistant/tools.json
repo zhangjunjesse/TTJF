@@ -274,7 +274,7 @@
       "type": "function",
       "function": {
         "name": "read_tasks",
-        "description": "按上海日期查询当前家庭的日历。date 是起日，endDate 是含当天的止日，最多连续31天。可查单日或整周；日程和提前准备分别列出。after 可在先前草稿确认后再查询。",
+        "description": "只查日历时直接展示列表并结束本轮。要修改或取消日程，用 find_calendar_tasks 定位原事项。按上海日期查询，date 是起日，endDate 是含当天的止日，最多连续31天。日程和提前准备分别列出。after 可在先前草稿确认后再查询。",
         "parameters": {
           "type": "object",
           "properties": {

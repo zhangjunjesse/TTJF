@@ -69,7 +69,7 @@ function createPoints({state,now,options={}}) {
 function awardContract(def,state,now,options) {
   const amountSource={type:'string',enum:['uncertain','explicit','template'],
     description:'先判断原话的数字性质。区间、约数、省略数位或听写不清选 uncertain，不填 points，不能挑一个数。只有明确唯一的整数选 explicit。未指定分数并要求按原模板记账才选 template。'};
-  const afterBalance={type:'boolean',description:'用户要求加分后查看余额时传 true，等待实际记账后再读余额。无需另调 read_balance。'};
+  const afterBalance={type:'boolean',description:'单笔加分后查余额时传 true。多笔全部完成后再查，使用 read_balance 的 after 列出所有相关草稿下标。'};
   const parameters={...def.parameters,properties:{amountSource,afterBalance,...def.parameters.properties},required:['amountSource']};
   return {...def,parameters,
     validate:({amountSource,afterBalance,...args})=>T.validateCall(def.name,args),

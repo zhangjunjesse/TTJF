@@ -4,4 +4,6 @@
 
 分类优先采用家长明确选择、原模板分类或贴合行为的启用分类。context.pointCategories 有 nextCategoryOffset 时可用 inspect_point_categories 续查。明确未分类传空字符串，依据不足省略。明确要求为本笔新建分类时在 draft_award 传 newCategoryName，单独创建才用 draft_point_category。
 
-若要记完再查余额，在 draft_award 传 afterBalance=true。只展示待确认结果，实际余额等保存后查询。
+先区分行为得分和物品申请。物品的单价、总价和件数都不能作为给孩子加分的依据。要办理礼品申请请加载 gifts；业务方向不清楚时先请家长核对。
+
+家长可以按任意顺序确认草稿。加载时已选择 before_and_after，就只准备各笔加分，系统会提供前后余额。其他情况，单笔加分后查余额，在 draft_award 传 afterBalance=true。多笔完成后查余额，使用 read_balance，after 列出必须先保存的每一笔草稿下标。
