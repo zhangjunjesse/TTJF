@@ -42,7 +42,9 @@ function createReminderPush({ store, now = () => new Date(), send, reportError =
   async function claim(device, task) {
     return store.transaction(async client => {
       const at = new Date(now());
-      if (closed || task.due < +at - CATCH_UP || task.due > +at) return;
+      // The scan fixes the catch-up window. Queue time cannot disqualify a
+      // selected occurrence, but authorization and retry timing must stay live.
+      if (closed || task.due > +at) return;
       const { rows } = await client.query(`SELECT p.endpoint,p.p256dh,p.auth ${AUTHORIZED}
         AND p.id=$2 AND f.id=$3 AND f.revision=$4 AND p.created_at <= $5`,
       [at, device.id, device.family_id, device.revision, new Date(task.due)]);
