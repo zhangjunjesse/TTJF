@@ -50,6 +50,7 @@ for(const [id,steps] of [
   },()=>{});
   t.diagnostic(JSON.stringify(report));
   assert.equal(summarize([report]).completed,1);
+  assert.deepEqual(report.turns[0].requests[0].calls,[{name:'load_skill',fields:['skills']}]);
   assert.equal(steps.length,0);
 });
 
