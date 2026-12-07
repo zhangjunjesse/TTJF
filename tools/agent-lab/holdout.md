@@ -1,9 +1,9 @@
 # 家长助手陌生表达验收
 
-从整合工作树根目录运行，使用 Node 22。六组各 20 条，每个进程只允许一个真实案例。命令示例假设三个 holdout*.cjs 文件放在 tools/agent-lab 下。
+从整合工作树根目录运行，使用 Node 22。原有六组各 20 条，另有 contrast-01 至 contrast-12 对照组。每个进程只允许一个真实案例。对照组让同一名称出现在奖励行为、申请、核价和组合任务中。请使用独立输出目录统计对照组，保留原 120 题的比较口径。
 
 ```powershell
-node --test tools/agent-lab/holdout.test.cjs
+node --test tools/agent-lab/holdout.test.cjs tools/agent-lab/contrast.test.cjs
 $env:TEST_ARTIFACT_DIR = Join-Path (Resolve-Path ../../data).Path ('holdout-' + (Get-Date -Format yyyyMMdd-HHmmss))
 node tools/agent-lab/holdout.cjs --live calendar-01 ../../.env.saas.local
 node tools/agent-lab/holdout.cjs --summary
