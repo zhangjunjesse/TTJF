@@ -261,7 +261,8 @@ async function runAgent(input) {
   if(rows.some(row=>!row)) fail();
   if(nextGift() && rows.length>1 && rows.some(r=>r.kind!=='action')) fail();
   const after=completed.flatMap((outcome,i)=>outcome.afterBalance && rows[i].kind==='action'?[i]:[]);
-  if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred)) {
+  if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred &&
+    row.after.length===after.length && after.every(index=>row.after.includes(index)))) {
     rows.push(T.executeTool('read_balance',{after},input.state,input.now,input.options));
   }
   const result=combine(rows,last.text,toolNames);
@@ -269,7 +270,7 @@ async function runAgent(input) {
   if(!balance) return result;
   // Keep final-step dependencies relative to the same tool batch.
   const cards=result.kind==='steps'?result.steps:[result];
-  if(cards.some(card=>card.query?.type==='balance')) return result;
+  if(cards.some(card=>card.query?.type==='balance' && !card.deferred)) return result;
   return T.joinSteps([...cards,balance]);
 }
 module.exports={runAgent,catalog,common};
