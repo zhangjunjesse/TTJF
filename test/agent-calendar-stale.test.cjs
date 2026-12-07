@@ -6,7 +6,7 @@ const {randomUUID}=require('node:crypto');
 const H=require('../saas/testing.cjs');
 const {createAssistantService}=require('./assistant-fixture.cjs');
 
-async function concurrentCalendar(t) {
+async function concurrentCalendar(t,draftDate='2026-11-18') {
   let call;
   const assistantService=createAssistantService({chatEnabled:true,apiKey:'fixture',fetch:async()=>{
     const [name,args]=call;
@@ -38,8 +38,8 @@ async function concurrentCalendar(t) {
   await save(original);
   const first=await ask('游泳改到十点',{operation:'move',title:'游泳',time:'10:00'});
   const {id}=first.draft.result.action.payload.task;
-  const move={operation:'move',reference:'last',date:'2026-11-18'};
-  const pending=await ask('再改到后天',move);
+  const move={operation:'move',reference:'last',date:draftDate};
+  const pending=await ask('再改到'+draftDate,move);
   assert.equal(pending.draft.result.action.payload.task.time,'10:00');
   await save({...original,id,time:'15:00',note:'带新泳衣'});
   const before=await ledger();
@@ -71,6 +71,7 @@ test('an open task form cannot promote stale fields into a newly confirmed remin
   const {f,owner,id,pending,ask,ledger,before}=await concurrentCalendar(t);
   const context={view:'reminders',form:'task',targetId:id};
   for (const patch of [
+    {date:'2026-11-18'},
     {time:'11:00',note:'带泳镜'},
     {time:'11:00',note:'带泳镜 '},
     {time:'11:00',note:'带泳镜。'},
@@ -97,6 +98,26 @@ test('an open task form cannot promote stale fields into a newly confirmed remin
   assert.equal(saved.status,200,saved.body.code);
   const actual=(await ledger()).state.tasks.find(row=>row.id===id);
   assert.deepEqual([actual.note,actual.date,actual.time],['带新泳衣','2026-11-17','11:00']);
+});
+
+test('after Shanghai midnight a past draft still blocks old values but allows a new note on today’s task',async t=>{
+  const {f,id,pending,ask,ledger}=await concurrentCalendar(t,'2026-11-16');
+  assert.equal(pending.draft.result.action.payload.task.date,'2026-11-16');
+  f.clock.value=Date.parse('2026-11-16T16:01:00Z');
+  const before=await ledger();
+  const context={view:'reminders',form:'task',targetId:id};
+  for (const patch of [{note:'　带泳镜 '},{time:'10:00'},{date:'2026-11-16'}]) {
+    const reply=await ask('改一下游泳安排',{id,...patch},'draft_reminder',context);
+    assert.equal(reply.messages.at(-1).result.kind,'clarify');
+    assert.equal(reply.draft.turnId,pending.draft.turnId);
+    assert.equal(reply.draft.stale,true);
+    assert.deepEqual(await ledger(),before);
+  }
+  const reply=await ask('今天游泳备注换成带浴巾',{id,note:'带浴巾'},'draft_reminder',context);
+  assert.equal(reply.messages.at(-1).result.kind,'action');
+  const task=reply.draft.result.action.payload.task;
+  assert.deepEqual([task.id,task.note,task.date,task.time],[id,'带浴巾','2026-11-17','15:00']);
+  assert.deepEqual(await ledger(),before);
 });
 
 test('a fresh edit from the selected task can supply a new note after another parent’s change',async t=>{
