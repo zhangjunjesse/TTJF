@@ -216,6 +216,14 @@ const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
 const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+test('a calendar companion can be specified at quote or confirmation without letting the gift finish alone',async()=>{
+  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible'}];
+  for(const quote of [football,['quote',{...football[1],withReminder:true}]]) {
+    const result=await replay([plan],[quote],[applyGift,pickup]).service.chat('申请并提醒',giftFamily(23),now);
+    assert.deepEqual(result.steps.map(s=>s.action.type),['redemption.request','task.save']);
+    await assert.rejects(replay([plan],[quote],[applyGift]).service.chat('申请并提醒',giftFamily(23),now),/ASSISTANT_UNAVAILABLE/);
+  }
+});
 test('a planned order needs a matching quote and both drafts, even if the quote omits the reminder flag',async()=>{
   const state=giftFamily(23),before=structuredClone(state);
   const {service,requests}=replay([orderPlan],[football],[applyGift,pickup]);
