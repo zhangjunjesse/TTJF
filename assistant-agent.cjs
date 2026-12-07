@@ -160,6 +160,12 @@ function combine(rows,prose,names) {
   if (rows.length===1 && rows[0].kind==='steps') return rows[0];
   if (rows.some(r=>r.kind==='steps')) fail();
   if (rows.filter(r=>r.action?.type?.startsWith('task.')).length>1) return Calendar.singleOnly();
+  const rules=rows.filter(row=>row.action?.type==='pointItem.save' || row.action?.type==='pointItem.delete');
+  if (rules.length) {
+    const ids=rules.map(({action})=>action.payload.item?.id??action.payload.itemId).filter(Boolean);
+    if (new Set(ids).size!==ids.length || names.some(name=>name==='respond_conversation' || name==='ask_clarification')) fail();
+    return T.joinSteps(rows);
+  }
   const combined=T.joinSteps(rows);
   if (!prose.trim() || names.some(n=>catalog.calendar.includes(n)||['find_calendar_tasks','draft_calendar_item'].includes(n))) return combined;
   const words=T.conversationReply(prose);

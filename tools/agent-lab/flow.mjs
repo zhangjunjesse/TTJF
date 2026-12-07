@@ -131,6 +131,29 @@ await Q.execute(async()=>{
       assert.deepEqual(saved.state.points,initial.state.points);
       await checkPoint('saved');
     });
+    await Q.check('Edit the saved rule in place without an early receipt or a second template',async()=>{
+      const before=await ledger();
+      const original=before.state.pointItems.find(item=>item.name==='画画');
+      const answer=await turn('把刚才保存的画画这条常用行为改名为水彩画，每次三分');
+      assert.equal(answer.action?.type,'pointItem.save');
+      const {id,name,points}=answer.action.payload.item;
+      assert.deepEqual([id,name,points],[original.id,'水彩画',3]);
+      assert.equal((await page.$$(apply)).length,1);
+      await checkPoint('update');
+      await Q.click(page,apply);
+      await page.waitForSelector(Q.save,{visible:true});
+      assert.deepEqual(await ledger(),before);
+      await Q.click(page,Q.save);
+      await Q.B.verify(page,Q.PIN);
+      await committed();
+      const after=await ledger();
+      assert.equal(after.revision,before.revision+1);
+      assert.equal(after.state.pointItems.length,before.state.pointItems.length);
+      const updated=after.state.pointItems.find(item=>item.id===original.id);
+      assert.deepEqual([updated.name,updated.points,updated.categoryId],['水彩画',3,'study']);
+      assert.deepEqual(after.state.points,before.state.points);
+      await checkPoint('updated');
+    });
     assert.deepEqual(Q.report.pageErrors,[]);
     return;
   }
