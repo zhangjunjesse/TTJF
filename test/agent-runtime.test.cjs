@@ -239,6 +239,23 @@ test('an uncertain gift name can be checked without reading a directory or chang
   assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_OTHER/);
   await assert.rejects(replay([plan],[inspect],[football]).service.chat('兑换',state,now),/ASSISTANT_UNAVAILABLE/);
 });
+test('a planned gift cannot change between catalog lookup and quotation',async()=>{
+  const state=giftFamily(23);
+  state.rewards.push({...state.rewards[0],id:'kite',name:'风筝'});
+  const plan={skills:['gifts'],giftPurpose:'direct'};
+  const inspect=name=>[['inspect_gift_name',{name}]];
+  const quote=name=>[['quote',{name,quantity:1,purpose:'direct'}]];
+  for(const steps of [
+    [[['load_skill',{...plan,subject:'足球'}]],quote('风筝')],
+    [[['load_skill',plan]],inspect('足球'),quote('风筝')],
+    [[['load_skill',plan]],inspect('足球'),inspect('风筝'),quote('风筝')]
+  ]) {
+    const {service}=replay(...steps,[['prepare_direct',{}]]);
+    await assert.rejects(service.chat('直接换一个足球',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+  const {service}=replay([['load_skill',{...plan,subject:' 足球 '}]],quote('足球'),[['prepare_direct',{}]]);
+  assert.equal((await service.chat('直接换一个足球',state,now)).action.payload.rewardId,'ball');
+});
 test('a gift with a new reminder never needs existing calendar details or instructions to edit them',async()=>{
   const {service,requests}=replay([orderPlan],[['ask_clarification',{question:'要申请几件？'}]]);
   const result=await service.chat('申请足球，顺便提醒我取',giftFamily(23),now,
