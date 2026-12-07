@@ -184,7 +184,7 @@
       "type": "function",
       "function": {
         "name": "read_rewards",
-        "description": "查询礼品分值、实时积分差额、日期和启停资格。只查不兑时使用本工具，绝不生成兑换候选。 上下文未列出目标时，可在本地完整记录中读取并让家长选择；不把无关清单发送给模型。 返回清单有界，data.total为全量匹配数、hasMore标示还有记录；先匹配完整家庭记录，再限制显示条数。 可选 after 为本轮工具调用中先前候选操作的零起始索引数组；提供后，查询等待这些候选在应用内确认保存，再按最新记录执行。",
+        "description": "展示礼品目录并结束本轮。核对指定名称和数量的总价、差额、资格或办理兑换用 quote。清单的 data.total 为匹配总数，hasMore 表示还有记录。可用 after 指定要等待确认的草稿下标。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -608,7 +608,7 @@
       "type": "function",
       "function": {
         "name": "draft_direct_redemption",
-        "description": "准备当场兑换已有礼品的确认卡。rewardId 和 rewardName 二选一，按家庭现价核对。未录入时先询问，仅家长明确要求新建并兑换才用 draft_new_gift_redemption。只查资格用 read_rewards。",
+        "description": "准备当场兑换已有礼品的确认卡。rewardId 和 rewardName 二选一，按家庭现价核对。未录入时先询问，仅家长明确要求新建并兑换才用 draft_new_gift_redemption。只查指定礼品的资格用 quote_only 报价。",
         "parameters": {
           "type": "object",
           "properties": {

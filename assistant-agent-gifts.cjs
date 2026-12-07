@@ -5,6 +5,10 @@ const M = require('./model.js');
 
 const positive = {type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
 const giftName = {type:'string',minLength:1,maxLength:120};
+const purpose={type:'string',enum:['quote_only','request_if_eligible','direct'],
+  description:'核对指定礼品的总价或资格选 quote_only，提交申请选 request_if_eligible，家长明确要现在扣分兑换选 direct。'};
+const orderFields={giftPurpose:purpose,withReminder:{type:'boolean',
+  description:'申请或兑换还要新增一条提醒时传 true，同时加载 gifts 和 calendar。'}};
 const afterBalance = {type:'boolean',description:'仅家长要求办理完成后再查实际余额时传 true。'};
 const result = card => ({result:card});
 const clarify = text => result(T.clarify(text));
@@ -176,7 +180,7 @@ function createGifts({state,now,options={}}) {
       name:giftName,quantity:positive,statedTotal,
       withReminder:{type:'boolean',description:'家长同时要求新增提醒时传 true，包括够分才提醒。核价通过后与确认卡一起准备提醒。'},
       unitPoints:{...positive,description:'仅用户指定了单价或已明确选中某一单价的同名礼品时填写。'},
-      purpose:{type:'string',enum:['quote_only','request_if_eligible','direct'],description:'仅查询、申请、明确直接兑换。'}
+      purpose
     },['name','quantity','purpose'],quote),
     revise_quantity:{...tool('修改当前兑换草稿的数量，保留礼品和办理方式并重新报价。',{
       quantity:positive,statedTotal,afterBalance
@@ -189,7 +193,7 @@ function createGifts({state,now,options={}}) {
     prepare_request:confirmation('prepare_request','按本轮报价准备申请，提交申请不会扣分。'),
     prepare_approval:confirmation('prepare_approval','按现价准备批准刚核对的申请，等待家长授权。')
   };
-  return {tools,guardLegacy,nextTool:()=>next,context:{editable,submittedRequest:Boolean(submitted)}};
+  return {tools,orderFields,guardLegacy,nextTool:()=>next,context:{editable,submittedRequest:Boolean(submitted)}};
 }
 
 module.exports={createGifts,isLegacyRedemption:name=>legacy.has(name)};
