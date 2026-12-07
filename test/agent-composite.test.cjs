@@ -1,0 +1,156 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const M = require('../model.js');
+const H = require('../saas/testing.cjs');
+const {createAssistantService} = require('../assistant-service.cjs');
+
+const now = new Date('2026-12-04T12:00:00+08:00');
+const text = '帮我申请兑换两个足球，另外明天下午三点提醒我带水杯。';
+const live = process.argv[2] === '--live' && process.argv.length === 3;
+if (process.argv.includes('--live') && !live) throw Error('Usage: node test/agent-composite.test.cjs --live');
+
+function liveSettings() {
+  const file = require('node:path').resolve(__dirname,'../../../.env.saas.local');
+  const {AI_API_KEY:apiKey,AI_BASE_URL:baseUrl,AI_MODEL:model,AI_CHAT_ENABLED:enabled} =
+    require('node:util').parseEnv(require('node:fs').readFileSync(file,'utf8'));
+  assert.ok(apiKey && enabled==='1' && model==='deepseek-flash' && URL.canParse(baseUrl) &&
+    new URL(baseUrl).origin==='https://api.deepseek.com','Missing or invalid live configuration');
+  return {apiKey,baseUrl,model};
+}
+
+function scripted(scenario) {
+  const reminder = ['draft_reminder',{title:'带水杯',date:scenario==='invalidDate' ? '2026-02-30' : '2026-12-05',
+    time:scenario==='invalidTime' ? '25:00' : '15:00'}];
+  const quote = ['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+  const prepare = ['prepare_request',{}];
+  const earlyReminder = scenario==='parallelQuote' || scenario==='failedAfterQuote';
+  const replies = [
+    [['load_skill',{skills:['gifts','calendar']}]],
+    earlyReminder ? [quote,reminder] : [quote],
+    earlyReminder ? [prepare] : [prepare,reminder]
+  ];
+  return async (_url,init) => {
+    const {model} = JSON.parse(init.body);
+    if (scenario==='failedAfterQuote' && replies.length===1) return new Response(null,{status:503});
+    const tool_calls = replies.shift().map(([name,args],i)=>({
+      id:'call-'+replies.length+'-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}
+    }));
+    return Response.json({id:'fixture',object:'chat.completion',created:1,model,
+      choices:[{index:0,finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls}}]});
+  };
+}
+
+async function fixture(t,scenario) {
+  const requests = [];
+  const settings = live ? liveSettings() : {apiKey:'fixture',baseUrl:'https://fixture.test',model:'deepseek-flash'};
+  const send = live ? fetch : scripted(scenario);
+  const assistantService = createAssistantService({...settings,chatEnabled:true,
+    observe:live ? step=>t.diagnostic(JSON.stringify(step)) : undefined,
+    fetch:async (url,init)=>{
+      const body = JSON.parse(init.body);
+      requests.push(body);
+      if (live) assert.ok(new URL(url).origin==='https://api.deepseek.com' && body.model===settings.model);
+      const response = await send(url,init);
+      if (live) {
+        const message = (await response.clone().json()).choices?.[0]?.message;
+        t.diagnostic(JSON.stringify({model:body.model,request:requests.length,http:response.status,
+          calls:message?.tool_calls?.map(c=>c.function.name)}));
+      }
+      return response;
+    }});
+  const f = await H.fixture(t,{assistantService});
+  f.clock.value = +now;
+  const user = await H.family(f,await H.register(f,'composite@example.test'));
+  await H.setup(f,user,'math');
+  const ledger = async () => (await f.database.query('SELECT state,revision FROM saas_families WHERE id=$1',[user.familyId])).rows[0];
+  const state = M.apply((await ledger()).state,H.credit('seed',23),now,'Asia/Shanghai');
+  state.rewards = [{id:'ball',name:'足球',points:8,category:'daily',enabled:true,icon:'pencil'}];
+  await f.database.query('UPDATE saas_families SET state=$2 WHERE id=$1',[user.familyId,state]);
+  const post = (path,body) => H.request(f.server,'POST','/api/'+path,body,user);
+  async function ok(path,body) {
+    const response = await post(path,body);
+    assert.equal(response.status,200,response.body.code);
+    return response.body;
+  }
+  const read = () => ok('assistant/chat/read',{});
+  const {generation} = await read();
+  const before = await ledger();
+  assert.equal(M.totals(before.state).available,23);
+  const turn = await post('assistant/chat/turn',{generation,text,turnId:randomUUID(),context:{form:'assistant',view:'points'}});
+  assert.deepEqual(await ledger(),before);
+  if (live) {
+    assert.ok(requests.length>0);
+    t.diagnostic(JSON.stringify({text,unchanged:true,result:turn.body.messages?.at(-1)?.result}));
+  } else t.after(()=>assert.equal(requests.length,3));
+  for (const body of requests) assert.equal(JSON.parse(body.messages.find(m=>m.role==='user').content).instruction,text);
+  return {turn,read,ok,post,ledger,before,f,user};
+}
+
+async function verifyConfirmations(t,scenario) {
+  const {turn,read,ok,post,ledger,before,f,user} = await fixture(t,scenario);
+  assert.equal(turn.status,200,turn.body.code);
+  const result = turn.body.messages.at(-1).result;
+  assert.equal(result.source,'model');
+  assert.equal(result.kind,'steps');
+  assert.deepEqual(result.steps.map(row=>row.action.type),['redemption.request','task.save']);
+  assert.deepEqual(result.steps[0].action.payload,{rewardId:'ball',quantity:2});
+  assert.match(result.steps[0].summary,/16/);
+  assert.match(result.steps[1].action.payload.task.title,/水杯/);
+  for (const index of [0,1]) {
+    const {draft} = await read();
+    const item = draft.actions.find(row=>row.index===index);
+    const action = {id:item.actionId,type:item.type,...draft.result.steps[index].action.payload};
+    const body = {revision:draft.sourceRevision,action,assistantDraft:{generation:draft.generation,turnId:draft.turnId}};
+    assert.equal(body.revision,before.revision+index);
+    if (index===1) {
+      const pending = await ledger();
+      assert.equal((await post('action',body)).status,403);
+      assert.deepEqual(await ledger(),pending);
+      body.grant = await H.grant(f,user,action,body.revision);
+    }
+    const saved = await ok('action',body);
+    const after = await ledger();
+    assert.deepEqual((await ok('action',body)).state,saved.state);
+    assert.deepEqual(await ledger(),after);
+    const {state,revision} = after;
+    assert.equal(revision,body.revision+1);
+    assert.equal(M.totals(state).available,23);
+    assert.deepEqual(state.requests.map(r=>[r.rewardId,r.quantity,r.points,r.status]),[['ball',2,16,'pending']]);
+    assert.deepEqual(state.redemptions,[]);
+    assert.equal(state.tasks.length,index);
+    if (live) t.diagnostic(JSON.stringify({revision,action:action.type,balance:M.totals(state).available,
+      requests:state.requests,tasks:state.tasks,replayUnchanged:true}));
+    const chat = await read();
+    if (index===0) assert.deepEqual(chat.messages.at(-1).committedIndexes,[0]);
+    else {
+      assert.equal(chat.draft,undefined);
+      assert.equal(chat.messages.at(-1).committed,true);
+      assert.match(state.tasks[0].title,/水杯/);
+      assert.equal(state.tasks[0].date,'2026-12-05');
+      assert.equal(state.tasks[0].time,'15:00');
+    }
+  }
+}
+
+for (const scenario of live ? ['live'] : ['parallelPrepare','parallelQuote']) {
+  test(scenario+' prepares a pending request and a reminder with separate, retry-safe confirmations',
+    t=>verifyConfirmations(t,scenario));
+}
+
+async function verifyFailure(t,scenario) {
+  const {turn,read,ledger,before} = await fixture(t,scenario);
+  assert.equal(turn.status,503);
+  assert.equal(turn.body.code,'ASSISTANT_UNAVAILABLE');
+  assert.equal(turn.body.draft,undefined);
+  const chat = await read();
+  assert.equal(chat.draft,undefined);
+  assert.equal(chat.messages.some(row=>row.result?.action || row.result?.steps?.some(step=>step.action)),false);
+  assert.deepEqual(await ledger(),before);
+}
+
+if (!live) for (const scenario of ['invalidTime','invalidDate','failedAfterQuote']) {
+  test(scenario+' leaves no actionable card from the failed turn',t=>verifyFailure(t,scenario));
+}

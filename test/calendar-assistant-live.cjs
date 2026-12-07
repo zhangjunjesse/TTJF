@@ -11,9 +11,9 @@ const Q = require('./saas-browser.cjs');
 const { createAssistantService } = require('../assistant-service.cjs');
 const { createReminderPush } = require('../saas/reminder-push.cjs');
 
-const asOf = '2026-12-02T10:00:00+08:00';
+const asOf = '2026-12-04T10:00:00+08:00';
 const friday = '2026-12-11';
-const prompts = ['下周五有什么安排？', '那天下午三点加个家长会。', '改到四点。'];
+const prompts = ['下周五有什么事？', '那天下午三点再加个家长会。', '改到四点吧。'];
 const evidence = { asOf, friday, turns: [], providerCalls: [], saves: [] };
 function record(stage) {
   evidence.stage = stage;
@@ -21,14 +21,16 @@ function record(stage) {
   fs.writeFileSync(path.join(Q.OUT, 'calendar-acceptance.json'), JSON.stringify(evidence, null, 2));
 }
 function liveAssistant() {
-  const settings = process.env.AI_API_KEY ? process.env : parseEnv(fs.readFileSync(path.resolve(__dirname, '../.env.saas.local'), 'utf8'));
+  const settings = process.env.AI_API_KEY ? process.env : parseEnv(fs.readFileSync(path.resolve(__dirname, process.env.ASSISTANT_ENV_FILE || '../.env.saas.local'), 'utf8'));
   assert.ok(settings.AI_BASE_URL && settings.AI_API_KEY && settings.AI_MODEL && settings.AI_CHAT_ENABLED === '1', 'Missing private chat configuration');
   return createAssistantService({
     apiKey: settings.AI_API_KEY, baseUrl: settings.AI_BASE_URL, model: settings.AI_MODEL,
     chatEnabled: true, formOnly: settings.AI_FORM_ONLY === '1',
     fetch: async (url, request) => {
       assert.equal(new URL(url).origin, new URL(settings.AI_BASE_URL).origin);
-      const call = { turn: evidence.turns.length + 1 };
+      const { model } = JSON.parse(request.body);
+      assert.equal(model, 'deepseek-flash');
+      const call = { turn: evidence.turns.length + 1, model };
       evidence.providerCalls.push(call);
       record('contacting-model');
       let response;
@@ -66,12 +68,12 @@ async function trackPush(env, familyId, meetingId) {
   return {
     close: worker.close,
     async verify() {
-      for (const time of ['15:00', '16:00', '16:00']) {
+      for (const time of ['15:00', '15:30', '16:00', '16:00']) {
         now = new Date(friday + 'T' + time + ':00+08:00');
         await worker.tick();
         (evidence.push ||= []).push({ time, deliveries: deliveries.slice() });
         record('checked-push-' + time);
-        assert.deepEqual(deliveries, time === '15:00' ? [] : [{ id: meetingId, dueAt: now.toISOString() }]);
+        assert.deepEqual(deliveries, time < '16:00' ? [] : [{ id: meetingId, dueAt: now.toISOString() }]);
       }
     }
   };
@@ -143,17 +145,22 @@ Q.execute(async () => {
     });
     evidence.turns.push({ prompt: prompts[index], source: result.source, mode: result.mode, kind: result.kind, ...last, beforeSave: await meetings() });
     record('turn-' + (index + 1));
-    assert.ok(evidence.providerCalls.slice(marker).some(call => call.httpStatus === 200), 'Each turn contacts the real provider');
+    const calls = evidence.providerCalls.slice(marker);
+    assert.ok(calls.length >= 2 && calls.every(call => call.httpStatus === 200), 'Each turn loads the skill and contacts the real provider again');
+    assert.ok(calls[0].tools.includes('load_skill'));
+    const expected = [['read_tasks'],['draft_reminder'],['draft_calendar_change','draft_calendar_item']][index];
+    assert.ok(calls.at(-1).tools.some(tool => expected.includes(tool)), 'A calendar tool returns the final card');
     assert.equal(result.source, 'model');
     assert.equal(result.mode, 'connected');
     assert.equal(last.sourceLabel, 'AI');
     await Q.shot(page, 'turn-' + (index + 1));
     return body;
   }
-  async function save(expectedTime) {
+  async function save(proposedTime, expectedTime = proposedTime) {
     await Q.click(page, '[data-assistant-action="apply"]');
     const form = await page.$eval('#editor-form', node => Object.fromEntries(new FormData(node)));
-    assert.equal(form.date, friday); assert.equal(form.time, expectedTime); assert.match(form.title, /家长会/);
+    assert.equal(form.date, friday); assert.equal(form.time, proposedTime); assert.match(form.title, /家长会/);
+    if (expectedTime !== proposedTime) await Q.B.fillForm(page, { time: expectedTime });
     const before = await meetings();
     await Q.click(page, Q.save);
     await page.waitForSelector('#parent-form [name="answer"]', { visible: true, timeout: 5000 });
@@ -181,11 +188,11 @@ Q.execute(async () => {
     await page.waitForSelector('[data-assistant-action="calendar-date"][data-date="' + friday + '"]', { visible: true });
     await turn(1);
     assert.deepEqual(await meetings(), []);
-    const created = await save('15:00');
+    const created = await save('15:00', '15:30');
     const notifications = await trackPush(env, id, created.id);
     try {
       await turn(2);
-      assert.match(evidence.turns[2].visible, /15:00[\s\S]*→[\s\S]*16:00/);
+      assert.match(evidence.turns[2].visible, /15:30[\s\S]*→[\s\S]*16:00/);
       assert.deepEqual(await meetings(), [created]);
       const updated = await save('16:00');
       assert.equal(updated.id, created.id);

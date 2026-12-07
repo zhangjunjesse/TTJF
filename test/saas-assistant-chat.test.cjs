@@ -6,13 +6,41 @@ const path = require('node:path');
 const M = require('../model.js');
 const S = require('../saas/security.cjs');
 const H = require('../saas/testing.cjs');
-const { createAssistantService } = require('../assistant-service.cjs');
+const { createAssistantService } = require('./assistant-fixture.cjs');
 const T = require('../assistant-tools.cjs');
 const { backupDatabase, restoreDatabase } = require('../tools/saas-db.cjs');
 const { createStore } = require('../saas/store.cjs');
 
+// Each entry is a single provider response. Only the transport is replaced.
+function scriptedModel(t, ...replies) {
+  const pending = [...replies];
+  const unexpected = [];
+  t.after(() => {
+    assert.deepEqual(unexpected, [], 'unexpected model requests');
+    assert.equal(pending.length, 0, 'all scripted model responses must be consumed');
+  });
+  return createAssistantService({ apiKey:'fixture', chatEnabled:true, fetch:async (_url,request) => {
+    const input = JSON.parse(JSON.parse(request.body).messages.at(-1).content);
+    if (!pending.length) {
+      unexpected.push(input.instruction);
+      throw new Error('Unexpected model request');
+    }
+    const reply = pending.shift();
+    const calls = typeof reply === 'function' ? reply(input) : reply;
+    const tool_calls = calls.map(([name,args],i) => ({id:'call-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}}));
+    return Response.json({choices:[{finish_reason:'tool_calls',message:{role:'assistant',tool_calls}}]});
+  }});
+}
+const tool = (name,args) => [[name,args]];
+const clarify = question => tool('ask_clarification',{question});
+const answer = message => tool('respond_conversation',{message});
+const redeem = (rewardName,quantity,totalPoints) => tool('draft_direct_redemption',{rewardName,quantity,totalPoints});
+const newGift = (rewardName,quantity,totalPoints) => tool('draft_new_gift_redemption',{rewardName,quantity,totalPoints});
+const reminder = (title,date,time='') => tool('draft_reminder',{title,date,time});
+const calendarChange = args => tool('draft_calendar_change',args);
+
 function adapter(chat) {
-  return { status: () => ({ mode: 'local', label: '测试助手' }), interpret: async () => ({ kind: 'clarify', question: '请补充' }), chat };
+  return { status: () => ({ mode: 'connected', label: '测试助手' }), interpret: async () => ({ kind: 'clarify', question: '请补充' }), chat };
 }
 const award = points => ({ kind: 'action', title: '确认加分', summary: '阅读', action: { type: 'points.add', payload: { name: '阅读', points, reason: '' } } });
 const gate = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -34,12 +62,69 @@ async function grant(f, user, body) {
   assert.equal(verified.status, 200); return verified.body.grant;
 }
 
+test('disabled and failed models cannot create local drafts or answer from the ledger', async t => {
+  for (const [enabled,apiKey,mode,label] of [
+    [false,'fixture','unavailable','AI 服务未启用'],
+    [true,'','unavailable','AI 服务未配置'],
+    [true,'fixture','connected','AI 家长助手']
+  ]) {
+    let requests = 0;
+    const assistantService = createAssistantService({ apiKey, chatEnabled:enabled, fetch:async () => {
+      requests++;
+      throw new Error('model offline');
+    } });
+    const f = await H.fixture(t,{assistantService});
+    const owner = await H.family(f,await H.register(f,'no-fallback-'+enabled+'@example.test'));
+    await H.setup(f,owner);
+    const ledger = async () => (await H.request(f.server,'GET','/api/state',undefined,owner)).body;
+    const before = await ledger(), {generation} = (await read(f,owner)).body;
+    const meta = await H.request(f.server,'GET','/api/meta',undefined,owner);
+    assert.equal(meta.status,200);
+    assert.deepEqual(meta.body.assistant,{mode,label});
+    for (const text of ['阅读加5分','现在还有多少积分？','明天早上八点提醒我带水杯']) {
+      const response = await turn(f,owner,generation,text);
+      assert.equal(response.status,503);
+      assert.equal(response.body.code,'ASSISTANT_UNAVAILABLE');
+      const chat = (await read(f,owner)).body;
+      assert.equal(chat.draft,undefined);
+      assert.equal(chat.messages.at(-1).text,text);
+      assert.equal(chat.messages.at(-1).failed,true);
+      assert.ok(chat.messages.every(row => row.role==='user'));
+    }
+    assert.equal(requests,enabled && apiKey ? 3 : 0);
+    assert.deepEqual((await ledger()).state.tasks,before.state.tasks);
+    assert.deepEqual(await ledger(),before);
+  }
+});
+
+test('the model alone chooses the tool and its arguments while the family still controls confirmation', async t => {
+  const assistantService = scriptedModel(t,
+    tool('read_balance',{}),
+    tool('draft_award',{name:'整理书包',points:3,categoryId:'habits'}));
+  const f = await H.fixture(t,{assistantService});
+  const owner = await H.family(f,await H.register(f,'model-decision@example.test'));
+  await H.setup(f,owner,'math');
+  const {generation} = (await read(f,owner)).body;
+  const ledger = async () => (await H.request(f.server,'GET','/api/state',undefined,owner)).body;
+  const before = await ledger();
+  const query = (await turn(f,owner,generation,'阅读加5分')).body;
+  assert.equal(query.draft,undefined);
+  assert.equal(query.messages.at(-1).result.source,'model');
+  assert.equal(query.messages.at(-1).result.data.available,0);
+  const proposal = (await turn(f,owner,generation,'阅读加5分')).body.draft;
+  assert.equal(proposal.result.source,'model');
+  const body = command(proposal);
+  assert.deepEqual([body.action.name,body.action.points,body.action.categoryId],['整理书包',3,'habits']);
+  assert.equal((await H.request(f.server,'POST','/api/action',body,owner)).status,403);
+  assert.deepEqual(await ledger(),before);
+});
+
 test('family chat uses the saved template choice and reads behavior and category totals from its ledger', async t => {
   let templateId;
-  const service = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async () =>
-    Response.json({choices:[{message:{tool_calls:[{id:'award',type:'function',function:{
-      name:'draft_award',arguments:JSON.stringify({itemId:templateId,categoryId:'study'})
-    }}]}}]})});
+  const service = scriptedModel(t,
+    () => tool('draft_award',{itemId:templateId}),
+    tool('read_week_summary',{period:'week',behavior:'学习英语',exactBehavior:true}),
+    tool('read_category_trends',{period:'week',categoryId:'study'}));
   const f = await H.fixture(t,{assistantService:service});
   const owner = await H.family(f,await H.register(f,'category-intent@example.test'));
   let revision = (await H.setup(f,owner,'math')).body.revision;
@@ -68,8 +153,12 @@ test('family chat uses the saved template choice and reads behavior and category
 });
 
 test('family chat recommends an existing category and creates a requested category with the confirmed award', async t => {
-  const local = createAssistantService({ apiKey: '', chatEnabled: false });
-  const f = await H.fixture(t, { assistantService: local });
+  const assistantService = scriptedModel(t,
+    tool('draft_award',{name:'吃饭很快',points:5,categoryId:'habits'}),
+    clarify('要创建餐桌礼仪分类吗？'),
+    tool('draft_award',{name:'收好餐具',points:5,newCategoryName:'餐桌礼仪'}),
+    tool('draft_point_category',{name:'亲子时光'}));
+  const f = await H.fixture(t, { assistantService });
   const owner = await H.family(f, await H.register(f, 'meal-habits@example.test'));
   await H.setup(f, owner, 'math');
   const { generation } = (await read(f, owner)).body;
@@ -93,9 +182,10 @@ test('family chat recommends an existing category and creates a requested catego
   assert.deepEqual(first.points.map(row => [row.name, row.points, row.categoryId]), [['吃饭很快', 5, 'habits']]);
   assert.equal((await read(f, owner)).body.messages.at(-1).result.receipt.record.categoryName, '生活习惯');
 
-  const requested = await draft('给收好餐具加5分，归到餐桌礼仪');
-  assert.equal(requested.result.suggestedCategoryName, '餐桌礼仪');
-  assert.equal(requested.result.action.payload.newCategoryName, undefined);
+  const requested = await turn(f,owner,generation,'给收好餐具加5分，归到餐桌礼仪');
+  assert.equal(requested.body.messages.at(-1).result.kind,'clarify');
+  assert.match(requested.body.messages.at(-1).result.question,/餐桌礼仪/);
+  assert.equal(requested.body.draft,undefined);
   assert.deepEqual(await state(), first);
   const both = await draft('新建这个分类');
   assert.equal(both.result.action.payload.newCategoryName, '餐桌礼仪');
@@ -112,13 +202,15 @@ test('family chat recommends an existing category and creates a requested catego
 
 test('template use, declined awards and template maintenance have distinct persisted effects', async t => {
   let calls = 0, templateId;
-  const service = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async (_url,request) => {
+  const applyTemplate = () => {
     calls++;
-    const {instruction} = JSON.parse(JSON.parse(request.body).messages.at(-1).content);
-    const [name,fields] = instruction === '把阅读模板的分类换成运动' ? ['draft_rule',{id:templateId,categoryId:'exercise'}] :
-      ['draft_award',{name:'猜测的行为',points:1}];
-    return Response.json({choices:[{message:{tool_calls:[{id:'call',type:'function',function:{name,arguments:JSON.stringify(fields)}}]}}]});
-  }});
+    return tool('draft_award',{itemId:templateId,points:8,categoryId:'exercise'});
+  };
+  const service = scriptedModel(t,
+    applyTemplate, applyTemplate, applyTemplate, () => [...applyTemplate(),['read_balance',{after:[0]}]],
+    answer('好的，先不加分。'), tool('read_balance',{}),
+    clarify('请确认具体要加几分？'), clarify('这次加一分还是两分？'),
+    () => tool('draft_rule',{id:templateId,categoryId:'exercise'}));
   const f = await H.fixture(t,{assistantService:service});
   const owner = await H.family(f,await H.register(f,'template-use@example.test'));
   let revision = (await H.setup(f,owner,'math')).body.revision;
@@ -216,7 +308,7 @@ test('assistant context accepts omitted, legacy string and object values as JSON
 test('assistant edited award receipt reflects the actual ledger, rolls back with it and cannot be changed or replayed across scopes', async t => {
   const calls = [];
   const f = await H.fixture(t, { assistantService: adapter(async (_text, state, now, options) => {
-    calls.push(options); return T.normalizeAction({ type: 'points.add', payload: { name: '提案阅读', points: 5 } }, state, now);
+    calls.push(options); return T.normalizeAction({ type: 'points.add', payload: { name: '提案阅读', points: 5, categoryId: 'study' } }, state, now);
   }) });
   const owner = await H.family(f, await H.register(f, 'chat-edited-owner@example.test'));
   const parent = await H.invite(f, owner, await H.register(f, 'chat-edited-parent@example.test'));
@@ -298,8 +390,7 @@ test('an assistant award and its named category share authorization, rollback, r
 });
 
 test('申请 refreshes a pending redemption against the current ledger after another client awards points', async t => {
-  const { createAssistantService } = require('../assistant-service.cjs');
-  const f = await H.fixture(t, { assistantService: createAssistantService({apiKey:''}) });
+  const f = await H.fixture(t, { assistantService: scriptedModel(t, newGift('书',2,2), newGift('书',2,2)) });
   const owner = await H.family(f, await H.register(f, 'refresh-redemption@example.test'));
   await H.setup(f, owner);
   const enabled = await H.request(f.server, 'POST', '/api/parent/device', {enabled:true,credential:H.PIN}, owner);
@@ -308,7 +399,7 @@ test('申请 refreshes a pending redemption against the current ledger after ano
   const start = await fund(2, 'fund-books');
   assert.equal(start.status, 200);
   const { generation } = (await read(f, owner)).body;
-  const first = (await turn(f, owner, generation, '兑换书两本减2分')).body.draft;
+  const first = (await turn(f, owner, generation, '新增并兑换书两本减2分')).body.draft;
   const updated = await fund(first.sourceRevision, 'another-award');
   assert.equal(updated.status, 200);
   const refreshed = (await turn(f, owner, generation, '申请')).body.draft;
@@ -359,10 +450,7 @@ test('assistant direct redemption creates a gift and spends its batch total in o
 });
 
 test('a gift price reply completes the original redemption and confirmation can be retried without spending again', async t => {
-  const { createAssistantService } = require('../assistant-service.cjs');
-  const readRewards = { id: 'eligibility', type: 'function', function: { name: 'read_rewards', arguments: '{}' } };
-  const assistantService = createAssistantService({ apiKey: 'test-only', chatEnabled: true, fetch: async () =>
-    Response.json({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [readRewards] } }] }) });
+  const assistantService = scriptedModel(t, redeem('书',1), newGift('书',1,1));
   const f = await H.fixture(t, { assistantService });
   const owner = await H.family(f, await H.register(f, 'chat-gift-price@example.test'));
   const setup = await H.setup(f, owner, 'math');
@@ -380,7 +468,7 @@ test('a gift price reply completes the original redemption and confirmation can 
   assert.match(question, /书/);
   assert.match(question, /价格|单价|多少分|多少积分|几分/);
 
-  const priced = await turn(f, owner, generation, '1积分一本');
+  const priced = await turn(f, owner, generation, '请新增并兑换，1积分一本');
   assert.equal(priced.status, 200);
   assert.ok(priced.body.draft, priced.body.messages.at(-1).text);
   const body = command(priced.body.draft);
@@ -408,8 +496,12 @@ test('a gift price reply completes the original redemption and confirmation can 
 });
 
 test('seven consecutive gift instructions keep the same family, active cards and final ledger', async t => {
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:''})});
+  const assistantService = scriptedModel(t,
+    redeem('尺子套装',1,5), newGift('尺子套装',1,5),
+    () => tool('draft_redemption_request',{rewardId:purchased.rewards[0].id}),
+    answer('请确认已有申请草稿。'), redeem('书',1), newGift('书',2,2),
+    answer('请确认已有兑换草稿。'), receiptReply('已完成兑换，请查看回执。','reward.redeem'));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'gift-conversation@example.test'));
   const setup=await H.setup(f,owner);
   const device=await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner);
@@ -427,10 +519,11 @@ test('seven consecutive gift instructions keep the same family, active cards and
     assert.equal(applied.status,200,JSON.stringify(applied.body));
     return applied.body.state;
   }
-  const ruler=(await say('兑换尺子套装扣5分。')).draft;
-  const quote=(await say('5分兑换尺子套装。')).draft;
+  const ruler=await say('兑换尺子套装扣5分。');
+  const quote=(await say('新增尺子套装并用5分兑换。')).draft;
   const order={type:'reward.redeem',payload:{rewardName:'尺子套装',quantity:1,expectedPoints:5}};
-  assert.deepEqual(ruler.result.action,order);
+  assert.equal(ruler.draft,undefined);
+  assert.match(ruler.messages.at(-1).text,/尺子套装.*新增/);
   assert.deepEqual(quote.result.action,order);
   const purchased=await confirm(quote);
   const request=(await say('兑换尺子套装。')).draft;
@@ -440,7 +533,7 @@ test('seven consecutive gift instructions keep the same family, active cards and
   const price=(await say('兑换礼品书。')).messages.at(-1).result;
   assert.equal(price.kind,'clarify');
   assert.match(price.question,/书.*多少/);
-  const books=(await say('兑换书两本，减2分。')).draft;
+  const books=(await say('新增并兑换书两本，减2分。')).draft;
   assert.deepEqual(books.result.action,{type:'reward.redeem',payload:{rewardName:'书',quantity:2,expectedPoints:2}});
   assert.equal((await say('申请')).draft.turnId,books.turnId);
   const paid=await confirm(books);
@@ -959,7 +1052,25 @@ test('assistant multi-step drafts retain only remaining steps after each committ
   assert.equal(refreshed.body.draft.stale, undefined); assert.equal(refreshed.body.draft.familyDay, '2026-11-17');
 });
 
-test('assistant conversation rate, payload and retained history are bounded while older relevant original wording remains retrievable', async t => {
+test('assistant context retains the active draft beyond the fixed recent window without matching user wording', async t => {
+  const calls = [];
+  const f = await H.fixture(t, { assistantService: adapter(async (_text, _state, _now, options) => {
+    calls.push(options);
+    return calls.length === 1 ? award(3) : { kind: 'answer', answer: '收到' };
+  }) });
+  const owner = await H.family(f, await H.register(f, 'chat-draft-window@example.test'));
+  const {generation} = (await read(f, owner)).body;
+  const draft = (await turn(f, owner, generation, '当前草稿')).body.draft;
+  for (let i = 0; i < 9; i++) assert.equal((await turn(f, owner, generation, '消息' + i)).status, 200);
+  assert.equal((await turn(f, owner, generation, '消息0')).status, 200);
+  const context = calls.at(-1);
+  assert.equal(context.draftStatus.turnId, draft.turnId);
+  assert.deepEqual(context.draft, draft.result);
+  assert.deepEqual(context.messages.filter(row => row.role === 'user').map(row => row.text),
+    ['当前草稿', ...Array.from({length:8}, (_, i) => '消息' + (i + 1))]);
+});
+
+test('assistant conversation rate and payload are bounded while paginated history remains independent of the recent model window', async t => {
   const calls = [];
   const f = await H.fixture(t, { assistantService: adapter(async (text, state, now, options) => { calls.push(options); return { kind: 'answer', answer: '收到' }; }) });
   const owner = await H.family(f, await H.register(f, 'chat-bounds@example.test'));
@@ -975,7 +1086,8 @@ test('assistant conversation rate, payload and retained history are bounded whil
   const limited = await turn(f, owner, initial.generation, '火星阅读'); assert.equal(limited.status, 429);
   f.clock.value += 61000;
   assert.equal((await turn(f, owner, initial.generation, '火星阅读')).status, 200);
-  assert.ok(calls.at(-1).messages.some(message => message.role === 'user' && message.text === '火星阅读的原话线索'));
+  assert.deepEqual(calls.at(-1).messages.filter(row => row.role === 'user').map(row => row.text),
+    Array.from({length:8}, (_, i) => '其他事项' + (i + 4)));
   for (let index = 13; index < 304; index++) {
     f.clock.value += 61000;
     assert.equal((await turn(f, owner, initial.generation, '普通消息' + index)).status, 200);
@@ -984,7 +1096,8 @@ test('assistant conversation rate, payload and retained history are bounded whil
   assert.equal(durable, 304);
   const retrieved = await turn(f, owner, initial.generation, '火星阅读的原话线索');
   assert.equal(retrieved.status, 200);
-  assert.ok(calls.at(-1).messages.some(message => message.role === 'user' && message.text === '火星阅读的原话线索'));
+  assert.deepEqual(calls.at(-1).messages.filter(row => row.role === 'user').map(row => row.text),
+    Array.from({length:8}, (_, i) => '普通消息' + (i + 296)));
   const beforeReplay = calls.length;
   assert.equal((await turn(f, owner, initial.generation, '火星阅读的原话线索', originalId)).status, 200);
   assert.equal(calls.length, beforeReplay, 'old turn UUID remains an idempotency receipt after 300 turns');
@@ -1135,6 +1248,54 @@ test('assistant interrupted turns become visible retryable history and a delayed
   assert.equal(final.messages.length, 2); assert.equal(final.draft.result.action.payload.points, 7);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_turns WHERE turn_id=$1', [turnId])).rows[0].n, 1);
 });
+function receiptReply(message, ...types) {
+  return input => {
+    assert.deepEqual(input.draftStatus.actions.map(row => [row.type,row.status]), types.map(type => [type,'committed']));
+    return answer(message);
+  };
+}
+
+function redemptionReplies(scenario) {
+  const car = tool('read_rewards',{rewardId:'reward-car',quantity:2});
+  const request = tool('draft_redemption_request',{rewardId:'reward-car',quantity:2});
+  const which = clarify('请确认礼品名称和数量。');
+  const repeat = (n,...entries) => Array.from({length:n},()=>entries).flat();
+  if (scenario.endsWith('-inquiry')) {
+    const extra = {
+      'comma-inquiry': [tool('read_rewards',{rewardId:'reward-car'})],
+      'marked-inquiry': [which,which],
+      'detached-inquiry': [car,car,car]
+    };
+    return [...(extra[scenario] || []),car,car,request,car,request];
+  }
+  switch (scenario) {
+    case 'spoken-total': return [redeem('足球',2,10),redeem('足球',2,16)];
+    case 'other-item': return repeat(2,car,which,which);
+    case 'unclear-count': return repeat(3,car,which,which);
+    case 'catalog': return [...repeat(6,redeem('玩具车',2,10)),redeem('玩具车',2,14)];
+    case 'literal-names': return [
+      which,which,which,tool('read_rewards',{rewardId:'reward-old'}),
+      redeem('玩具车',2,14),redeem('玩具车×2',1,10),redeem('积木X2',1,8),redeem('礼品卡',2,6)
+    ];
+    case 'ambiguous-card': return [...repeat(5,which),redeem('卡',2,6),newGift('礼品卡',2,6)];
+    case 'new-gift-card': return [newGift('礼品卡',2,6)];
+    case 'eligibility': return repeat(2,tool('read_rewards',{rewardId:'reward-book',quantity:2}),
+      tool('draft_redemption_request',{rewardId:'reward-book',quantity:2}));
+    case 'quotes': return ['水彩笔','蜡笔'].flatMap(name => [redeem(name,2),newGift(name,2,6)]);
+    case 'request-and-spend': return [
+      [['draft_redemption_request',{rewardId:'reward-car',quantity:1}],
+        ['draft_direct_redemption',{rewardId:'reward-blocks',quantity:1,totalPoints:8}]],
+      receiptReply('申请已提交，积木X2 已兑换。','redemption.request','reward.redeem')
+    ];
+    case 'compound': return [
+      [['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{after:[0]}]],
+      receiptReply('已兑换玩具车。','reward.redeem')
+    ];
+    case 'receipt': return [newGift('足球',1,5),...repeat(3,receiptReply('已兑换足球。','reward.redeem')),redeem('足球',1,5)];
+    default: throw new Error('Missing scripted responses for '+scenario);
+  }
+}
+
 const redemptionInquiries = {
   'shortfall-inquiry': '我想兑换玩具车，两辆还差几分？',
   'points-inquiry': '我想兑换玩具车，两辆够不够积分？',
@@ -1151,16 +1312,7 @@ const redemptionInquiries = {
 };
 for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog', 'literal-names', 'new-gift-card', 'ambiguous-card', 'eligibility', ...Object.keys(redemptionInquiries), 'receipt', 'quotes', 'compound', 'request-and-spend']) {
   test('review redemption through SQLite: ' + scenario, async t => {
-    const calls = scenario==='compound' ? [
-      ['draft_direct_redemption',{rewardId:'reward-car',quantity:1,totalPoints:7}],['read_balance',{}]
-    ] : scenario==='request-and-spend' ? [
-      ['draft_redemption_request',{rewardId:'reward-car',quantity:1}],
-      ['draft_direct_redemption',{rewardId:'reward-blocks',quantity:1,totalPoints:8}]
-    ] : null;
-    const options = calls ? {apiKey:'test',chatEnabled:true,fetch:async()=>Response.json({choices:[{message:{
-      tool_calls:calls.map(([name,args])=>({type:'function',function:{name,arguments:JSON.stringify(args)}}))
-    }}]})} : {apiKey:''};
-    const f = await H.fixture(t,{assistantService:createAssistantService(options)});
+    const f = await H.fixture(t,{assistantService:scriptedModel(t,...redemptionReplies(scenario))});
     const owner = await H.family(f,await H.register(f,scenario+'@example.test'));
     let revision = (await H.setup(f,owner)).body.revision;
     assert.equal((await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner)).status,200);
@@ -1173,7 +1325,8 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
     const {generation} = (await read(f,owner)).body;
     async function say(text) {
       const res = await turn(f,owner,generation,text);
-      assert.equal(res.status,200);
+      assert.equal(res.status,200,text);
+      assert.equal(res.body.messages.at(-1).result.source,'model',text);
       return res.body;
     }
     const saved = () => H.request(f.server,'GET','/api/state',undefined,owner).then(res=>res.body.state);
@@ -1262,7 +1415,7 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
       assert.equal((await say('申请')).draft,undefined);
       const split=await say('兑换礼品 卡×2，扣6分');
       assert.deepEqual(split.draft.result.action.payload,{rewardId:'reward-card',quantity:2,expectedPoints:6});
-      const {draft}=await say('兑换「礼品卡」×2，扣6分');
+      const {draft}=await say('新增并兑换「礼品卡」×2，扣6分');
       assert.deepEqual(draft.result.action.payload,{rewardName:'礼品卡',quantity:2,expectedPoints:6});
       assert.deepEqual(await saved(),before);
       await apply(null,command(draft));
@@ -1271,7 +1424,7 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
       assert.equal(M.totals(after).available,24);
     } else if (scenario === 'new-gift-card') {
       const before=await saved();
-      const {draft}=await say('兑换礼品卡×2，扣6分');
+      const {draft}=await say('新增并兑换礼品卡×2，扣6分');
       assert.deepEqual(draft.result.action.payload,{rewardName:'礼品卡',quantity:2,expectedPoints:6});
       assert.deepEqual(await saved(),before);
       await apply(null,command(draft));
@@ -1339,7 +1492,7 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
       for (const name of ['水彩笔','蜡笔']) {
         const quote=await say('兑换'+name+'两盒');
         assert.match(quote.messages.at(-1).text,new RegExp(name));
-        const {draft}=await say('3分一盒');
+        const {draft}=await say('新增并兑换，3分一盒');
         assert.deepEqual(draft.result.action.payload,{rewardName:name,quantity:2,expectedPoints:6});
         await apply(null,command(draft));
       }
@@ -1380,7 +1533,7 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
       assert.deepEqual((await saved()).redemptions.map(row=>row.points),[7]);
       assert.deepEqual(await saved(),paid);
     } else {
-      const text = '5分兑换足球';
+      const text = '新增足球并用5分兑换';
       const paid = await apply(null,command((await say(text)).draft));
       for (const wording of [text,'兑换足球扣5分','兑换一个足球，扣五分']) {
         const repeated = await say(wording);
@@ -1397,8 +1550,11 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
 }
 
 test('calendar chat binds a parent-edited schedule to the committed task and edits that same record on a later turn',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    tool('read_tasks',{date:'2026-11-27'}), reminder('家长会','2026-11-27','15:00'),
+    calendarChange({operation:'move',reference:'last',time:'16:00'}),
+    calendarChange({operation:'cancel',title:'幼儿园家长会'}));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-move@example.test'));
   await H.setup(f,owner,'math');
   const initial=(await read(f,owner)).body, context={view:'reminders',selectedDate:'2026-11-27',notificationStatus:'disabled'};
@@ -1438,8 +1594,10 @@ test('calendar chat binds a parent-edited schedule to the committed task and edi
   assert.equal(receipt.result.receipt.record.id,created.id); assert.match(receipt.result.summary,/16:00.*幼儿园家长会/);
 });
 test('calendar cancellation names the saved outing even when the last receipt is for art class',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    reminder('郊游','2026-11-17','09:00'), reminder('画画课','2026-11-18','15:00'),
+    calendarChange({operation:'cancel',title:'郊游',sourceDate:'2026-11-17'}));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-cancel@example.test'));
   await H.setup(f,owner,'math');
   const {generation}=(await read(f,owner)).body;
@@ -1455,8 +1613,13 @@ test('calendar cancellation names the saved outing even when the last receipt is
 });
 
 test('calendar keeps both saved tasks intact on unmatched evenings and batch moves, then commits a full next-month move',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    reminder('郊游','2026-11-17','09:00'), reminder('画画课','2026-11-18','15:00'),
+    clarify('晚上没有郊游，请确认时间。'), clarify('请核对郊游时间。'),
+    [ ['draft_calendar_change',{operation:'move',title:'郊游',date:'2026-11-18',time:'10:00'}],
+      ['draft_calendar_change',{operation:'move',title:'画画课',date:'2026-11-19',time:'15:00'}] ],
+    calendarChange({operation:'move',title:'郊游',sourceDate:'2026-11-17',date:'2026-12-05',time:'16:00'}));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-period@example.test'));
   await H.setup(f,owner,'math');
   const {generation}=(await read(f,owner)).body;
@@ -1484,8 +1647,15 @@ test('calendar keeps both saved tasks intact on unmatched evenings and batch mov
 });
 
 test('calendar clearing chat removes date references before cancellation and keeps persisted dates exact',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    reminder('郊游','2026-11-17','09:00'), tool('read_tasks',{date:'2026-11-17'}),
+    input => {
+      assert.deepEqual(input.messages,[]);
+      assert.ok(!input.context.selectedDate);
+      return clarify('请指定要取消的日期。');
+    },
+    clarify('请确认午夜对应的日期。'), reminder('买菜','2027-01-05'), reminder('交费','2027-12-20'));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-reference@example.test'));
   await H.setup(f,owner,'math');
   let {generation}=(await read(f,owner)).body;
@@ -1514,7 +1684,6 @@ test('calendar clearing chat removes date references before cancellation and kee
 });
 
 test('calendar only cancels the requested date after a different date was queried',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
   let calls;
   const assistantService=createAssistantService({apiKey:'test-key',chatEnabled:true,fetch:async()=>{
     const tool_calls=calls.map(([name,args],i)=>({id:'call-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}}));
@@ -1537,13 +1706,14 @@ test('calendar only cancels the requested date after a different date was querie
   const before=await tasks(), text='看看明天有什么安排，再取消后天的郊游';
   const plan=sourceDate=>[['read_tasks',{date:'2026-11-17'}],['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate}]];
   for (const prompt of ['查一下明天的日程，再取消郊游','看看明天和后天有什么安排，再取消郊游']) {
-    calls=plan('2026-11-18');
+    calls=plan(undefined);
     const reply=await ask(prompt);
     assert.equal(reply.draft,undefined,prompt);
     assert.equal(reply.messages.at(-1).result.steps[1].kind,'clarify');
     assert.deepEqual(await tasks(),before);
   }
-  calls=plan('2026-11-17');
+  // A supplied date is validated against the ledger. The model owns interpretation of the wording.
+  calls=plan('2026-11-19');
   const wrong=await ask(text);
   assert.equal(wrong.draft,undefined);
   assert.equal(wrong.messages.at(-1).result.steps[1].kind,'clarify');
@@ -1558,8 +1728,10 @@ test('calendar only cancels the requested date after a different date was querie
 });
 
 test('calendar keeps zero hours and spaced years after approval in SQLite',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    reminder('交费','2026-11-17','15:00'), calendarChange({operation:'move',reference:'last',time:'00:00'}),
+    reminder('买菜','2028-12-20'));
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-zero@example.test'));
   await H.setup(f,owner,'math');
   const {generation}=(await read(f,owner)).body;
@@ -1572,8 +1744,11 @@ test('calendar keeps zero hours and spaced years after approval in SQLite',async
 });
 
 test('calendar rejects ambiguous cancellation in SQLite before asking for parental approval',async t=>{
-  const {createAssistantService}=require('../assistant-service.cjs');
-  const f=await H.fixture(t,{assistantService:createAssistantService({apiKey:'',chatEnabled:false})});
+  const assistantService = scriptedModel(t,
+    reminder('郊游','2026-11-17','09:00'), reminder('郊游','2026-11-18','09:00'),
+    [['read_tasks',{date:'2026-11-17',endDate:'2026-11-18'}],['draft_calendar_change',{operation:'cancel',title:'郊游'}]],
+    [['read_tasks',{date:'2026-11-17'}],['draft_calendar_change',{operation:'cancel',title:'郊游',sourceDate:'2026-11-17'}]]);
+  const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'calendar-range@example.test'));
   await H.setup(f,owner,'math');
   const {generation}=(await read(f,owner)).body;

@@ -118,7 +118,7 @@ function createBusiness({ store, auth, now, assistant }) {
   async function meta(ctx) {
     return run(ctx, async (_c, _u, family) => {
       const status = assistant.status();
-      if (!status || !['local', 'connected'].includes(status.mode) || typeof status.label !== 'string') { return error(503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }
+      if (!status || !['local', 'connected', 'unavailable'].includes(status.mode) || typeof status.label !== 'string') { return error(503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }
       const sampled = at();
       return result({ revision: family.revision, parent: publicParent(family), assistant: { mode: status.mode, label: status.label, ...(status.formOnly === true ? {formOnly:true} : {}) }, now: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai') });
     });

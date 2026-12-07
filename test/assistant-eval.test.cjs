@@ -27,7 +27,7 @@ function natural(content) {
 }
 
 function options(outDir, fetch, extra = {}) {
-  return { outDir, providerOptions: { apiKey: 'OFFLINE_SYNTHETIC_KEY', fetch }, ...extra };
+  return { outDir, providerOptions: { apiKey: 'OFFLINE_SYNTHETIC_KEY', fetch:require('./assistant-fixture.cjs').scriptedFetch(fetch) }, ...extra };
 }
 
 function record(summary, index = 0) {
@@ -214,11 +214,7 @@ test('intent runner does not silently use local interpretation without model cre
   assert.deepEqual(summary.results, []);
 });
 
-test('intent runner supports short case selection and explicitly marked local baselines', async t => {
+test('intent runner supports short case selection and rejects the removed local parser', async t => {
   assert.deepEqual(parseArgs(['--case', 'sleep-copula,write-shi', '--repeat', '2']), { caseIds: ['sleep-copula', 'write-shi'], repeat: 2 });
-  const summary = await runEvaluation({ outDir: directory(t), mode: 'local', caseIds: ['clock'] });
-  assert.equal(summary.externalModelRun, false);
-  assert.equal(summary.evidenceType, 'local_rule_baseline');
-  assert.equal(record(summary).turns[0].result.source, 'local');
-  assert.equal(summary.apiCalls, 0);
+  await assert.rejects(runEvaluation({ outDir: directory(t), mode: 'local', caseIds: ['clock'] }), /INVALID_MODE/);
 });

@@ -209,14 +209,9 @@ function messagesOf(turns) {
   }
   return messages;
 }
-function contextTerms(text) {
-  const terms = (text.toLowerCase().match(/[a-z0-9]{2,}|[\u3400-\u9fff]{2,}/g) || []).flatMap(word =>
-    /^[a-z0-9]+$/.test(word) ? [word] : Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)));
-  return [...new Set(terms)].slice(-24);
-}
 function contextMessages(turns) {
   let remaining = 24000;
-  return messagesOf([...new Map(turns.map(turn => [turn.turn_id, turn])).values()].sort((a,b) => b.sequence-a.sequence).filter(turn => {
+  return messagesOf(turns.filter(turn => {
     const size = JSON.stringify(turn.result).length + turn.text.length;
     if (size > remaining) return false;
     remaining -= size; return true;
@@ -321,23 +316,16 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       WHERE family_id=$1 AND user_id=$2 AND generation=$3`, [...scope(family, who), chat.generation]);
     chat.pending_turn_id = null; chat.pending_expires_at = null;
   }
-  async function loadContext(client, family, who, chat, text) {
+  async function loadContext(client, family, who, chat) {
     const ids = [...scope(family, who), chat.generation];
     const recent = (await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
       AND completed_at IS NOT NULL ORDER BY sequence DESC LIMIT 8`, ids)).rows;
-    const terms = contextTerms(text), cutoff = recent.length ? recent.at(-1).sequence : Number.MAX_SAFE_INTEGER;
-    const older = [];
-    if (terms.length) {
-      const score = terms.map((_,index) => "CASE WHEN instr(lower(text || COALESCE(result,'')),$" + (index+5) + ')>0 THEN 1 ELSE 0 END').join('+');
-      older.push(...(await client.query(`SELECT * FROM (SELECT *,(${score}) AS relevance FROM saas_assistant_turns
-        WHERE family_id=$1 AND user_id=$2 AND generation=$3 AND completed_at IS NOT NULL AND sequence<$4)
-        WHERE relevance>0 ORDER BY relevance DESC,sequence DESC LIMIT 4`, [...ids,cutoff,...terms])).rows);
-    }
-    if (chat.context_result) {
-      older.push(...(await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
+    // Only the saved context can extend the window, always within this chat generation.
+    if (chat.context_result && !recent.some(row => row.turn_id === chat.context_result.turnId)) {
+      recent.push(...(await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
         AND turn_id=$4 AND completed_at IS NOT NULL`, [...ids,chat.context_result.turnId])).rows);
     }
-    return [...recent,...older];
+    return recent;
   }
   async function begin(client, who, family, body, input) {
     const chat = await getChat(client, family, who);
@@ -361,7 +349,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       [...scope(family, who), chat.generation, input.turnId, sequence, input.digest, input.text, family.revision, familyDay(sampled), sampled, JSON.stringify(input.context)]);
     await client.query(`UPDATE saas_assistant_chats SET sequence=$3,pending_turn_id=$4,pending_expires_at=$5,updated_at=$6 WHERE family_id=$1 AND user_id=$2`,
       [...scope(family, who), sequence, input.turnId, new Date(+sampled + 30000), sampled]);
-    const turns = await loadContext(client, family, who, chat, input.text);
+    const turns = await loadContext(client, family, who, chat);
     const state = JSON.parse(JSON.stringify(family.state)); delete state.childAvatar;
     const recover = receiptRecovery(state);
     return { leaseId, sequence, generation: chat.generation, revision: family.revision, day: familyDay(sampled), state,

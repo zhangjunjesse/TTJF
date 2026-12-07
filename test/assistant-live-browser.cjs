@@ -14,14 +14,17 @@ const instructions = {
   'car-price': '兑换玩具车×2，扣10分，然后查余额',
   'car-balance': '我想兑换玩具车，能换两辆吗？',
   'book-balance': '我家孩子想用手里的积分换两本书，你帮我算算够不够？',
-  award: '洗澡很快加5分'
+  award: '洗澡很快加5分',
+  voice: '洗澡很快加5分',
+  legacy: '洗澡很快加5分',
+  form: '以后独立阅读20分钟，每次奖励5分'
 };
 assert.ok(Object.hasOwn(instructions, scenario), 'Unknown live assistant scenario');
 const car = scenario.startsWith('car-');
-const giftCase = scenario !== 'award';
+const giftCase = car || scenario === 'book-balance';
 const gift = car ? { id:'car', name:'玩具车', points:7 } : { id:'book', name:'书', points:2 };
 const instruction = instructions[scenario];
-const evidence = { scenario, instruction, providerCalls: [] };
+const evidence = { scenario, instruction, providerCalls: [], steps: [] };
 
 function progress(stage) {
   evidence.stage = stage;
@@ -56,8 +59,11 @@ function publicLabel(value, apiKey) {
 
 async function observedFetch(apiKey, endpoint, request) {
   const body = JSON.parse(request.body);
-  const input = JSON.parse(body.messages.at(-1).content);
+  const users = body.messages.filter(message => message.role === 'user');
+  assert.equal(users.length, 1);
+  const input = JSON.parse(users[0].content);
   assert.equal(input.instruction, instruction, 'The live fixture sends only its synthetic instruction');
+  assert.equal(body.model, 'deepseek-flash');
   const call = { host: publicLabel(new URL(endpoint).hostname, apiKey), requestedModel: publicLabel(body.model, apiKey), httpStatus: null };
   evidence.providerCalls.push(call);
   const started = Date.now();
@@ -98,13 +104,29 @@ Q.execute(async () => {
   Q.report.liveAssistant = evidence;
   progress('checking-chat-configuration');
   const settings = modelSettings(process.argv.slice(2));
-  const assistant = createAssistantService({ ...settings, fetch: (url, request) => observedFetch(settings.apiKey, url, request) });
+  const assistant = createAssistantService({ ...settings, observe: step => evidence.steps.push(step),
+    fetch: (url, request) => observedFetch(settings.apiKey, url, request) });
   evidence.chatMode = assistant.chatStatus().mode;
   assert.equal(evidence.chatMode, 'connected', 'Start the acceptance check with AI_CHAT_ENABLED=1 and the preview model credentials');
   progress('creating-synthetic-family');
   const env = await Q.initialize({ assistantService: assistant, browserEnv: browserEnvironment(settings.apiKey) });
-  const page = await env.newPage({ width: 390, height: 844 });
+  const page = await env.newPage({ width: 390, height: 844, controlledClock: scenario === 'voice' });
   Q.active(page);
+  if (scenario === 'voice') {
+    Q.report.boundaries.push('Browser speech recognition is simulated. The transcript goes to the live model.');
+    await page.evaluateOnNewDocument(() => {
+      window.SpeechRecognition = class {
+        start() { window.__qaRecognizer = this; this.onstart?.(); this.onaudiostart?.(); }
+        stop() { this.onend?.(); }
+        abort() { this.onend?.(); }
+      };
+    });
+  } else if (scenario === 'legacy') {
+    Q.report.boundaries.push('Omit the optional chat panel script to expose the original instruction form.');
+    await page.setRequestInterception(true);
+    page.on('request', request => new URL(request.url()).pathname === '/assistant-panel.js'
+      ? request.respond({ status: 200, contentType: 'application/javascript', body: '' }) : request.continue());
+  }
   await Q.registerAndVerify(page, 'live-assistant-' + Q.RUN + '@example.test');
   const familyId = await Q.createFamily(page, '助手验收家庭', '小禾');
   if (giftCase) await seedGiftBalance(env, page, familyId);
@@ -112,20 +134,76 @@ Q.execute(async () => {
     const { rows } = await env.database.query('SELECT revision, state FROM saas_families WHERE id=$1', [familyId]);
     const { state, revision } = rows[0], { earned, available } = Q.M.totals(state);
     return { revision, earned, available, awards: state.points.length,
-      rewards: state.rewards.length, requests: state.requests.length, redemptions: state.redemptions.length };
+      rules: state.pointItems.length, rewards: state.rewards.length, requests: state.requests.length, redemptions: state.redemptions.length };
   };
   evidence.ledgerBefore = await ledger();
   await Q.B.homeView(page, 'points');
+  const marker = env.calls.length;
+  async function verifyNoWrite() {
+    evidence.ledgerAfter = await ledger();
+    assert.deepEqual(evidence.ledgerAfter, evidence.ledgerBefore);
+    evidence.writeAttempts = env.calls.slice(marker).filter(call =>
+      ['/api/action', '/api/parent/challenge', '/api/parent/verify'].includes(call.path)).length;
+    assert.equal(evidence.writeAttempts, 0);
+  }
+  if (scenario === 'legacy') {
+    await Q.check('the original instruction form opens an unsaved award via the live model', async () => {
+      await Q.click(page, Q.action('voice'));
+      await Q.B.fill(page, '[name="speech"]', instruction);
+      progress('sending-legacy-instruction');
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant'),
+        Q.click(page, 'button[form="editor-form"]')
+      ]);
+      evidence.legacyHttpStatus = response.status();
+      assert.equal(response.status(), 200);
+      assert.ok(evidence.providerCalls.some(call => call.httpStatus === 200));
+      const result = await response.json();
+      evidence.source = result.source;
+      assert.equal(result.source, 'model');
+      assert.equal(result.mode, 'connected');
+      assert.equal(result.action?.type, 'points.add');
+      const {name, points, categoryId} = result.action.payload;
+      evidence.award = {name, points, categoryId};
+      assert.deepEqual(evidence.award, {name:'洗澡很快', points:5, categoryId:'habits'});
+      await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'points');
+      evidence.form = await page.$eval('#editor-form', el => ({name:el.elements.name.value, points:el.elements.points.value}));
+      assert.deepEqual(evidence.form, {name, points:String(points)});
+      await verifyNoWrite();
+      assert.deepEqual(Q.report.pageErrors, []);
+      await Q.shot(page, 'live-ai-legacy-award');
+      progress('verified');
+    });
+    return;
+  }
+  if (scenario === 'form') {
+    for (const action of ['add-points','point-list','point-item-new']) await Q.click(page,Q.action(action));
+    assert.equal((await Q.ui(page)).form,'pointItem');
+  }
   await Q.click(page, Q.action('assistant-open'));
   await page.waitForFunction(() => window.FamilyAssistantPanel?.getState().loaded);
-  await Q.B.fill(page, '#assistant-chat-input', instruction);
+  if (scenario === 'voice') {
+    const hold = await page.waitForSelector('[data-assistant-action="hold-voice"]', {visible:true});
+    await page.waitForFunction(node => !node.disabled, {}, hold);
+    await hold.hover();
+    await page.mouse.down();
+    await page.waitForSelector('.assistant-recording:not([hidden])');
+    await page.evaluate(words => {
+      window.__qaNow += 1500;
+      const result = Object.assign([{transcript:words, confidence:0.97}], {isFinal:true});
+      window.__qaRecognizer.onresult({results:[result]});
+    }, instruction);
+    assert.equal(evidence.providerCalls.length, 0);
+    assert.ok(!env.calls.slice(marker).some(call => call.path === '/api/assistant/chat/turn'));
+  } else await Q.B.fill(page, '#assistant-chat-input', instruction);
   progress('sending-browser-turn');
-  const label = scenario === 'car-price' ? 'the chat asks to correct the quoted total before a debit or balance follow-up' :
+  const label = scenario === 'form' ? 'the live provider fills an unsaved rule with the reading duration and score' :
+    scenario === 'car-price' ? 'the chat asks to correct the quoted total before a debit or balance follow-up' :
     giftCase ? 'the live provider checks the two requested gifts and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
   await Q.check(label, async () => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
-      Q.click(page, '#assistant-chat-send')
+      scenario === 'voice' ? page.mouse.up() : Q.click(page, '#assistant-chat-send')
     ]);
     evidence.chatHttpStatus = response.status();
     assert.equal(evidence.chatHttpStatus, 200, 'The SaaS chat turn must succeed');
@@ -176,6 +254,26 @@ Q.execute(async () => {
     const [pending] = draft.actions;
     assert.equal(pending.status, 'pending');
     const candidate = draft.result.kind === 'steps' ? draft.result.steps[pending.index] : draft.result;
+    const calls = evidence.steps.flatMap(step => step.tools);
+    assert.ok(calls.includes('load_skill'));
+    if (scenario === 'form') {
+      assert.ok(calls.includes('draft_rule'));
+      assert.equal(candidate.action?.type,'pointItem.save');
+      assert.equal(candidate.action.payload.item.id,undefined);
+      assert.equal(await page.$eval('.assistant-message-current .assistant-message-source', node => node.textContent),'AI');
+      await Q.click(page,'[data-assistant-action="apply"]');
+      evidence.form = await page.$eval('#editor-form',el=>({name:el.elements.name.value,points:el.elements.points.value}));
+      assert.match(evidence.form.name,/独立阅读/);
+      assert.match(evidence.form.name,/(20|二十)\s*分钟/);
+      assert.equal(evidence.form.points,'5');
+      evidence.ledgerAfter = await ledger();
+      assert.deepEqual(evidence.ledgerAfter,evidence.ledgerBefore);
+      assert.deepEqual(Q.report.pageErrors,[]);
+      await Q.shot(page,'live-ai-unsaved-rule');
+      progress('verified');
+      return;
+    }
+    assert.ok(calls.includes('draft_award'));
     assert.equal(candidate.action?.type, 'points.add');
     const { name, points, categoryId } = candidate.action.payload;
     evidence.award = { name, points, categoryId };
@@ -188,8 +286,7 @@ Q.execute(async () => {
     assert.match(caption, /洗澡很快/);
     assert.match(caption, /\+5\s*分/);
     assert.match(caption, /生活习惯/);
-    evidence.ledgerAfter = await ledger();
-    assert.deepEqual(evidence.ledgerAfter, evidence.ledgerBefore);
+    await verifyNoWrite();
     assert.deepEqual(Q.report.pageErrors, []);
     await Q.shot(page, 'live-ai-bathing-award');
     progress('verified');

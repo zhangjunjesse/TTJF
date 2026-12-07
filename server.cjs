@@ -456,7 +456,7 @@ function createServer(options = {}) {
       if (pathname === '/api/state') { return respond(response, 200, snapshot()); }
       try {
         const status = assistant.status();
-        if (!status || !['local', 'connected'].includes(status.mode) || typeof status.label !== 'string') { throw new Error('invalid status'); }
+        if (!status || !['local', 'connected', 'unavailable'].includes(status.mode) || typeof status.label !== 'string') { throw new Error('invalid status'); }
         const sampledNow = new Date(now());
         return respond(response, 200, { revision: current.revision, parent: publicParent(), assistant: { mode: status.mode, label: status.label, ...(status.formOnly === true ? {formOnly:true} : {}) }, now: sampledNow.toISOString(), familyDay: FamilyModel.dateKey(sampledNow) });
       } catch (_) { return reject(response, 503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }

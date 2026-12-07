@@ -2,8 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createAssistantService } = require('../assistant-service.cjs');
-const { executeTool } = require('../assistant-tools.cjs');
+const { createAssistantService } = require('./assistant-fixture.cjs');
 const Q = require('./saas-browser.cjs');
 const cloudVoice = require('./assistant-cloud-voice-browser.cjs');
 const standaloneCanvas = require('./standalone-canvas-browser.cjs');
@@ -356,7 +355,7 @@ async function awardUnitFlow(page, env, family, open, useVoice = false) {
   const sql = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   const read = name => page.$eval('#editor-form [name="' + name + '"]', node => node.value);
   const before = await sql();
-  await Q.check('local 自己刷牙加一份 opens an editable one-point award without changing SQLite', async () => {
+  await Q.check('model fixture 自己刷牙加一份 opens an editable one-point award without changing SQLite', async () => {
     await open();
     if (useVoice) {
       const hold = await page.waitForSelector(selector('hold-voice'), {visible:true});
@@ -374,7 +373,7 @@ async function awardUnitFlow(page, env, family, open, useVoice = false) {
       await B.fill(page, '#assistant-chat-input', instruction); await click(page, '#assistant-chat-send');
     }
     await page.waitForSelector(selector('apply'), {visible:true});
-    assert.equal(await page.$eval('.assistant-message-source', node => node.textContent), '本地');
+    assert.equal(await page.$eval('.assistant-message-source', node => node.textContent), 'AI');
     assert.match(await page.$eval('.assistant-draft-pending', node => node.textContent), /自己刷牙/);
     assert.match(await page.$eval('.assistant-draft-pending', node => node.textContent), /(?:^|\D)1\s*分/);
     await Q.shot(page, 'award-unit-one-point-draft');
@@ -420,13 +419,13 @@ async function awardUnitFlow(page, env, family, open, useVoice = false) {
     assert.deepEqual(Q.report.pageErrors, []);
     await Q.shot(page, 'award-unit-final-two-point-award');
   });
-  await Q.check('local screenshot phrase 自己睡觉+1分 retains its name and commits once after manual confirmation', async () => {
+  await Q.check('model fixture screenshot phrase 自己睡觉+1分 retains its name and commits once after manual confirmation', async () => {
     const beforePlus = await sql(), replies = await page.$$eval('.assistant-message-source', nodes => nodes.length);
     await B.fill(page, '#assistant-chat-input', '自己睡觉+1分'); await click(page, '#assistant-chat-send');
     await page.waitForFunction(count => document.querySelectorAll('.assistant-message-source').length === count + 1, {}, replies);
     await Q.shot(page, 'award-plus-sleep-response');
     assert.ok(await page.$(selector('apply')), 'the screenshot phrase must produce an editable award draft');
-    assert.equal(await page.$$eval('.assistant-message-source', nodes => nodes.at(-1).textContent), '本地');
+    assert.equal(await page.$$eval('.assistant-message-source', nodes => nodes.at(-1).textContent), 'AI');
     assert.match(await page.$eval('.assistant-draft-pending', node => node.textContent), /自己睡觉/);
     await click(page, selector('apply'));
     assert.equal(await read('name'), '自己睡觉'); assert.equal(await read('points'), '1');
@@ -631,7 +630,7 @@ async function redeemBooks(page, env, family, open) {
   const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   const marker = env.calls.length;
   await open();
-  for (const [instruction, quantity] of [['兑换书扣1分', 1], ['兑换书两本，减2分。', 2]]) {
+  for (const [instruction, quantity] of [['新增并兑换书扣1分', 1], ['兑换书两本，减2分。', 2]]) {
     await Q.check(instruction, async () => {
       const before = await saved();
       await B.fill(page, '#assistant-chat-input', instruction);
@@ -745,7 +744,7 @@ async function redeemAfterPriceReply(page, env, family, open) {
     assert.match(question, /书/);
     assert.match(question, /多少分|几分|多少积分|价格|单价/);
     assert.equal(await page.$(selector('apply')), null);
-    await B.fill(page, '#assistant-chat-input', '1积分一本');
+    await B.fill(page, '#assistant-chat-input', '新增并兑换，1积分一本');
     await click(page, '#assistant-chat-send');
     await click(page, selector('apply'));
     await page.waitForSelector('#parent-form', {visible:true});
@@ -765,7 +764,7 @@ async function redeemAfterPriceReply(page, env, family, open) {
 }
 
 async function redeemFootball(page, env, family, open) {
-  const instruction = '兑换一个足球，扣10分';
+  const instruction = '新增并兑换一个足球，扣10分';
   const saved = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   await open();
   await Q.check('a ten-point football is confirmed and recorded alongside the existing eight-point book', async () => {
@@ -810,6 +809,13 @@ async function redeemFootball(page, env, family, open) {
     Q.report.footballRedemption = {instruction, review, responseSource:receipt.result.source, bookPoints:book.points,
       footballPoints:footballs[0].points, balanceBefore:Q.M.totals(before.state).available, balanceAfter:Q.M.totals(after.state).available};
     await Q.shot(page, 'football-receipt');
+    await B.fill(page, '#assistant-chat-input', '兑换两个足球按总价10分算');
+    await click(page, '#assistant-chat-send');
+    await page.waitForFunction(() => [...document.querySelectorAll('.assistant-message:not(.assistant-message-user)')]
+      .some(row => /足球按.*新增/.test(row.textContent)));
+    assert.equal(await page.$(selector('apply')), null);
+    assert.deepEqual(await saved(), after);
+    await Q.shot(page, 'football-clarification');
     assert.deepEqual(Q.report.pageErrors, []);
   });
 }
@@ -830,10 +836,30 @@ async function run() {
     '现在几点':null,
     '给我的纸飞机起个名字':'叫「折翼号」怎么样？'
   };
-  const assistant = createAssistantService(redemptionCase ? {
-    apiKey:'test-only', chatEnabled:true, fetch:async () => Response.json({choices:[{
-      finish_reason:'tool_calls', message:{role:'assistant',tool_calls:[{id:'eligibility',type:'function',function:{name:'read_rewards',arguments:'{}'}}]}
-    }]})
+  const awards = [['自己刷牙加一份','自己刷牙'],['自己睡觉+1分','自己睡觉']];
+  const scripts = {
+    template:[['draft_award',{itemId:'reading-rule'}]],
+    'request-two-books':[['read_rewards',{rewardId:'reward-existing-book',quantity:2}],
+      ['draft_redemption_request',{rewardId:'reward-existing-book',quantity:2}]],
+    'redeem-football':[['draft_new_gift_redemption',{rewardName:'足球',quantity:1,totalPoints:10}],
+      ['draft_direct_redemption',{rewardName:'足球按',quantity:2,totalPoints:10}]],
+    'redeem-price':[['draft_direct_redemption',{rewardName:'书',quantity:1}],
+      ['draft_new_gift_redemption',{rewardName:'书',quantity:1,totalPoints:1}]],
+    'redeem-books':[['draft_new_gift_redemption',{rewardName:'书',quantity:1,totalPoints:1}],
+      ['draft_direct_redemption',{rewardName:'书',quantity:2,totalPoints:2}],
+      ['ask_clarification',{question:'要继续核对这笔兑换吗？'}],
+      ['ask_clarification',{question:'刚才的兑换已办理。需要另外申请吗？'}]],
+    'entry-gestures':[['read_balance',{}],['read_balance',{}]]
+  };
+  const scripted = scripts[device] || [['draft_award',{name:'独立阅读',points:5,categoryId:'study'}]];
+  const assistant = createAssistantService(['award-unit','voice-award'].includes(device) ? {
+    apiKey:'test-only',chatEnabled:true,fetch:async (_url, options)=>{
+      const [expected,name]=awards.shift();
+      assert.equal(JSON.parse(JSON.parse(options.body).messages.at(-1).content).instruction,expected);
+      return Response.json({choices:[{finish_reason:'tool_calls',message:{role:'assistant',tool_calls:[
+        {id:'award',type:'function',function:{name:'draft_award',arguments:JSON.stringify({name,points:1})}}
+      ]}}]});
+    }
   } : device === 'greeting' ? {
     apiKey:'test-only',chatEnabled:true,fetch:async (_url, options) => {
       const request = JSON.parse(options.body);
@@ -846,9 +872,12 @@ async function run() {
       assert.ok(content, 'expected the current message in the model request');
       return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content}}]});
     }
-  } : {apiKey:''});
-  if (device === 'template') assistant.chat = async (text, state, now) =>
-    executeTool('draft_award', {itemId:'reading-rule'}, state, now);
+  } : {
+    apiKey:'test-only',chatEnabled:true,fetch:async ()=>{
+      const [name,args]=scripted.shift();
+      return Response.json({choices:[{message:{tool_calls:[{id:'scripted',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+    }
+  });
   const coldCloud = device === 'cloud-voice-cold';
   const provider = device === 'cloud-voice' || coldCloud ? cloudVoice.fixture() : null;
   const env = await Q.initialize({assistantService:assistant, asrConfig:provider && {}, asrConnect:provider?.connect, fakeMicrophone:coldCloud});

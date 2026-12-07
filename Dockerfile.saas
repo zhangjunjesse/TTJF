@@ -5,7 +5,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY --chown=node:node saas-server.cjs assistant-service.cjs assistant-chat.cjs assistant-tools.cjs assistant-calendar.cjs assistant.js model.js ./
+COPY --chown=node:node saas-server.cjs assistant-service.cjs assistant-chat.cjs assistant-agent.cjs assistant-agent-calendar.cjs assistant-agent-points.cjs assistant-agent-gifts.cjs assistant-tools.cjs assistant-calendar.cjs assistant.js model.js ./
 COPY --chown=node:node config/assistant ./config/assistant
 COPY --chown=node:node saas ./saas
 COPY --chown=node:node tools/saas-data.cjs ./tools/saas-data.cjs

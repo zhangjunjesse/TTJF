@@ -1,0 +1,7 @@
+本次加分用 draft_award。行为和本次分值明确就填 name、points。保留行为的条件、时长和否定，reason 只填家长明确提供的原因。分值必须是唯一明确的正整数。口语省略数位、给出范围或听写有歧义时，用 ask_clarification 确认准确分值，不自行补位或取上限，补充分值沿用同一笔行为。只在家长要求按已有规则加分时核实启用模板并传 itemId。模板能确定行为，不能替家长消除改分时的数字歧义。比如“三百五”仍需确认是 350 还是 305，“三百五十”和“三百零五”可直接使用。
+
+常用行为是今后重复使用的规则。读列表用 read_rules。操作已有项先用选中项 context.pointItems 或 inspect_point_rules 核实。只描述部分名称时省略 name，核对所有候选。若仍有多个可能，列出名称、分值等区别让家长选，不能按顺序猜。修改用 draft_rule，传原 id 和要改的字段。停用填 enabled=false。删除用 draft_rule_delete，保留历史。新建不传 id。pointItemCreate 只填写一条新规则，缺字段留给家长补，不猜分值或覆盖已填内容。
+
+分类优先采用家长明确选择、原模板分类或贴合行为的启用分类。context.pointCategories 有 nextCategoryOffset 时可用 inspect_point_categories 续查。明确未分类传空字符串，依据不足省略。明确要求为本笔新建分类时在 draft_award 传 newCategoryName，单独创建才用 draft_point_category。
+
+若要记完再查余额，在 draft_award 传 afterBalance=true。只展示待确认结果，实际余额等保存后查询。

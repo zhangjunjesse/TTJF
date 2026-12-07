@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const Q = require('./saas-browser.cjs');
-const {createAssistantService} = require('../assistant-service.cjs');
+const {createAssistantService} = require('./assistant-fixture.cjs');
 const {B, M, click, action} = Q;
 const scenario = process.argv[2] || 'existing';
 const chat = name => '[data-assistant-action="' + name + '"]';
@@ -39,15 +39,25 @@ function writesSince(marker, path = '/api/action') {
   return env.calls.slice(marker).filter(call => call.path === path).length;
 }
 async function setup() {
-  const assistant = createAssistantService({apiKey:''});
-  if (scenario === 'legacy') {
-    // Old turns were saved with this summary and omitted the category when no rule matched.
-    assistant.chat = async text => {
-      const name = text.includes('弹钢琴') ? '弹钢琴' : '吃饭很快';
-      return {kind:'action', title:'确认本次加分', summary:name + ' · +5 分 · 未分类',
-        action:{type:'points.add', payload:{name,points:5,...(text.includes('未分类') ? {categoryId:''} : {})}}};
-    };
-  }
+  const meal = {name:'吃饭很快',points:5,categoryId:'habits'};
+  const [name,args] = ({
+    standalone:['draft_point_category',{name:'音乐练习'}],
+    custom:['draft_award',{name:'读书',points:3,categoryId:'study'}],
+    unmatched:['draft_award',{name:'观星',points:5,categoryId:''}]
+  })[scenario] || ['draft_award',meal];
+  const assistant = createAssistantService({apiKey:'test-only',chatEnabled:true,fetch:async () =>
+    Response.json({choices:[{message:{tool_calls:[{id:'category',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]})});
+  // Replay saved cards that the current model contract no longer creates.
+  const old = [
+    {name:'吃饭很快',points:5}, {name:'吃饭很快',points:5,categoryId:''}, {name:'弹钢琴',points:5}
+  ];
+  if (scenario === 'legacy') assistant.chat = async () => {
+    const payload=old.shift();
+    return {kind:'action',title:'确认本次加分',summary:payload.name+' · +5 分 · 未分类',action:{type:'points.add',payload}};
+  };
+  if (scenario === 'new-pin') assistant.chat = async () => ({kind:'action',title:'确认本次加分',
+    summary:'吃饭很快 · +5 分 · 建议新建「饮食记录」',suggestedCategoryName:'饮食记录',
+    action:{type:'points.add',payload:{name:'吃饭很快',points:5,categoryId:''}}});
   if (scenario === 'archived') assistant.chat = async () => ({kind:'action', title:'确认本次加分', summary:'吃饭很快 · +5 分 · 生活习惯',
     action:{type:'points.add',payload:{name:'吃饭很快',points:5,categoryId:'habits'}}});
   Q.phase('assistant-category-' + scenario);
@@ -177,20 +187,22 @@ async function archived() {
 async function legacy() {
   await send('吃饭很快加5分'); await reload(); await openChat();
   await page.waitForSelector(current, {visible:true});
-  assert.doesNotMatch(await page.$eval(current, el => el.textContent), /未分类/);
+  assert.match(await page.$eval(current, el => el.textContent), /未分类/);
+  assert.doesNotMatch(await page.$eval(current, el => el.textContent), /生活习惯/);
   assert.equal((await stored()).points.length, 0);
-  await direct('记入「生活习惯」并加 5 分'); await receipt('生活习惯');
+  await direct('按未分类加 5 分'); await receipt('未分类');
   await send('吃饭很快加5分，保持未分类'); await reload(); await openChat();
   await page.waitForSelector(current, {visible:true});
   assert.doesNotMatch(await page.$eval(current, el => el.textContent), /生活习惯/);
   await direct('按未分类加 5 分'); await receipt('未分类');
   await reload(); await openChat();
   const cards = await page.$$eval('.assistant-draft-card', nodes => nodes.map(node => node.textContent));
-  assert.match(cards[0], /生活习惯/); assert.match(cards[1], /未分类/);
-  assert.deepEqual((await stored()).points.map(p => p.categoryId), ['habits','']);
+  assert.match(cards[0], /未分类/); assert.match(cards[1], /未分类/);
+  assert.deepEqual((await stored()).points.map(p => p.categoryId ?? ''), ['','']);
   await send('弹钢琴加5分'); await reload(); await openChat();
   await page.waitForSelector(current, {visible:true});
-  assert.match(await page.$eval(current, el => el.textContent), /建议新建「音乐」/);
+  assert.match(await page.$eval(current, el => el.textContent), /未分类/);
+  assert.doesNotMatch(await page.$eval(current, el => el.textContent), /建议新建「音乐」/);
   assert.equal((await stored()).points.length, 2);
   assert.ok(!M.pointCategories(await stored()).some(row => row.name === '音乐'));
 }

@@ -48,30 +48,28 @@ async function fixtureAction(input, protectedAction = true) {
 function formAssistant() {
   const provider = async (url, options) => {
     const body = JSON.parse(options.body), messages = body.messages;
-    assert.ok(Object.keys(body).every(key => ['model', 'temperature', 'max_tokens', 'response_format', 'messages', 'thinking'].includes(key)),
+    assert.ok(Object.keys(body).every(key => ['model', 'temperature', 'max_tokens', 'response_format', 'messages', 'thinking','tools','tool_choice'].includes(key)),
       'Provider request metadata contains no family data');
     if (body.thinking !== undefined) assert.ok(Object.keys(body.thinking).join(',') === 'type' && body.thinking.type === 'disabled');
-    assert.deepEqual(messages.map(message => message.role), ['system', 'user'], 'The provider gets a static system prompt and one synthetic instruction');
+    assert.deepEqual(messages.slice(0,2).map(message => message.role), ['system', 'user'], 'The provider gets a static system prompt and one synthetic instruction');
     const prompt = JSON.parse(messages[1].content);
-    assert.ok(Object.keys(prompt).sort().join(',') === 'context,instruction', 'No account or state wrapper reaches the model');
-    assert.deepEqual(prompt.context, { inputMode: 'pointItemCreate', pointCategories: defaultCategoryChoices },
+    assert.ok(Object.keys(prompt).sort().join(',') === 'context,draft,draftStatus,instruction,messages', 'No account or state wrapper reaches the model');
+    assert.deepEqual([prompt.messages,prompt.draft,prompt.draftStatus],[[],null,null]);
+    assert.deepEqual(prompt.context, { scope: 'pointItemCreate', pointCategories: defaultCategoryChoices },
       'The new-template provider receives only the form type and the enabled category IDs and names');
     assert.equal(prompt.instruction, CASE === 'aiFormPartial' ? '以后自己读书满二十分钟' : FORM_INPUT);
     for (const marker of [CHILD, familyId, PIN, Q.PASSWORD, EMAIL,
       'ui-common', '合成常用行为', '主动整理桌面', '合成手动预设原因', 'SYNTHETIC_LEGACY_MUST_NOT_RENDER', 'synthetic-ui-form-key']) {
       assert.ok(!options.body.includes(marker), 'Account, ledger, preset, manual-field and credential markers stay out of the provider body');
     }
-    modelChecks.push({ inputMode: prompt.context.inputMode, instruction: prompt.instruction, categoryCount: prompt.context.pointCategories.length });
+    if(messages.length===2) modelChecks.push({ inputMode: prompt.context.scope, instruction: prompt.instruction, categoryCount: prompt.context.pointCategories.length });
     if (FORM_LIVE) return global.fetch(url, options);
-    const candidate = CASE === 'aiFormPartial'
-      ? { kind: 'form', form: 'pointItem', fields: { name: '自己读书满20分钟' }, missing: ['points'], question: '默认奖励多少分？' }
-      : { kind: 'action', action: { type: 'pointItem.save', payload: { item: { name: '自己读书满20分钟', points: 5, reason: '', enabled: true } } } };
-    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(candidate) } }] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const args={name:'自己读书满20分钟',...(CASE==='aiFormPartial'?{}:{points:5,reason:'',enabled:true})};
+    return Response.json({choices:[{message:{tool_calls:[{type:'function',function:{name:'draft_rule',arguments:JSON.stringify(args)}}]}}]});
   };
-  const service = createAssistantService(FORM_LIVE ? { fetch: provider, formOnly:true, chatEnabled:false } : { formOnly:true, chatEnabled:false,
-    apiKey: 'synthetic-ui-form-key', baseUrl: 'https://ui-form.example.test/v1', model: 'synthetic-form-model', fetch: provider
-  });
+  const service = FORM_LIVE ? createAssistantService({fetch:provider}) :
+    require('./assistant-fixture.cjs').createAssistantService({chatEnabled:true,apiKey:'synthetic-ui-form-key',
+      baseUrl:'https://ui-form.example.test/v1',fetch:provider});
   assert.equal(service.status().mode, 'connected', 'UI_FORM_LIVE=1 requires a configured model; local fallback is not live verification');
   return { status: service.status, interpret: service.interpret, chat: async (...args) => {
     const result = await service.chat(...args); assistantResults.push(result); return result;
@@ -79,7 +77,7 @@ function formAssistant() {
 }
 async function setup() {
   Q.phase('ui-refinement-' + CASE);
-  env = await Q.initialize({ assistantService: CASE === 'aiForm' || CASE === 'aiFormPartial' ? formAssistant() : {
+  env = await Q.initialize({ assistantService: CASE === 'award' ? createAssistantService({chatEnabled:false,apiKey:''}) : CASE === 'aiForm' || CASE === 'aiFormPartial' ? formAssistant() : {
     status: () => ({ mode: 'local', label: '合成指令测试' }),
     interpret: async () => ({kind:'clarify',question:'请说明操作'}),
     chat: async text => {

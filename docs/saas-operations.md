@@ -174,7 +174,7 @@ Compose 强制库路径为 `/app/data/ttjf.sqlite`，端口默认只发布到主
 
 - 家庭日固定上海；浏览器设备时区不改变兑换日与积分日期。作物按经过时长成熟。
 - 临时记录清理默认每 300000ms、每表最多 200 条；`SAAS_CLEANUP_INTERVAL_MS` 允许 0 关闭或 1000..86400000，`SAAS_CLEANUP_BATCH_SIZE` 允许 1..1000。仅清理临时会话/令牌等，不删除永久业务回执与家庭记录。
-- AI 配置沿用 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`，未配置则使用本地指令演示；家庭在途请求上限保留。
+- [家长助手](assistant-runtime.md)使用 `AI_API_KEY`、`AI_BASE_URL` 和固定的 `AI_MODEL=deepseek-flash`，需设置 `AI_CHAT_ENABLED=1`，未配置时助手不可用，仍可手动填写；家庭在途请求上限保留。
 - 多家庭隔离、逐笔家长核验、页面隐藏遮蔽、跨页签退出、上海家庭时间保持原功能要求。`server.cjs` 旧单户文件服务仍独立运行，不能代替当前多家庭服务。
 - 当前不包含支付、多孩子账本、任意家庭时区或组织管理员后台。
 

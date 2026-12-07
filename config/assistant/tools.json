@@ -151,7 +151,7 @@
       "type": "function",
       "function": {
         "name": "read_rules",
-        "description": "查询家长想查看的常用行为或默认分值。家长给出了本次行为和分数时，直接用 draft_award，当前家庭可以没有任何规则。 上下文未列出目标时，可在本地完整记录中读取并让家长选择；不把无关清单发送给模型。 返回清单有界，data.total为全量匹配数、hasMore标示还有记录；先匹配完整家庭记录，再限制显示条数。 可选 after 为本轮工具调用中先前候选操作的零起始索引数组；提供后，查询等待这些候选在应用内确认保存，再按最新记录执行。",
+        "description": "仅向用户展示常用行为清单，此工具会结束对话。若需要查找模板来加分、改分、编辑或删除，调用 inspect_point_rules。可用 after 指定确认保存后再展示清单。",
         "parameters": {
           "type": "object",
           "properties": {
@@ -421,7 +421,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 9007199254740991,
-              "description": "本笔明确的整数分值。新行为后没有积分单位、又可解释成生活动作的同音表达，先确认含义和分值；不能因上一笔是一分就猜本笔也是一分。"
+              "description": "只接受数位完整且没有歧义的本次整数。若从原话转换时需要补写省略的数位单位、选择范围中的一个数字或猜测同音字，禁止调用本工具，先用 ask_clarification 问准确分值。"
             },
             "reason": {
               "type": "string",
@@ -608,7 +608,7 @@
       "type": "function",
       "function": {
         "name": "draft_direct_redemption",
-        "description": "家长要当场兑换礼品并扣分时，准备一张按数量合计扣分的确认卡。rewardId 和 rewardName 二选一。已有礼品按现价核对；新礼品需要完整名称和家长指定的合计分数。确认时才创建缺少的礼品并兑换。只查资格用 read_rewards。",
+        "description": "准备当场兑换已有礼品的确认卡。rewardId 和 rewardName 二选一，按家庭现价核对。未录入时先询问，仅家长明确要求新建并兑换才用 draft_new_gift_redemption。只查资格用 read_rewards。",
         "parameters": {
           "type": "object",
           "properties": {

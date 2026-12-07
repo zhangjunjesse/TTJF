@@ -11,7 +11,7 @@ const source = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
 const APP = source('app.js'), CLIENT = source('saas-client.js'), FARM = source('farm-ui.js'), HOME = source('home-points.js');
 const HOME_PREFERENCE = 'ttjf-device-home-v1';
 const NOW = new Date('2026-11-16T08:00:00Z');
-const { createAssistantService } = require('../assistant-service.cjs');
+const { createAssistantService } = require('./assistant-fixture.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const USER = { id: 'user-one', email: 'owner@example.test', verified: true };
 const FAMILIES = [{ id: 'family-a', name: '甲家庭', role: 'owner' }, { id: 'family-b', name: '乙家庭', role: 'owner' }];
@@ -781,8 +781,20 @@ test('v14 BroadcastChannel logout lock still works when localStorage is blocked'
   initiator.pending('/api/auth/logout').respond(200, { ok: true }); observer.pending('/api/session').respond(200, { authenticated: false }); assert.equal(observer.window.FamilySaas.status().view, 'login');
 });
 
+function formAssistant(name,fields) {
+  return createAssistantService({apiKey:'mock-model',chatEnabled:true,fetch:async (_,options)=>{
+    const {instruction}=JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+    assert.ok(Object.hasOwn(fields,instruction),instruction);
+    const call={type:'function',function:{name,arguments:JSON.stringify(fields[instruction])}};
+    return Response.json({choices:[{message:{tool_calls:[call]}}]});
+  }});
+}
+
 test('adding a reason to the same template keeps the category already selected in the editor',async()=>{
-  const h=harness(), service=createAssistantService({apiKey:''});
+  const h=harness(), service=formAssistant('draft_rule',{
+    '观星每次3分，归为运动':{name:'观星',points:3,categoryId:'exercise'},
+    '原因：第一次找到北斗星':{reason:'第一次找到北斗星'}
+  });
   h.login();
   h.api.open('pointItem',{points:'',enabled:true});
   for (const text of ['观星每次3分，归为运动','原因：第一次找到北斗星']) {
@@ -799,7 +811,10 @@ test('adding a reason to the same template keeps the category already selected i
 });
 
 test('form instructions detach a prior template when the parent describes another behavior',async()=>{
-  const h=harness(), service=createAssistantService({apiKey:''});
+  const h=harness(), service=formAssistant('draft_award',{
+    '按阅读模板加分':{itemId:'reading'},
+    '观星加2分':{name:'观星',points:2}
+  });
   h.login();
   h.api.get().state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
   h.api.open('points',{name:'',points:''});
@@ -813,6 +828,21 @@ test('form instructions detach a prior template when the parent describes anothe
   const form=h.api.get().ui.form, action=h.api.makeAction(form,form.data);
   assert.equal(action.name,'观星'); assert.equal(action.points,2);
   assert.ok(!action.itemId); assert.equal(action.categoryId,undefined);
+});
+
+test('a model draft with no category never triggers the manual form’s reading suggestion',async()=>{
+  const h=harness(), service=formAssistant('draft_award',{'读书加五分':{name:'阅读',points:5}});
+  h.login();
+  h.api.open('points',{name:'',points:''});
+  h.api.get().ui.form.data.aiText='读书加五分';
+  h.api.ai('points');
+  const request=h.pending('/api/assistant');
+  const result=await service.interpret(request.body.text,h.state(),NOW,{context:'points'});
+  request.respond(200,{familyId:'family-a',userId:'user-one',result});
+  const form=h.api.get().ui.form, action=h.api.makeAction(form,form.data);
+  assert.equal(action.name,'阅读');
+  assert.equal(action.points,5);
+  assert.equal(action.categoryId,undefined);
 });
 
 test('notification click selects the authenticated family and opens its current version of the task', () => {

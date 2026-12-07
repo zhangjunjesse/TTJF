@@ -1,0 +1,259 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { ToolLoopAgent, tool, jsonSchema, stepCountIs } = require('ai');
+const { createDeepSeek } = require('@ai-sdk/deepseek');
+const T = require('./assistant-tools.cjs');
+const Calendar = require('./assistant-calendar.cjs');
+const { createGifts } = require('./assistant-agent-gifts.cjs');
+const { createCalendar } = require('./assistant-agent-calendar.cjs');
+const { createPoints,awardContract } = require('./assistant-agent-points.cjs');
+
+const prompt = name => fs.readFileSync(path.join(__dirname,'config','assistant',name+'.md'),'utf8').trim();
+const SYSTEM = prompt('system');
+const conclusion = prompt('conclusion');
+const parentAnswer = prompt('parent-answer');
+const childMessage = prompt('child-message');
+const catalog = {
+  points: ['draft_award','draft_point_category','read_rules','draft_rule','draft_rule_delete'],
+  gifts: ['read_rewards','read_requests','read_family_settings','draft_reward','draft_redemption_request',
+    'draft_redemption_approval','draft_redemption_cancel','draft_direct_redemption','draft_new_gift_redemption','draft_settings'],
+  calendar: ['read_tasks','read_notification_status','draft_reminder','draft_calendar_change','draft_reminder_status'],
+  analysis: ['read_ledger','read_week_summary','read_category_trends','read_guidance']
+};
+const guides = Object.fromEntries(Object.keys(catalog).map(key=>[key,prompt(key)]));
+const common = ['open_view','ask_clarification','respond_conversation','cancel_draft','read_balance'];
+const definitions = T.toolDefinitions().map(t=>t.function);
+const configured=new Set(definitions.map(def=>def.name));
+const independentDraft=name=>configured.has(name) && name.startsWith('draft_') && !catalog.gifts.includes(name);
+const owners = new Map(Object.entries(catalog).flatMap(([skill,names])=>names.map(name=>[name,skill])));
+if (definitions.some(({name})=>!owners.has(name) && !common.includes(name))) throw Error('Unassigned assistant tool');
+const fail = () => { throw new Error('ASSISTANT_UNAVAILABLE'); };
+const MAX_STEPS = 6;
+const MAX_CALLS = 6;
+const reports=new Set(['read_ledger','read_category_trends','read_week_summary','read_balance']);
+const analysisTools=new Set([...reports,'inspect_point_summary','inspect_point_categories','inspect_point_rules',
+  'ask_clarification']);
+
+function serviceTools(input) {
+  const {state,now,options}=input;
+  const points=createPoints(input),calendar=createCalendar(input),gifts=createGifts(input);
+  const context={points:points.context,analysis:points.analysisContext,calendar:calendar.context,gifts:gifts.context};
+  const loaded=new Set();
+  let synthesis;
+  const all=new Map();
+  function add(name,contract,skills) {
+    if(all.has(name)) throw Error('Duplicate assistant tool: '+name);
+    all.set(name,{...contract,skills:contract.skills??skills});
+  }
+  for(const def of definitions) {
+    const {name}=def;
+    if(name==='draft_award') {
+      add(name,awardContract(def,state,now,options),['points']);
+      continue;
+    }
+    if(name==='draft_rule' && options.context.scope==='pointItemCreate') {
+      const isolated=structuredClone(def);
+      delete isolated.parameters.properties.id;
+      add(name,{...isolated,execute:args=>({result:T.executeTool(name,args,state,now,options)})},['points']);
+      continue;
+    }
+    add(name,{...def,execute:args=>gifts.guardLegacy(name,args)??{result:T.executeTool(name,args,state,now,options)}},owners.has(name)?[owners.get(name)]:[]);
+  }
+  for(const [domain,skills] of [[points,['points','analysis']],[gifts,['gifts']],[calendar,['calendar']]]) {
+    for (const [name,def] of Object.entries(domain.tools)) add(name,def,skills);
+  }
+  const form=options.context.scope;
+  const allowedSkills=['points','pointItems','pointItemCreate'].includes(form)?['points']:Object.keys(catalog);
+  add('load_skill',{
+    description:'按需加载业务说明和工具，可同时选择多项。points 加分、常用行为与分类；gifts 礼品积分资格、兑换申请与审批、直接兑换和兑换设置；calendar 日历和通知；analysis 账本流水、统计和成长建议。',
+    parameters:{type:'object',properties:{skills:{type:'array',items:{type:'string',enum:allowedSkills},
+      minItems:1,maxItems:allowedSkills.length,uniqueItems:true},
+      synthesis:{type:'string',enum:['parent','child_message'],description:'需要基于记录作答时选择 analysis。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
+    execute:({skills,synthesis:requested})=>{
+      if(skills.some(key=>loaded.has(key))) fail();
+      if(requested && (skills.length!==1 || skills[0]!=='analysis')) fail();
+      synthesis=requested;
+      return {observation:skills.map(key=>{
+        loaded.add(key);
+        const data=context[key];
+        return {skill:key,instructions:guides[key],context:typeof data==='function'?data():data};
+      })};
+    }
+  },[]);
+  function available() {
+    const next=gifts.nextTool();
+    if(next) return [next,'ask_clarification',...Array.from(loaded).filter(k=>k!=='gifts')
+      .flatMap(k=>catalog[k].filter(n=>independentDraft(n) && (!all.get(n).enabled || all.get(n).enabled())))];
+    if(synthesis) return [...analysisTools];
+    if(calendar.awaitingSelection()) return ['draft_calendar_item','ask_clarification','read_balance','read_tasks'];
+    return Array.from(all).filter(([name,def])=>{
+      if (name==='load_skill') return loaded.size<allowedSkills.length;
+      if (form==='pointItemCreate' && !['draft_rule','ask_clarification','respond_conversation'].includes(name)) return false;
+      if (def.skills.length && !def.skills.some(key=>loaded.has(key))) return false;
+      return !def.enabled || def.enabled();
+    }).map(([name])=>name);
+  }
+  return {all,available,nextGift:gifts.nextTool,synthesizing:()=>synthesis};
+}
+
+function combine(rows,prose,names) {
+  if (!rows.length) return prose.trim()?T.conversationReply(prose):fail();
+  if (rows.length===1 && rows[0].kind==='steps') return rows[0];
+  if (rows.some(r=>r.kind==='steps')) fail();
+  if (rows.filter(r=>r.action?.type?.startsWith('task.')).length>1) return Calendar.singleOnly();
+  const combined=T.joinSteps(rows);
+  if (!prose.trim() || names.some(n=>catalog.calendar.includes(n)||['find_calendar_tasks','draft_calendar_item'].includes(n))) return combined;
+  const words=T.conversationReply(prose);
+  return combined.kind==='steps'?{...combined,steps:[...combined.steps,words]}:T.joinSteps([combined,words]);
+}
+
+// The SDK schedules tool calls concurrently. Validate the whole batch before
+// starting it, and only publish terminal cards in the provider's original order.
+async function runAgent(input) {
+  const {apiKey,endpoint,model,fetchImpl,readBounded,redact,signal,modelInput}=input;
+  const {all,available,nextGift,synthesizing}=serviceTools(input);
+  const evidence=new Map();
+  let summaryRead=false;
+  let active,terminal=false,failed=false,observeBalance=false;
+  let balance,parallelQuote,confirming;
+  const outcomes=new Map(),seen=new Set();
+  const tools=Object.fromEntries(Array.from(all,([name,def])=>[name,tool({
+    description:def.description,inputSchema:jsonSchema(def.parameters),
+    execute:async(args,{toolCallId})=>{
+      if(!active.has(name)) fail();
+      const outcome=await def.execute(args);
+      outcomes.set(toolCallId,outcome);
+      if(synthesizing() && name==='inspect_point_summary' && outcome.observation) summaryRead=true;
+      if(parallelQuote && name!=='quote' && !confirming) {
+        if(outcome.result?.kind!=='action') fail();
+        parallelQuote.pending.set(toolCallId,outcome);
+        return {status:'held_until_quote_confirmed',repeat:false};
+      }
+      if(!observeBalance && synthesizing() && reports.has(name) && outcome.result?.kind==='answer') {
+        const card=outcome.result;
+        if(card.deferred || !card.data || evidence.size>=MAX_CALLS-1) fail();
+        evidence.set(toolCallId,card);
+        // The family sees its own statement. The provider only needs totals,
+        // never individual activity names, free-form notes or transaction IDs.
+        const facts=T.copy(card.data,['from','to','previousFrom','previousTo','total','earned',
+          'spent','net','count','completed','available','hasMore']);
+        if(name==='read_category_trends') facts.rows=card.data.rows;
+        outcome.observation={...facts,projection:name==='read_ledger'?'aggregates_only':'report',
+          next:'answer_from_current_reports'};
+        delete outcome.result;
+      }
+      // A balance read parallel to skill discovery supplies facts to the next
+      // step. It must not end the turn before the requested work is prepared.
+      if(observeBalance && name==='read_balance') {
+        balance=outcome.result;
+        return balance.data;
+      }
+      if(outcome.result) {
+        terminal=true;
+        return {status:'complete'};
+      }
+      if(outcome.observation===undefined) fail();
+      const projected=JSON.stringify(outcome.observation,(_k,v)=>typeof v==='string'?redact(v):v);
+      if(projected.length>16000) fail();
+      return JSON.parse(projected);
+    }
+  })]));
+  async function transport(url,init) {
+    if(String(url)!==endpoint || signal.aborted || terminal || failed) fail();
+    const response=await fetchImpl(endpoint,{...init,signal,redirect:'error'});
+    if(!response.ok) { await response.body?.cancel(); fail(); }
+    const envelope=JSON.parse(await readBounded(response));
+    const choice=envelope?.choices?.[0],msg=choice?.message;
+    if(!T.plain(msg) || ![undefined,null,'stop','tool_calls'].includes(choice.finish_reason)) fail();
+    if(msg.content!=null && (typeof msg.content!=='string' || msg.content.length>18000)) fail();
+    const calls=msg.tool_calls??[];
+    if(!Array.isArray(calls) || calls.length>MAX_CALLS || (!calls.length && !msg.content?.trim())) fail();
+    const ids=new Set(),batch=new Set();
+    for (const call of calls) {
+      const name=call?.function?.name,raw=call?.function?.arguments;
+      if(call?.type!=='function'|| !active.has(name) || typeof raw!=='string'||raw.length>10000 ||
+        typeof call.id!=='string'|| !call.id || ids.has(call.id)) fail();
+      ids.add(call.id);
+      const args=JSON.parse(raw);
+      if(!T.valid(all.get(name).parameters,args)) fail();
+      const validate=all.get(name).validate;
+      if(validate ? !validate(args) : configured.has(name) && !T.validateCall(name,args)) fail();
+      const key=JSON.stringify([name,args]);
+      // Separate IDs in one terminal batch can represent two identical awards.
+      // Replaying a previous observation in another step makes no progress.
+      if(seen.has(key)) fail();
+      batch.add(key);
+    }
+    observeBalance=calls.length===2 && calls.some(c=>c.function.name==='load_skill') &&
+      calls.some(c=>c.function.name==='read_balance' && !JSON.parse(c.function.arguments).after);
+    const next=nextGift(),names=calls.map(c=>c.function.name);
+    if(next) {
+      if(!(names.length===1 && names[0]==='ask_clarification') && names.filter(n=>n===next).length!==1) fail();
+    } else if(names.length>1 && names.filter(n=>n==='quote').length===1 &&
+      names.every(n=>n==='quote'||independentDraft(n))) {
+      parallelQuote={calls,pending:new Map()};
+    } else if(!observeBalance && calls.length>1 && names.some(n=>n==='load_skill'||all.get(n).exclusive)) fail();
+    if(synthesizing() && !evidence.size && !summaryRead && !names.length) fail();
+    if(synthesizing() && names.length>1 && names.some(n=>['respond_conversation','ask_clarification'].includes(n))) fail();
+    for(const key of batch) seen.add(key);
+    return Response.json(envelope);
+  }
+  const provider=createDeepSeek({apiKey,baseURL:endpoint.slice(0,-'/chat/completions'.length),fetch:transport});
+  const agent=new ToolLoopAgent({
+    model:provider.chat(model),instructions:SYSTEM,tools,temperature:0,maxRetries:0,maxOutputTokens:1600,
+    providerOptions:{deepseek:{thinking:{type:'disabled'}}},
+    prepareStep:()=>{
+      confirming=Boolean(nextGift());
+      const concluding=evidence.size>0 || summaryRead;
+      active=new Set(concluding?['respond_conversation','ask_clarification']:
+        parallelQuote && confirming?[nextGift(),'ask_clarification']:available());
+      outcomes.clear();
+      if(concluding) {
+        const audience=synthesizing()==='child_message'?childMessage:parentAnswer;
+        return {activeTools:[...active],instructions:[SYSTEM,conclusion,audience].join('\n')};
+      }
+      return {activeTools:[...active]};
+    },
+    stopWhen:[stepCountIs(MAX_STEPS),()=>terminal||failed],
+    onStepFinish:step=>{
+      if(step.content.some(item=>item.type==='tool-error')) failed=true;
+      input.observe?.({tools:step.toolCalls.map(call=>call.toolName),
+        inputTokens:step.usage.inputTokens,outputTokens:step.usage.outputTokens});
+    }
+  });
+  const out=await agent.generate({prompt:modelInput,abortSignal:signal});
+  if(failed || signal.aborted || out.steps.some(step=>step.content.some(item=>item.type==='tool-error'))) fail();
+  const last=out.steps.at(-1);
+  if(!last.toolCalls.length && last.finishReason!=='stop') fail();
+  let completed=last.toolCalls.map(call=>outcomes.get(call.toolCallId));
+  let toolNames=last.toolCalls.map(call=>call.toolName);
+  if(parallelQuote) {
+    if(!confirming) {
+      const quote=completed[toolNames.indexOf('quote')]?.result;
+      if(!quote || quote.kind==='action') fail();
+      return quote;
+    }
+    if(completed.length!==1) fail();
+    if(completed[0]?.result?.kind==='clarify') return completed[0].result;
+    const prepared=completed[0];
+    completed=parallelQuote.calls.map(c=>c.function.name==='quote'?prepared:parallelQuote.pending.get(c.id));
+    toolNames=parallelQuote.calls.map(c=>c.function.name);
+  }
+  const rows=completed.map(outcome=>outcome?.result);
+  if(rows.some(row=>!row)) fail();
+  if(nextGift() && rows.length>1 && rows.some(r=>r.kind!=='action')) fail();
+  const after=completed.flatMap((outcome,i)=>outcome.afterBalance && rows[i].kind==='action'?[i]:[]);
+  if(after.length && !rows.some(row=>row.query?.type==='balance' && row.deferred)) {
+    rows.push(T.executeTool('read_balance',{after},input.state,input.now,input.options));
+  }
+  const result=combine(rows,last.text,toolNames);
+  if(evidence.size && result.scope==='conversation') return T.joinSteps([...evidence.values(),result]);
+  if(!balance) return result;
+  // Keep final-step dependencies relative to the same tool batch.
+  const cards=result.kind==='steps'?result.steps:[result];
+  if(cards.some(card=>card.query?.type==='balance')) return result;
+  return T.joinSteps([...cards,balance]);
+}
+module.exports={runAgent,catalog,common};

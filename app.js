@@ -13,7 +13,7 @@
   function monotonic() { return window.performance && window.performance.now ? window.performance.now() : Date.now(); }
   function farmClock() { return !local && serverTime ? new Date(serverTime + Math.max(0, monotonic() - serverReceived)) : new Date(); }
   var privateConfig = readStore(PRIVATE, null), drafts = readStore(DRAFT, {}), reminderSound = '';
-  var meta = { parent: { configured: null, method: null }, assistant: { mode: 'local', label: '指令演示' } };
+  var meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' } };
   var parentDevice = { enabled: null, loading: false, busy: false, sequence: 0 };
   var homePreferenceKey = 'ttjf-device-home-v1';
   var themeTag = document.querySelector('meta[name="theme-color"]');
@@ -201,7 +201,7 @@
     state = null; revision = 0; parentRevision = -1; connected = false; serverReached = false;
     syncBusy = false; pending = false; retryTx = null; submittedAwards = {}; setupTx = null; privateConfig = null; drafts = {}; awardPhotoDrafts = {}; reminderSound = '';
     familyDay = null; serverTime = 0; serverReceived = 0; assistantSequence++; avatarSequence++; ui = freshUI();
-    meta = { parent: { configured: null, method: null }, assistant: { mode: 'local', label: '指令演示' } };
+    meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' } };
     parentDevice = { enabled: null, loading: false, busy: false, sequence: 0 };
     var notice = document.getElementById('toast'); if (notice) { notice.textContent = ''; notice.className = 'toast'; notice.style.display = 'none'; }
     document.getElementById('app').innerHTML = ''; document.body.className = 'saas-screen';
@@ -1237,19 +1237,24 @@
     if (!patch) return patch;
     if (patch.newCategoryName !== undefined) return Object.assign({}, patch, { categorySource: 'assistant' });
     if (suggestion) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved', suggestedCategoryName: suggestion });
-    if (patch.categoryId === undefined) return patch;
+    if (patch.categoryId === undefined) {
+      if (patch.id) return patch;
+      var preset = patch.itemId && find(state.pointItems, patch.itemId);
+      if (!preset || preset.categoryId === undefined) return Object.assign({}, patch, {categorySource:'none'});
+      patch = Object.assign({}, patch, {categoryId:preset.categoryId});
+    }
     var category = find(M.pointCategories(state), patch.categoryId);
     if (patch.categoryId && (!category || category.archived)) return Object.assign({}, patch, { categoryId: '', categorySource: 'unresolved' });
     return Object.assign({}, patch, { categoryId: category && !category.archived ? category.id : '', categorySource: 'assistant' });
   }
   function applyAssistantFields(f, patch, keys) {
-    var manual = f.data.categorySource === 'manual';
     var behaviorChanged = ['itemId', 'name'].some(function (key) { return patch[key] !== undefined && (patch[key] || '') !== (f.data[key] || ''); });
-    if (!manual && (patch.categorySource || (behaviorChanged && (f.data.categorySource === 'assistant' || f.data.categorySource === 'unresolved')))) {
+    var keepCategory = f.data.categorySource === 'manual' || (!behaviorChanged && patch.categorySource === 'none' && f.data.categorySource);
+    if (!keepCategory && (patch.categorySource || (behaviorChanged && (f.data.categorySource === 'assistant' || f.data.categorySource === 'unresolved')))) {
       choosePointCategory(f, '@auto'); delete f.data.suggestedCategoryName;
     }
     (keys || Object.keys(patch)).forEach(function (key) {
-      if (manual && ['categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName'].indexOf(key) >= 0) return;
+      if (keepCategory && ['categoryId', 'categorySource', 'newCategoryName', 'suggestedCategoryName'].indexOf(key) >= 0) return;
       if (patch[key] !== undefined) f.data[key] = patch[key];
     });
   }
@@ -1408,14 +1413,7 @@
       var selected = find(M.pointCategories(state), p.categoryId);
       if (!selected || selected.archived) return Object.assign({}, result, { summary:(result.summary || p.name || '加分') + ' · 原分类' + (selected ? '已归档' : '已更新') + '，请选择分类' });
     }
-    if (p.categoryId !== undefined || p.newCategoryName !== undefined || result.suggestedCategoryName) return result;
-    var choice = M.pointCategorySuggestion(state, p), suggested = choice.suggestedCategoryName;
-    if (!choice.categoryId && !suggested) return result;
-    var label = suggested ? '建议新建「' + suggested + '」' : pointCategoryName(choice.categoryId);
-    var summary = result.summary && result.summary.replace(/ · 未分类$/, '') + ' · ' + label;
-    var projected = Object.assign({}, result, { categoryName:label, summary:summary, action:Object.assign({}, action, { payload:Object.assign({}, p, { categoryId:choice.categoryId || '' }) }) });
-    if (suggested) projected.suggestedCategoryName = suggested;
-    return projected;
+    return result;
   }
   function assistantCardControls(result) {
     // A card opened over an editor must first merge any fields the parent already chose.
@@ -1981,7 +1979,7 @@
       var pushRow = menuRow('push-toggle', '本机系统通知', push.note, 'clock', { value: push.action, chevron: false });
       device += push.action ? pushRow : pushRow.replace('<button ', '<button disabled ');
     }
-    var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', meta.assistant.formOnly ? '新建常用行为已接入 AI' : assistantLabel('general')]], 'capability-values') + '</details>';
+    var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', assistantLabel()]], 'capability-values') + '</details>';
     return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">家庭与安全</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
   function parentDeviceControl() {
@@ -2007,52 +2005,23 @@
       return '<section class="point-category-group"><h3>' + (archived ? '已归档' : '使用中') + '</h3>' + (items ? '<div class="manage-list">' + items + '</div>' : empty('暂无使用中的分类')) + '</section>';
     }).join('');
   }
-  function assistantLabel(context) {
-    if (meta.assistant.formOnly && context !== 'pointItemCreate') return '指令演示';
-    return meta.assistant.mode === 'connected' ? meta.assistant.label : '指令演示';
+  function assistantLabel() {
+    return meta.assistant.label || 'AI 暂不可用';
   }
-  function rememberAssistantResult(result, context) {
-    if (meta.assistant.formOnly && context !== 'pointItemCreate') return;
-    meta.assistant.mode = result.mode || 'local';
-    meta.assistant.label = result.label || '指令演示';
+  function rememberAssistantResult(result) {
+    if (result.mode && result.label) meta.assistant = {mode:result.mode, label:result.label};
   }
   function contextAI(f, context) {
     if (chat) return '';
     if (!f.aiOpen) return '';
     var creating = context === 'pointItemCreate';
     var placeholder = creating ? ' placeholder="例如：以后自己读书满二十分钟，奖励五分"' : '';
-    return '<section class="context-ai" data-context="' + context + '"><div class="context-ai-heading"><strong>' + icon('spark') + (creating ? '一句话填写' : '指令填写') + '</strong><span>' + esc(assistantLabel(context)) + '</span></div><div class="context-ai-input"><label class="field"><span>' + (creating ? '想鼓励什么行为？' : '指令') + '</span><textarea name="aiText" rows="1" maxlength="1000"' + placeholder + '>' + esc(f.data.aiText || '') + '</textarea></label><div class="context-ai-actions">' + button('listen-context', icon('mic'), 'icon-button', '', recognition ? '停止听写' : '听写') + '<button type="button" data-action="ai-fill" data-id="' + context + '" class="btn outline ai-fill-button" aria-busy="' + !!f.aiBusy + '"' + (f.aiBusy ? ' disabled' : '') + '>' + (f.aiBusy ? '整理中' : creating ? '帮我填好' : '填写') + '</button></div></div><p id="context-ai-status" class="context-ai-status" role="status">' + esc(f.aiStatus || '') + '</p><p id="voice-status" class="context-voice-status" aria-live="polite"></p></section>';
+    return '<section class="context-ai" data-context="' + context + '"><div class="context-ai-heading"><strong>' + icon('spark') + (creating ? '一句话填写' : '指令填写') + '</strong><span>' + esc(assistantLabel()) + '</span></div><div class="context-ai-input"><label class="field"><span>' + (creating ? '想鼓励什么行为？' : '指令') + '</span><textarea name="aiText" rows="1" maxlength="1000"' + placeholder + '>' + esc(f.data.aiText || '') + '</textarea></label><div class="context-ai-actions">' + button('listen-context', icon('mic'), 'icon-button', '', recognition ? '停止听写' : '听写') + '<button type="button" data-action="ai-fill" data-id="' + context + '" class="btn outline ai-fill-button" aria-busy="' + !!f.aiBusy + '"' + (f.aiBusy ? ' disabled' : '') + '>' + (f.aiBusy ? '整理中' : creating ? '帮我填好' : '填写') + '</button></div></div><p id="context-ai-status" class="context-ai-status" role="status">' + esc(f.aiStatus || '') + '</p><p id="voice-status" class="context-voice-status" aria-live="polite"></p></section>';
   }
   function invalidateAssistant(f) { if (!f) return; if (f.aiBusy) f.aiStatus = '已暂停'; f.aiRequest = null; f.voiceRequest = null; f.aiBusy = false; if (f.kind === 'voice') ui.assistantBusy = false; }
   function assistantMessage(result) {
-    var text = String(result && (result.answer || result.question) || ''), match, reward;
-    if (result && result.kind === 'answer') {
-      if ((match = text.match(/^现在可用 (\d+) 分，累计获得 (\d+) 分。$/))) return '可用积分 ' + match[1] + '\n累计获得 ' + match[2];
-      if ((match = text.match(/^兑换“([\s\S]*)”需要 (\d+) 分，还差 (\d+) 分。$/))) return match[1] + '\n所需积分 ' + match[2] + '\n还差 ' + match[3] + ' 分';
-      if ((match = text.match(/^积分已经够换“([\s\S]*)”了。([\s\S]*)$/))) { var named = state.rewards.filter(function (r) { return r.name === match[1]; }); reward = named.length === 1 ? named[0] : null; return match[1] + (reward ? '\n所需积分 ' + reward.points : '') + '\n积分充足 · ' + (/^可以先提出/.test(match[2]) ? '可申请' : errorText(match[2])); }
-      if (text.indexOf('现在可以申请兑换：') === 0) return '可兑换\n' + text.slice(9).replace(/。$/, '');
-      if (text.indexOf('现在没有符合积分和日期条件的礼品') === 0) return '可兑换礼品 0';
-      if ((match = text.match(/^(\d{4}-\d{2}-\d{2}) 没有未完成的事项。$/))) return match[1] + '\n待办 0';
-      if (/^\d{4}-\d{2}-\d{2}：/.test(text)) return text.replace('：', '\n').replace(/。$/, '');
-      return '查询结果不可用';
-    }
-    if (/^(?:可以说|可以帮你|说一句)/.test(text)) return '指令未识别';
-    if (/^正在编辑“[\s\S]*”，请核对要修改的常用项[。]?$|^候选目标与当前编辑项不同/.test(text)) return '目标不匹配';
-    if (/^AI\s+暂时没能完成整理/.test(text)) return 'AI 暂不可用';
-    if (/^这项操作请使用页面上的对应按钮/.test(text)) return '指令不适用';
-    if (/^(?:一次说一件事就好|请输入不超过)[\s\S]*1200\s*字/.test(text)) return errorText(text);
-    if (/^一次先(?:管理|记录|处理)/.test(text)) return '指令包含多项';
-    if (/太长[。.!！]?$/.test(text)) return errorText(text);
-    var questions = [
-      [/验证|密码|PIN/, '家长验证不可代答'], [/多个分值|多少分|多少积分/, '分值是多少？'], [/正整数/, '分值 · 正整数'], [/^这次具体做了什么[？?]|^(?:这次)?加分的?(?:具体)?原因是什么[？?]/, '具体原因是什么？'],
-      [/哪一个常用|哪个常用|常用.*名字|加分项叫什么/, '常用项名称？'], [/名称、分值、预设原因/, '修改哪一项？'], [/哪个礼品|礼品.*名字/, '礼品名称？'], [/哪条提醒|哪一条提醒|处理哪条|要改哪/, '提醒名称？'],
-      [/哪一天|几点|时间没有听清/, /时间|几点/.test(text) ? '提醒时间？' : '提醒日期？'], [/提醒做什么/, '提醒事项？'], [/(?:事项|提醒|礼品|奖励|加分项|常用项).*不存在|没有找到.*(?:事项|提醒|礼品|奖励|加分项|常用项)/, '对象未找到'], [/另一个|不同|核对要修改/, '目标不匹配'],
-      [/当前场景|管理常用|这里管理|当前加分|对应按钮|操作请使用/, '指令不适用'], [/没有理解|更具体|哪一项信息/, '指令未识别']
-    ];
-    for (var i = 0; i < questions.length; i++) if (questions[i][0].test(text)) return questions[i][1];
-    var problem = errorText(text); return problem === '操作未完成' || problem === '连接未完成' ? '指令待补全' : problem;
+    return String(result && (result.answer || result.question) || '请补充指令');
   }
-  function assistantState() { var safe = clone(state); delete safe.childAvatar; return safe; }
   function updateAIStatus(f, message) {
     f.aiStatus = message; if (ui.form !== f || ui.auth) return;
     var status = document.getElementById('context-ai-status'), fill = document.querySelector('[data-action="ai-fill"]');
@@ -2062,7 +2031,7 @@
   function fillNewPointItem(f, patch, missing) {
     if (!patch || patch.id) { updateAIStatus(f, '目标不匹配'); return; }
     var changed = ['name', 'points', 'reason', 'enabled', 'categoryId'].filter(function (key) { return patch[key] !== undefined; });
-    applyAssistantFields(f, assistantCategoryPatch(patch), changed.concat('categorySource'));
+    applyAssistantFields(f, assistantCategoryPatch(patch), changed.concat('categorySource', 'categoryId'));
     if (patch.points !== undefined) f.data.templatePointsChosen = true;
     // The initial five is a manual-entry default. An incomplete instruction
     // should ask for a score unless the parent has already supplied one.
@@ -2090,7 +2059,7 @@
       if ((f.editVersion || 0) !== editVersion || (f.data.aiText || '').trim() !== text) { updateAIStatus(f, '已保留手动输入'); return; }
       if (status !== 200 || !result) { updateAIStatus(f, errorText(result || {})); return; }
       if (result.result) result = result.result;
-      rememberAssistantResult(result, context);
+      rememberAssistantResult(result);
       if (context === 'pointItemCreate' && result.kind === 'form' && result.form === 'pointItem') {
         fillNewPointItem(f, result.fields, result.missing); return;
       }
@@ -2118,7 +2087,7 @@
       updateAIStatus(f, '指令不适用');
     }
     if (!local) request('POST', '/api/assistant', { text: text, context: options.context, targetId: options.targetId }, receive);
-    else { try { receive(200, window.FamilyAssistant.interpret(text, assistantState(), new Date(), options)); } catch (e) { receive(400, { error: e.message }); } }
+    else receive(503, {code:'ASSISTANT_UNAVAILABLE'});
   }
   function profileBody(f) {
     var d = f.data;
@@ -2323,7 +2292,7 @@
     } else if (f.kind === 'assistantReview') {
       title = d.title; submit = '确认办理'; body = assistantReviewBody(d.command);
     } else if (f.kind === 'voice') {
-      title = '指令'; sub = assistantLabel('general'); submit = ui.assistantBusy ? '整理中' : '发送';
+      title = '指令'; sub = assistantLabel(); submit = ui.assistantBusy ? '整理中' : '发送';
       body = '<div class="voice-box">' + button('listen', icon('mic') + (recognition ? '停止听写' : '听写'), 'btn voice-start') + '<p id="voice-status">' + (recognition ? '听写中' : '') + '</p></div>' + area('指令内容', 'speech', d.speech || '', 'required maxlength="1000"') + (d.answer ? '<div class="assistant-answer" role="status">' + esc(d.answer) + '</div>' : '');
     }
     var isEditor = ['points', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'awardCategory', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
@@ -2626,14 +2595,14 @@
       if (status !== 200 || !result) { render(false); showError(errorText(result || {})); return; }
       if ((f.data.speech || '').trim() !== text) { render(false); showError('指令已修改'); return; }
       if (result.result) result = result.result;
-      rememberAssistantResult(result, 'general');
+      rememberAssistantResult(result);
       if (result.kind !== 'action' || !result.action) { f.data.answer = assistantMessage(result); render(false); return; }
       var editor = assistantEditor(result);
       if (!editor) { f.data.answer = '指令不适用'; render(false); return; }
       openForm(editor.kind, editor.data, false);
     }
     if (!local) { request('POST', '/api/assistant', { text: text, context: 'general' }, receive); }
-    else { try { if (!window.FamilyAssistant) throw new Error('指令服务不可用'); receive(200, window.FamilyAssistant.interpret(text, assistantState(), new Date(), { context: 'general' })); } catch (e) { receive(400, { error: e.message }); } }
+    else receive(503, {code:'ASSISTANT_UNAVAILABLE'});
   }
   function stopRecognition() { if (recognition) { var previous = recognition; recognition = null; try { previous.abort(); } catch (e) {} } }
   function listen(targetName) {
@@ -2977,12 +2946,6 @@
     request:request, applyResult:applyAssistantCard, presentDraft:presentAssistantDraft, cardControls:assistantCardControls, canOpen:assistantAvailable, context:assistantContext, onCleared:clearAssistantEditors,
     openCalendarDate:openReminderDate,
     scope:scopeToken,
-    speechHints:function () {
-      if (!state) return [];
-      return [state.childName].concat(state.pointItems.concat(state.rewards).filter(function (item) {
-        return item.enabled && !item.deleted;
-      }).map(function (item) { return item.name; })).filter(Boolean);
-    },
     contextLabel:function () {
       var heading = document.getElementById('sheet-title');
       return ui.form && heading ? heading.textContent : ui.view === 'reminders' ? '提醒 · ' + selectedReminderDate() : '';

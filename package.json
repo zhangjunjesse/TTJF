@@ -10,7 +10,7 @@
     "db:init": "node tools/saas-local.cjs init",
     "saas:data": "node --env-file-if-exists=.env.saas.local tools/saas-data.cjs",
     "build:farm": "node tools/build-farm-scene.mjs",
-    "test": "node --test test/model.test.cjs test/server.test.cjs test/assistant.test.cjs test/assistant-chat.test.cjs test/assistant-eval.test.cjs test/assistant-intent-tools.test.cjs test/pet.test.cjs test/farm-model.test.cjs test/farm-server.test.cjs test/farm-ui.test.cjs test/farm-ui-effects.test.cjs test/companion-interactions.test.cjs test/farm-scene-interaction.test.cjs test/v15-client.test.cjs test/saas-model.test.cjs test/saas-calendar.test.cjs test/saas-client.test.cjs test/world-ui.test.cjs test/home-points.test.cjs test/push-client.test.cjs && node test/assistant-panel-browser.cjs footer",
+    "test": "node --test test/agent-*.test.cjs test/model.test.cjs test/server.test.cjs test/assistant.test.cjs test/assistant-chat.test.cjs test/assistant-calendar-model.test.cjs test/assistant-gift-model.test.cjs test/assistant-award-model.test.cjs test/assistant-eval.test.cjs test/assistant-intent-tools.test.cjs test/pet.test.cjs test/farm-model.test.cjs test/farm-server.test.cjs test/farm-ui.test.cjs test/farm-ui-effects.test.cjs test/companion-interactions.test.cjs test/farm-scene-interaction.test.cjs test/v15-client.test.cjs test/saas-model.test.cjs test/saas-calendar.test.cjs test/saas-client.test.cjs test/world-ui.test.cjs test/home-points.test.cjs test/push-client.test.cjs && node test/assistant-panel-browser.cjs footer",
     "test:saas": "node --test --test-concurrency=1 test/sqlite-store.test.cjs test/saas-startup.test.cjs test/saas-initial-account.test.cjs test/saas-auth.test.cjs test/saas-store.test.cjs test/saas-server.test.cjs test/saas-parent-device.test.cjs test/saas-data.test.cjs test/saas-db.test.cjs test/saas-lifecycle.test.cjs test/saas-maintenance.test.cjs test/saas-action-audit.test.cjs test/saas-award-photos.test.cjs test/saas-photo-release.test.cjs test/saas-package.test.cjs test/saas-assistant-chat.test.cjs test/volc-asr.test.cjs test/saas-asr-gateway.test.cjs test/voice-input.test.cjs test/push-subscriptions.test.cjs test/reminder-push.test.cjs test/web-push-flow.test.cjs",
     "test:web-push:browser": "node test/web-push-browser.cjs",
     "test:browser": "node test/saas-browser.cjs",
@@ -25,7 +25,7 @@
     "test:farm-context:browser": "node test/farm-context-browser.cjs",
     "eval:assistant": "node --env-file-if-exists=.env.saas.local tools/eval-assistant-intent.cjs",
     "test:assistant:flow": "node test/assistant-flow-browser.cjs",
-    "test:assistant:redemption": "node --test test/assistant-chat.test.cjs test/saas-assistant-chat.test.cjs",
+    "test:assistant:redemption": "node --test test/assistant-chat.test.cjs test/assistant-gift-model.test.cjs test/saas-assistant-chat.test.cjs",
     "test:assistant:calendar:live": "node test/calendar-assistant-live.cjs",
     "test:assistant:panel": "node test/assistant-panel-browser.cjs",
     "test:home:award": "node test/home-award-browser.cjs",
@@ -57,8 +57,11 @@
     "three": "0.160.1"
   },
   "dependencies": {
+    "@ai-sdk/deepseek": "3.0.94",
+    "ai": "7.1.0",
     "nodemailer": "10.6.0",
     "web-push": "4.0.0",
-    "ws": "8.23.0"
+    "ws": "8.23.0",
+    "zod": "4.6.7"
   }
 }

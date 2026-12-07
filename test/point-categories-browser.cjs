@@ -14,6 +14,7 @@ const compoundInstruction = scenario === 'live-guarded' ? '用阅读模板给孩
   scenario === 'live-chinese' ? '按阅读模板加一百二十分，这次归为运动，然后查看余额' :
   '按阅读模板加' + (scenario === 'live-amount' ? livePoints : '') + '分，这次归为运动，然后查看余额';
 
+let currentInstruction=compoundInstruction;
 function liveService() {
   const settings = require('node:util').parseEnv(require('node:fs').readFileSync(process.argv[2] || '.env.saas.local','utf8'));
   assert.ok(settings.AI_API_KEY && settings.AI_BASE_URL && settings.AI_MODEL && settings.AI_CHAT_ENABLED === '1','Live model configuration is required');
@@ -21,15 +22,34 @@ function liveService() {
   return createAssistantService({apiKey:settings.AI_API_KEY,baseUrl:settings.AI_BASE_URL,model:settings.AI_MODEL,
     chatEnabled:true,formOnly:false,fetch:async (url,request) => {
       const body = JSON.parse(request.body);
-      assert.equal(JSON.parse(body.messages.at(-1).content).instruction, compoundInstruction);
+      assert.equal(JSON.parse(body.messages.find(m=>m.role==="user").content).instruction, currentInstruction);
       const response = await fetch(url,request);
       Q.report.providerStatus.push(response.status);
       if (response.ok) {
         const message=(await response.clone().json()).choices[0].message;
-        Q.report.providerTools=(message.tool_calls || []).map(call=>call.function.name);
+        (Q.report.providerTools??=[]).push((message.tool_calls || []).map(call=>({name:call.function.name,arguments:call.function.arguments})));
       }
       return response;
     }});
+}
+
+function offlineService() {
+  const reading = ['draft_award', {name:'读书',points:3,categoryId:'study'}];
+  const template = ['draft_award', {itemId:'item-reading-template',points:3,categoryId:'study'}];
+  const stars = ['draft_award', {name:'观星',points:2,categoryId:''}];
+  const turns = {
+    assistant: [reading, ['read_category_trends', {period:'last7',categoryId:'habits'}]],
+    'assistant-replace': [reading, stars, template, stars, template, stars]
+  }[scenario];
+  if (!turns) return createAssistantService({apiKey:''});
+  return require('./assistant-fixture.cjs').createAssistantService({
+    apiKey:'test-only', chatEnabled:true, fetch:async () => {
+      const [name,args] = turns.shift();
+      return Response.json({choices:[{message:{tool_calls:[
+        {type:'function',function:{name,arguments:JSON.stringify(args)}}
+      ]}}]});
+    }
+  });
 }
 
 async function stored() {
@@ -43,7 +63,7 @@ async function fixtureAction(input) {
 async function setup() {
   Q.phase('point-category-' + scenario);
   Q.report.command = 'POINT_CATEGORY_CASE=' + scenario + ' node test/point-categories-browser.cjs';
-  env = await Q.initialize({assistantService:scenario.startsWith('live-') ? liveService() : createAssistantService({apiKey:''})});
+  env = await Q.initialize({assistantService:scenario.startsWith('live-') ? liveService() : offlineService()});
   const earlier = Date.parse('2026-11-20T03:00:00Z');
   env.clock(scenario === 'history' ? earlier : now);
   page = await env.newPage({width:390, height:844, controlledClock:true});
@@ -188,8 +208,8 @@ async function assistantReplacement() {
       const rows = (await stored()).points, row = rows.at(-1);
       assert.ok(!row.itemId, 'new behavior must detach the template');
       assert.deepEqual({editor, review, name:row.name, points:row.points, category:row.categoryId, count:rows.length},
-        {editor:manual ? '运动' : '未分类（暂无建议）', review:manual ? '运动' : '未分类（暂无建议）',
-         name:'观星', points:2, category:manual ? 'exercise' : undefined, count:before + 1});
+        {editor:manual ? '运动' : '未分类', review:manual ? '运动' : '未分类',
+         name:'观星', points:2, category:manual ? 'exercise' : '', count:before + 1});
       await click(page, 'button[data-assistant-action="close"]');
     });
   }
@@ -204,6 +224,8 @@ async function liveCompound() {
     await click(page, action('assistant-open'));
     if (scenario === 'live-chinese') {
       for (const text of ['按阅读模板加一百二分，这次归为运动','按阅读模板加一两分，这次归为运动，然后查看余额']) {
+        currentInstruction=text;
+        const start=Q.report.providerStatus.length;
         await B.fill(page,'#assistant-chat-input',text);
         const [reply] = await Promise.all([
           page.waitForResponse(r => r.request().method()==='POST' && new URL(r.url()).pathname==='/api/assistant/chat/turn'),
@@ -212,19 +234,27 @@ async function liveCompound() {
         const body = await reply.json(), result = body.messages.at(-1).result;
         assert.equal(reply.status(),200);
         assert.ok(!body.draft);
-        assert.ok((result.steps || [result]).some(step => step.kind==='clarify'));
-        assert.equal(result.source,'local');
+        const rows=result.steps || [result];
+        assert.ok(rows.every(step=>!step.action && step.kind!=='form'));
+        const question=rows.map(step=>step.kind==='clarify'?step.question:
+          step.scope==='conversation'?step.answer:'').join('');
+        assert.match(question,/分/);
+        assert.match(question,/[？?]|请.*(?:确认|核对|明确)/);
+        (Q.report.amountQuestions??=[]).push(question);
+        assert.equal(result.source,'model');
+        assert.ok(Q.report.providerStatus.length>start && Q.report.providerStatus.slice(start).every(code=>code===200));
         assert.deepEqual((await stored()).points,before.points);
       }
-      assert.deepEqual(Q.report.providerStatus,[]);
+      currentInstruction=compoundInstruction;
     }
+    const start=Q.report.providerStatus.length;
     await B.fill(page, '#assistant-chat-input',compoundInstruction);
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/assistant/chat/turn'),
       click(page,'#assistant-chat-send')
     ]);
     assert.equal(response.status(),200);
-    assert.deepEqual(Q.report.providerStatus,[200]);
+    assert.ok(Q.report.providerStatus.length>start && Q.report.providerStatus.slice(start).every(code=>code===200));
     const {draft} = await response.json();
     assert.equal(draft.result.source,'model');
     const steps = draft.result.steps;

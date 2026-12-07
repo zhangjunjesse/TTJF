@@ -383,18 +383,12 @@
     });
   }
 
-  function speechHints() {
-    var hints;
-    try { hints = typeof config.speechHints === 'function' ? config.speechHints() : config.speechHints; } catch (e) { hints = []; }
-    return Array.isArray(hints) ? hints.filter(function (hint) { return typeof hint === 'string' && trim(hint); }) : [];
-  }
   function speechAvailable() {
     if (root.__TTJF_VOLC_ASR__) return !!root.FamilyVolcVoice && root.FamilyVolcVoice.isSupported();
     return !!SPEECH && !!root.FamilyAssistant && typeof root.FamilyAssistant.configureSpeech === 'function' && typeof root.FamilyAssistant.speechTranscript === 'function';
   }
-  function createRecognizer(hints, onTranscript) {
+  function createRecognizer(onTranscript) {
     if (root.__TTJF_VOLC_ASR__) {
-      // Family records are local matching hints. The cloud vocabulary is set on the server.
       return root.FamilyVolcVoice.create({ request: config.request,
         onPartialText: function (words) { onTranscript({ finalText: '', interimText: words }); },
         onFinalText: function (words) { onTranscript({ finalText: words, interimText: '' }); }
@@ -402,7 +396,7 @@
     }
     var recognition = new SPEECH();
     root.FamilyAssistant.configureSpeech(recognition);
-    recognition.onresult = function (event) { onTranscript(root.FamilyAssistant.speechTranscript(event.results, hints)); };
+    recognition.onresult = function (event) { onTranscript(root.FamilyAssistant.speechTranscript(event.results)); };
     return recognition;
   }
   function captureStartEvent(recognition) {
@@ -511,10 +505,10 @@
     if (!current() || !speechAvailable() || holdBusy() || confirming || uncertainTurn() || holding || target.disabled) return false;
     press = press || {};
     stopVoice();
-    var recognition, session = { token: ++voiceEpoch, scope: scope, generation: generation, base: text, hints: speechHints(), target: target,
+    var recognition, session = { token: ++voiceEpoch, scope: scope, generation: generation, base: text, target: target,
       pointerId: keyboard ? null : event.pointerId, startX: press.startX == null ? event.clientX : press.startX, key: keyboard ? event.key : '', rect: press.rect || target.getBoundingClientRect(), started: Date.now(), held: true, released: false,
       captureAt: null, slowStart: false, cancel: false, review: false, finalText: '', interimText: '', uncertain: false, truncated: false, failed: false, ended: false, naturalEnd: false, failure: '', timer: 0, limit: 0 };
-    try { recognition = createRecognizer(session.hints, received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return false; }
+    try { recognition = createRecognizer(received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return false; }
     holding = session; session.recognition = recognition; voice = recognition; listening = false; voiceNote = ''; holdClickUntil = Date.now() + 700;
     if (target === input) { composerClick = { pointerId: event.pointerId }; focus(box); }
     var touch = event.pointerType === 'touch';
@@ -619,8 +613,8 @@
   function startVoice() {
     if (!current() || !speechAvailable() || confirming || holding) return;
     if (voice) { voice[captureStartEvent(voice)] = null; listening = false; voiceNote = '正在整理听写…'; try { voice.stop(); } catch (e) { stopVoice(); voiceNote = '听写已中断，请重新录音。'; } updateControls(); return; }
-    var recognition, token = ++voiceEpoch, base = text, voiceScope = scope, heard = false, atLimit = false, hints = speechHints();
-    try { recognition = createRecognizer(hints, received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return; }
+    var recognition, token = ++voiceEpoch, base = text, voiceScope = scope, heard = false, atLimit = false;
+    try { recognition = createRecognizer(received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return; }
     voice = recognition; listening = false; voiceNote = '正在准备麦克风…'; editing = true;
     function valid() { return voice === recognition && token === voiceEpoch && voiceScope === scopeKey() && current(); }
     var captureEvent = captureStartEvent(recognition);

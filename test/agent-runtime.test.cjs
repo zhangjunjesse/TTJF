@@ -1,0 +1,198 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createAssistantService}=require('../assistant-service.cjs');
+const M=require('../model.js');
+const now=new Date('2026-12-04T04:00:00Z');
+const load=(...skills)=>['load_skill',{skills}];
+function replay(...steps) {
+  const requests=[];
+  const service=createAssistantService({chatEnabled:true,apiKey:'replay-key',baseUrl:'https://fixture.test/v1',
+    fetch:async(url,options)=>{
+      const payload=JSON.parse(options.body);
+      requests.push(payload);
+      assert.equal(payload.model,'deepseek-flash');
+      assert.equal(options.redirect,'error');
+      const step=steps.shift();
+      if(!step) throw Error('unexpected provider call');
+      const tool_calls=step.map(([name,args],i)=>({type:'function',id:'call-'+requests.length+'-'+i,
+        function:{name,arguments:JSON.stringify(args)}}));
+      return Response.json({id:'step',model:payload.model,created:1,object:'chat.completion',
+        choices:[{index:0,finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls}}]});
+    }});
+  return {service,requests};
+}
+const names=request=>request.tools.map(t=>t.function.name);
+const analysis=['load_skill',{skills:['analysis'],synthesis:'child_message'}];
+test('the parent explanation and child message are distinct read-only deliverables',async()=>{
+  const state=records(2,17);
+  for(const synthesis of ['parent','child_message']) {
+    const message=synthesis==='parent'?'运动记录了17分，下周可以试试一起散步。':'我看到你今天的运动记录了！';
+    const {service}=replay([['load_skill',{skills:['analysis'],synthesis}]],[trends],[['respond_conversation',{message}]]);
+    const result=await service.chat('根据记录'+(synthesis==='parent'?'给建议':'写鼓励话'),state,now);
+    assert.equal(result.steps[1].answer,message);
+    assert.ok(result.steps.every(row=>row.kind==='answer'));
+  }
+});
+const trends=['read_category_trends',{days:7,categoryIds:['study','exercise']}];
+test('a report-based conclusion requires evidence and cannot invent a report before reading',async()=>{
+  const {service}=replay([analysis],[['respond_conversation',{message:'运动拿了 100 分。'}]]);
+  await assert.rejects(service.chat('用记录解释一下',M.createSeed(now),now),/ASSISTANT_UNAVAILABLE/);
+});
+test('a failed quote never publishes its companion draft or charges the family',async()=>{
+  const state=records(7,4),before=structuredClone(state);
+  const {service}=replay([load('gifts','calendar')],[
+    ['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}],
+    ['quote',{name:'找不到的礼品',quantity:2,purpose:'request_if_eligible'}]]);
+  const result=await service.chat('够换才申请和提醒',state,now);
+  assert.equal(result.kind,'clarify');
+  assert.deepEqual(state,before);
+});
+function records(learn,move) {
+  const state=M.createSeed(now);
+  state.points=[['study',learn],['exercise',move]].filter(([,points])=>points).map(([categoryId,points])=>
+    ({id:categoryId,categoryId,points,name:'PRIVATE_ACTIVITY',reason:'PRIVATE_NOTE',at:now.toISOString()}));
+  state.redemptions=[];
+  return state;
+}
+test('analysis returns authoritative totals and a child-facing response, including on changed and empty ledgers',async()=>{
+  for(const [a,b] of [[14,9],[2,17],[0,0]]) {
+    const state=records(a,b),before=structuredClone(state);
+    const message=a+b?'你坚持做到了，给自己一个拥抱！':'还没有记录，可以一起选一件小事开始。';
+    const {service,requests}=replay([analysis],[trends,['inspect_point_summary',{days:7}]],[['respond_conversation',{message}]]);
+    const result=await service.chat('统计学习、运动，再给孩子写一句鼓励。',state,now);
+    assert.deepEqual(result.steps.map(s=>s.query?.type??s.scope),['category_trends','conversation']);
+    const facts=JSON.parse(requests.at(-1).messages.filter(m=>m.role==='tool').at(-2).content);
+    assert.deepEqual(names(requests.at(-1)).sort(),['ask_clarification','respond_conversation']);
+    assert.equal(facts.rows.reduce((n,row)=>n+row.points,0),a+b);
+    assert.deepEqual(facts.rows,result.steps[0].data.rows);
+    assert.equal(result.steps[1].answer,message);
+    assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_ACTIVITY|PRIVATE_NOTE/);
+    assert.deepEqual(state,before);
+  }
+});
+test('ledger synthesis sends aggregates only and cannot escalate to a write or publish incomplete analysis',async()=>{
+  const state=records(7,4),before=structuredClone(state);
+  const ledger=['read_ledger',{days:7}];
+  const {service,requests}=replay([analysis],[ledger],[['respond_conversation',{message:'本周获得 11 分，继续保持。'}]]);
+  const response=await service.chat('用这周流水写一句鼓励',state,now);
+  assert.equal(response.steps[0].data.earned,11);
+  assert.equal(JSON.parse(requests.at(-1).messages.at(-1).content).earned,11);
+  assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_ACTIVITY|PRIVATE_NOTE/);
+  for(const end of [[],[[['load_skill',{skills:['points']}]]],[[['draft_award',{name:'阅读',points:2,amountSource:'explicit'}]]]]) {
+    const attempt=replay([analysis],[ledger],...end);
+    await assert.rejects(attempt.service.chat('只要分析',state,now),/ASSISTANT_UNAVAILABLE/);
+    assert.ok(!names(attempt.requests.at(-1)).includes('draft_award'));
+  }
+  assert.deepEqual(state,before);
+});
+test('a verified gift can share a batch with an independent reminder and retain its own balance dependency',async()=>{
+  const state=records(14,9);
+  state.settings.preferredReward='ball';
+  state.rewards=[{id:'ball',name:'足球',points:8,enabled:true,category:'daily',icon:'pencil'}];
+  const quote=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+  const reminder=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
+  const prepare=['prepare_request',{afterBalance:true}];
+  for(const batch of [[reminder,prepare],[prepare,reminder]]) {
+    const {service}=replay([load('calendar','gifts')],[quote],batch);
+    const result=await service.chat('申请两个足球后查余额，明天三点提醒我取。',state,now);
+    assert.deepEqual(result.steps[2].after,[batch.indexOf(prepare)]);
+    assert.equal(result.steps[2].data,undefined);
+    assert.equal(result.steps[batch.indexOf(reminder)].action.type,'task.save');
+  }
+  for(const batch of [[prepare,prepare],[prepare,quote],[reminder],[prepare,['draft_reminder',{...reminder[1],time:'25:00'}]]]) {
+    const {service}=replay([load('calendar','gifts')],[quote],batch);
+    await assert.rejects(service.chat('申请并提醒',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+});
+test('skill discovery alongside a read keeps the read and completes the calendar request',async()=>{
+  const state=M.createSeed(now),before=structuredClone(state);
+  const {service,requests}=replay([load('calendar'),['read_balance',{}]],
+    [['draft_reminder',{title:'给阅读加五分',date:'2026-12-05',time:'15:00'}]]);
+  const result=await service.chat('提醒我给阅读加五分，顺便查余额',state,now);
+  assert.equal(requests.length,2);
+  assert.ok(!names(requests[0]).includes('draft_reminder'));
+  assert.ok(names(requests[1]).includes('draft_reminder'));
+  assert.ok(!names(requests[1]).includes('draft_award'));
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).available,M.totals(state).available);
+  assert.deepEqual(result.steps.map(s=>s.action?.type??s.query.type),['task.save','balance']);
+  assert.equal(result.steps[1].data.available,M.totals(state).available);
+  assert.deepEqual(state,before);
+});
+test('template lookup returns only scoped data and saving remains a human decision',async()=>{
+  const state=M.createSeed(now);
+  state.pointItems=[{id:'a',name:'阅读',points:4,reason:'PRIVATE_REASON',enabled:true}];
+  const {service,requests}=replay([load('points')],[['inspect_point_rules',{name:'阅读'}]],
+    [['draft_award',{amountSource:'explicit',itemId:'a',points:4}],['read_balance',{after:[0]}]]);
+  const result=await service.chat('按阅读模板加分后查余额',state,now);
+  assert.equal(requests.length,3);
+  assert.equal(JSON.parse(requests[2].messages.at(-1).content).rows[0].id,'a');
+  assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_REASON/);
+  assert.equal(result.steps[0].action.payload.itemId,'a');
+  assert.equal(result.steps[1].deferred,true);
+  assert.equal(result.steps[1].data,undefined);
+});
+test('unknown, premature, unscoped, repeated and partial responses leave no fallback draft',async()=>{
+  const state=M.createSeed(now),before=structuredClone(state);
+  for(const steps of [
+    [[['draft_award',{name:'阅读',points:5}]]],
+    [[load('calendar')],[['draft_award',{name:'阅读',points:5}]]],
+    [[load('gifts')],[['prepare_direct',{}]]],
+    [[load('points')],[['inspect_point_rules',{}]],[['inspect_point_rules',{}]]],
+    [[load('points')],[['draft_award',{name:'阅读',points:5}],['read_balance',{grant:'invalid'}]]],
+    [[load('points')],[['inspect_point_rules',{}]]]
+  ]){
+    const {service,requests}=replay(...steps);
+    await assert.rejects(service.chat('阅读加五分',state,now),/ASSISTANT_UNAVAILABLE/);
+    assert.ok(requests.length>=steps.length);
+    assert.deepEqual(state,before);
+  }
+});
+test('form boundary excludes prior conversation, drafts and existing entity IDs across steps',async()=>{
+  const state=M.createSeed(now);
+  const {service,requests}=replay([load('points')],[['draft_rule',{name:'散步',points:3}]]);
+  const out=await service.chat('散步三分',state,now,{context:{view:'points',form:'pointItem',targetId:''},
+    messages:[{role:'user',text:'PRIVATE_PREVIOUS'}],draft:{kind:'clarify',question:'PRIVATE_DRAFT'}});
+  assert.equal(out.action.type,'pointItem.save');
+  assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_PREVIOUS|PRIVATE_DRAFT/);
+  assert.equal(names(requests[1]).includes('inspect_point_rules'),false);
+  assert.equal(requests[1].tools.find(t=>t.function.name==='draft_rule').function.parameters.properties.id,undefined);
+});
+test('a lookup for a move cannot turn into cancellation or a different time on the next step',async()=>{
+  const state=M.createSeed(now);
+  state.tasks=[{id:'meeting',title:'家长会',date:'2026-12-05',time:'10:00',type:'task'}];
+  const alternate=replay([load('calendar')],[['find_calendar_tasks',{title:'家长会',operation:'move',time:'15:00'}]],
+    [['draft_calendar_change',{operation:'cancel',title:'家长会'}]]);
+  await assert.rejects(alternate.service.chat('改到三点',state,now),/ASSISTANT_UNAVAILABLE/);
+  assert.ok(!names(alternate.requests.at(-1)).includes('draft_calendar_change'));
+  for(const change of [{operation:'cancel'},{operation:'move',time:'17:00'}]){
+    const {service}=replay([load('calendar')],[['find_calendar_tasks',{title:'家长会',operation:'move',time:'15:00'}]],
+      [['draft_calendar_item',{taskId:'meeting',...change}]]);
+    assert.equal((await service.chat('改到三点',state,now)).kind,'clarify');
+  }
+});
+test('an estimate or a value inconsistent with a template never becomes a ledger candidate',async()=>{
+  const state=M.createSeed(now);
+  for(const args of [{amountSource:'uncertain',name:'阅读',points:2},
+    {amountSource:'template',itemId:state.pointItems[0].id,points:999}]) {
+    const {service}=replay([load('points')],[['draft_award',args]]);
+    const result=await service.chat('按阅读模板加一两分',state,now);
+    assert.equal(result.kind,'clarify');
+    assert.equal(result.action,undefined);
+  }
+});
+test('award and redemption share the deferred balance behavior even for a single tool call',async()=>{
+  const state=M.createSeed(now);
+  const {service}=replay([load('points')],[['draft_award',{name:'阅读',amountSource:'explicit',points:120,afterBalance:true}]]);
+  const result=await service.chat('阅读加一百二十分后查余额',state,now);
+  assert.deepEqual(result.steps[0].action.payload,{name:'阅读',points:120});
+  assert.deepEqual(result.steps[1].after,[0]);
+  assert.equal(result.steps[1].deferred,true);
+  assert.equal(result.steps[1].data,undefined);
+});
+test('a different configured model cannot send a request',async()=>{
+  let calls=0;
+  const service=createAssistantService({chatEnabled:true,model:'other',apiKey:'unused',fetch:async()=>{calls++;}});
+  await assert.rejects(service.chat('查余额',M.createSeed(now),now),/ASSISTANT_UNAVAILABLE/);
+  assert.equal(calls,0);
+});
