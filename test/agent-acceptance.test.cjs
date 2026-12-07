@@ -15,7 +15,7 @@ const balance = state => M.totals(state).available;
 // One explicitly allowed case per process. No environment variable can enable network access.
 const live = process.argv[2]==='--live' ? process.argv[3] : undefined;
 const supported = ['history-range','history-categories','history-fresh','advice-only',
-  'calendar-disambiguation','duplicate-name','quote-request-approve'];
+  'calendar-disambiguation','duplicate-name','quote-request-approve','renamed-gift-request'];
 if (process.argv.includes('--live') && (!supported.includes(live) || process.argv.length!==4)) {
   throw Error('Choose exactly one live case: '+supported.join(', '));
 }
@@ -208,6 +208,25 @@ test('approval-price',async t=>{
   const state = await a.commit(await a.command());
   assert.deepEqual(state.requests.map(r=>[r.status,r.quantity,r.redemptionId]),[['approved',2,state.redemptions.at(-1).id]]);
   assert.deepEqual([state.redemptions.length,balance(state)],[2,5]);
+});
+
+test('renamed-gift-request',async t=>{
+  const a = await fixture(t,'renamed-gift-request',state=>apply(pendingGift('ball',2)(state),
+    {id:'rename',type:'reward.save',reward:{id:'ball',name:'篮球',points:9}}));
+  const draft = await a.say('帮我申请兑换两个篮球，等家长批准。',
+    [gifts,quote('submit_for_approval',{name:'篮球'}),call('prepare_request')]);
+  assert.match(draft.summary,/篮球.*共 18 分.*提交后会取消.*足球/);
+  const saved = await a.commit(await a.command());
+  assert.deepEqual(saved.requests.map(r=>[r.status,r.name,r.points]),[['cancelled','足球',16],['pending','篮球',18]]);
+  assert.equal(balance(saved),23);
+  const {receipt:{record}} = (await a.read()).messages.at(-1).result;
+  assert.deepEqual([record.id,record.name,record.points,record.quantity],[saved.requests[1].id,'篮球',18,2]);
+  const approval = await a.say('批准刚才的篮球申请。',
+    [gifts,call('inspect_request',{source:'receipt'}),call('prepare_approval')]);
+  assert.deepEqual(approval.action.payload,{requestId:record.id,expectedPoints:18});
+  const state = await a.commit(await a.command());
+  assert.deepEqual(state.requests.map(r=>r.status),['cancelled','approved']);
+  assert.deepEqual([state.redemptions.at(-1).name,state.redemptions.at(-1).points,balance(state)],['篮球',18,5]);
 });
 
 test('request-replacement',async t=>{

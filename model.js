@@ -962,6 +962,10 @@
       previousAt: previousAt, nextAt: nextAt, remaining: nextAt - xp,
       progress: (xp - previousAt) / (nextAt - previousAt), stars: stars };
   }
+  function matchesRedemptionRequest(request, reward, quantity) {
+    return request.status === 'pending' && request.rewardId === reward.id && (request.quantity || 1) === quantity &&
+      request.name === reward.name && request.points === reward.points * quantity;
+  }
   function availability(state, rewardId, now, zone, quantity) {
     var reward = find(state.rewards, rewardId);
     var count = integer(quantity === undefined ? 1 : quantity, '兑换数量', 1);
@@ -1219,7 +1223,7 @@
       previous = find(next.rewards, key);
       request = null;
       next.requests.forEach(function (item) {
-        if (item.status === 'pending' && item.rewardId === key && (item.quantity || 1) === requestQuantity) { request = item; }
+        if (matchesRedemptionRequest(item, previous, requestQuantity)) { request = item; }
         else if (item.status === 'pending') { item.status = 'cancelled'; item.updatedAt = at; }
       });
       if (!request) {
@@ -1367,7 +1371,7 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
-    availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
+    matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
     pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

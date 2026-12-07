@@ -7,7 +7,7 @@ const positive = {type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
 const giftName = {type:'string',minLength:1,maxLength:120};
 const purpose={type:'string',enum:['quote_only','submit_for_approval','direct'],
   description:'按家长希望核价通过后发生的事选择。只看报价选 quote_only，直接消费积分选 direct，提交申请等待审批选 submit_for_approval。所有方式都会检查资格，积分不足都不办理。'};
-const orderFields={giftPurpose:{...purpose,description:purpose.description+' 仅用于指定礼品报价或办理。此计划同时选 calendar 表示还要新增提醒。'},withReminder:{type:'boolean',
+const orderFields={giftPurpose:{...purpose,description:purpose.description+' 仅用于新报价、新申请或直接兑换。批准或取消已提交的申请时省略 giftPurpose，加载 gifts 后用 inspect_request。此计划同时选 calendar 表示还要新增提醒。'},withReminder:{type:'boolean',
   description:'申请或兑换还要新增一条提醒时传 true，同时加载 gifts 和 calendar。'}};
 const afterBalance = {type:'boolean',description:'仅家长要求办理完成后再查实际余额时传 true。'};
 const result = card => ({result:card});
@@ -72,7 +72,8 @@ function createGifts({state,now,options={}}) {
     const {rewardId,quantity=1}=args;
     const request=run('draft_redemption_request',args);
     if (request.kind!=='action') return request;
-    const replaced=pending.filter(row=>row.rewardId!==rewardId || (row.quantity??1)!==quantity);
+    const reward=state.rewards.find(row=>row.id===rewardId);
+    const replaced=pending.filter(row=>!M.matchesRedemptionRequest(row,reward,quantity));
     const warning=replaced.length?'提交后会取消原有的'+replaced.map(row=>'「'+row.name+'」 × '+(row.quantity??1)).join('、')+'申请。':'';
     const reused=replaced.length<pending.length?'已有相同的待审批申请，提交后沿用原记录。':'';
     request.summary=card.answer+warning+reused+'提交申请不扣分，批准后才扣分。';

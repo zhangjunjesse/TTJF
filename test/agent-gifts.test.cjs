@@ -151,3 +151,22 @@ test('legacy approval and cancellation check the selected receipt without arming
   assert.equal(nextTool(),undefined);
   assert.equal(saved.requests[0].status,'pending');
 });
+
+for (const [name,points] of [['篮球',8],['足球',9],['篮球',9]]) {
+  test('a new request replaces a changed gift snapshot: '+name+' @ '+points,()=>{
+    const original=proposal(family(),'submit_for_approval');
+    const saved=commit(family(),original,'original');
+    const changed=M.apply(saved,{id:'edit',type:'reward.save',reward:{id:'ball',name,points}},now,T.ZONE);
+    const old={...original,receipt:{record:saved.requests[0]}};
+    if (name!=='足球') {
+      assert.equal(turn(changed,context(old,'committed'))('inspect_request',{source:'receipt'}).result.kind,'clarify');
+    }
+    const draft=proposal(changed,'submit_for_approval',{name});
+    const next=commit(changed,draft,'next');
+    assert.deepEqual(next.requests.map(r=>[r.name,r.points,r.status]),[['足球',16,'cancelled'],[name,2*points,'pending']]);
+    assert.match(draft.summary,/提交后会取消.*足球/);
+    assert.doesNotMatch(draft.summary,/沿用原记录/);
+    assert.equal(turn(next,context(old,'committed'))('inspect_request',{source:'receipt'}).result.kind,'clarify');
+    assert.equal(M.totals(next).available,23);
+  });
+}
