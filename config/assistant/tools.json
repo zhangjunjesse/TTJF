@@ -666,10 +666,15 @@
       "type": "function",
       "function": {
         "name": "draft_reminder",
-        "description": "编辑已选事项的标题、备注或提醒设置时，仅传 id 和改变的字段。新建单日待办需要明确日期，缺日期用 ask_clarification，不默认今天。新建时未指定时刻用空字符串，默认 type=task，明确重要事件或提前准备才用 event。现有事项改期或取消用 draft_calendar_item。",
+        "description": "编辑已选事项的标题、备注或提醒设置时，传 id、base 和改变的字段。新建单日待办需要明确日期，缺日期用 ask_clarification，不默认今天。新建时未指定时刻用空字符串，默认 type=task，明确重要事件或提前准备才用 event。现有事项改期或取消用 draft_calendar_item。",
         "parameters": {
           "type": "object",
           "properties": {
+            "base": {
+              "type": "string",
+              "enum": ["saved", "pending"],
+              "description": "编辑已有日程时按家长选择传入。saved 从已保存的日程重新改，pending 延续同一事项的未提交草稿。两版都有且意思不清时追问。"
+            },
             "id": {
               "type": "string",
               "maxLength": 200,
@@ -719,6 +724,11 @@
         "parameters": {
           "type": "object",
           "properties": {
+            "base": {
+              "type": "string",
+              "enum": ["saved", "pending"],
+              "description": "编辑已有日程时按家长选择传入。saved 从已保存的日程重新改，pending 延续同一事项的未提交草稿。两版都有且意思不清时追问。"
+            },
             "operation": {
               "type": "string",
               "enum": [

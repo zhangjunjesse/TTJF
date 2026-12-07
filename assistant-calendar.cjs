@@ -39,58 +39,71 @@ function calendarRead(tasks,args) {
     data:{date,endDate:end,rows,total:scheduled.length,hasMore:scheduled.length>limit,limit,preparation:prepRows,preparationTotal:prep.length}};
 }
 
-function priorTaskEntry(options) {
-  if (options.draftStatus?.stale) return null;
+const editableFields=['type','title','date','time','note','remindDays'];
+const activeTask=(state,id)=>state.tasks.find(task=>!task.deleted && task.id===id);
+
+function priorCalendar(state,options) {
   const entries=options.draftStatus?.actions;
-  return entries?.length===1 && entries[0].type==='task.save'?entries[0]:null;
-}
-function priorTask(state,options) {
-  const entry=priorTaskEntry(options);
-  if (!entry) return null;
-  if (entry.status==='committed') return state.tasks.find(t=>!t.deleted && t.id===entry.savedTaskId) || null;
-  return rowsOf(options.draft)[entry.index]?.action?.payload?.task || null;
-}
-const editableFields=['id','type','title','date','time','note','remindDays'];
-function taskFields(task) {
-  return Object.fromEntries(editableFields.filter(key=>task[key]!==undefined).map(key=>[key,task[key]]));
-}
-function pendingTaskEdit(original,options) {
-  const entry=priorTaskEntry(options);
-  if (!original || entry?.status!=='pending') return {};
-  const card=rowsOf(options.draft)[entry.index];
-  const task=card?.action?.payload?.task;
-  if (card?.action?.type!=='task.save' || task?.id!==original.id) return {};
-  // Cards created before edit fields were recorded only identify changes relative to the saved task.
-  const keys=card.calendarEditFields ?? editableFields.filter(key=>task[key]!==original[key]);
-  return Object.fromEntries(keys.filter(key=>key!=='id' && Object.hasOwn(task,key)).map(key=>[key,task[key]]));
-}
-function reminderEdit(args,state,options,normalize,now) {
-  const selected=options.context?.form==='task' && options.context.targetId===args.id;
-  if (!selected && priorTask(state,options)?.id!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
-  if (!options.draftStatus?.stale) return proposal(args,state,options,normalize,now);
-
-  const snapshots=rowsOf(options.draft).filter(row=>row?.action?.type==='task.save')
-    .map(row=>row.action.payload.task).filter(task=>task.id===args.id);
-  if (!snapshots.length) return proposal(args,state,options,normalize,now);
-
-  const fields=Object.keys(args).filter(key=>key!=='id');
-  const conflict=()=>clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。');
-  if (fields.length>1 && !fields.every(key=>key==='date' || key==='time')) return conflict();
-
-  const current=state.tasks.find(task=>!task.deleted && task.id===args.id);
-  if (!current) return clarify('目标已不存在，请从当前家庭重新选择。');
-  const result=proposal({...taskFields(current),...args},state,options,normalize,now,args);
-  if (result.kind!=='action') return result;
-  const proposed=result.action.payload.task;
-  for (const task of snapshots) {
-    // A historical date is comparable even when task.save can no longer move an item to it.
-    const {date,...comparable}=task;
-    const previous=normalize({type:'task.save',payload:{task:comparable}},state,now);
-    if (previous.kind!=='action') return conflict();
-    const old={...previous.action.payload.task,date};
-    if (editableFields.some(key=>current[key]!==proposed[key] && old[key]===proposed[key])) return conflict();
+  if (options.draftStatus?.stale || entries?.length!==1 || entries[0].type!=='task.save') return;
+  const entry=entries[0];
+  if (entry.status==='committed') {
+    const saved=activeTask(state,entry.savedTaskId);
+    if (saved) return {status:'committed',task:saved};
+    return;
   }
-  return result;
+  const card=rowsOf(options.draft)[entry.index];
+  if (entry.status!=='pending' || card?.action?.type!=='task.save') return;
+  const task=card.action.payload.task;
+  if (!task.id) return {status:'pending',task};
+  const saved=activeTask(state,task.id);
+  if (!saved) return;
+  // Older cards have no field list. Only values they actually included can be inherited.
+  const keys=card.calendarEditFields ?? editableFields.filter(key=>task[key]!==saved[key]);
+  const edit=Object.fromEntries(editableFields.filter(key=>keys.includes(key) && Object.hasOwn(task,key)).map(key=>[key,task[key]]));
+  return {status:'pending',task:{...saved,...edit},saved,edit};
+}
+const priorTask=(state,options)=>priorCalendar(state,options)?.task;
+
+function staleEditConflict(current,edit,snapshots,normalize,state,now) {
+  const keys=Object.keys(edit);
+  if (keys.length>1 && !keys.every(key=>key==='date' || key==='time')) return true;
+  return snapshots.some(task=>{
+    // Normalize historical text the same way as a save, even when its original date is past.
+    const {date,...comparable}=task;
+    const old=normalize({type:'task.save',payload:{task:comparable}},state,now);
+    if (old.kind!=='action') return true;
+    const values={...old.action.payload.task,date};
+    return keys.some(key=>edit[key]!==current[key] && edit[key]===values[key]);
+  });
+}
+
+function existingProposal(original,patch,base,state,options,normalize,now,move=false) {
+  const prior=priorCalendar(state,options);
+  const pending=prior?.status==='pending' && prior.saved?.id===original.id ? prior : null;
+  if (!base && pending) return clarify('要接着上份草稿改，还是从已保存的日程重新改？');
+  if (base==='pending' && !pending) return clarify('这条日程没有可接续的未提交草稿。要从已保存的日程重新改吗？');
+  const edit=base==='pending'?{...pending.edit,...patch}:patch;
+  const selected=options.context?.form==='task' && options.context.targetId===original.id;
+  const start=base==='pending'?pending.task:original;
+  if (move && !selected && Object.keys(patch).every(key=>patch[key]===start[key])) return clarify('请提供要改到的新日期或时间。');
+  const stale=options.draftStatus?.stale ? rowsOf(options.draft)
+    .filter(row=>row?.action?.type==='task.save' && row.action.payload.task.id===original.id)
+    .map(row=>row.action.payload.task) : [];
+  const full=move || stale.length>0;
+  const task={...(full?Object.fromEntries(editableFields.filter(key=>original[key]!==undefined).map(key=>[key,original[key]])):{}),id:original.id,...edit};
+  const result=proposal(task,state,options,normalize,now,{original,base:base??'saved',edit});
+  if (!stale.length || result.kind!=='action') return result;
+  const normalized=Object.fromEntries(Object.keys(patch).map(key=>[key,result.action.payload.task[key]]));
+  return staleEditConflict(original,normalized,stale,normalize,state,now)
+    ?clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。'):result;
+}
+function reminderEdit({id,base,...patch},state,options,normalize,now) {
+  const selected=options.context?.form==='task' && options.context.targetId===id;
+  if (!selected && priorTask(state,options)?.id!==id) return clarify('请指定原事项的日期和名称，再准备修改。');
+  const original=activeTask(state,id);
+  if (!original) return clarify('目标已不存在，请从当前家庭重新选择。');
+  if (!Object.keys(patch).length) return clarify('想修改这条日程的哪一项？');
+  return existingProposal(original,patch,base,state,options,normalize,now);
 }
 function choicesFor(rows,args) {
   const options=rows.slice(0,8).map((task,i)=>{
@@ -103,23 +116,29 @@ function choicesFor(rows,args) {
 function deviceNotificationNote(status) {
   return {enabled:'此设备已开启通知，到时按设置提醒。',disabled:'此设备尚未开启通知，可前往「设置」手动开启。',unavailable:'当前无法使用本机系统通知。'}[status] || '可前往「设置」查看本机通知状态。';
 }
-function proposal(task,state,options,normalize,now,edit=task) {
-  const original=task.id && state.tasks.find(t=>t.id===task.id);
-  if (original) {
-    edit={...pendingTaskEdit(original,options),...edit};
-    task={...task,...edit};
-  }
+function editDescription(base,fields,actual) {
+  const captions={date:'日期',time:'时间',title:'标题「'+actual.title+'」',
+    note:actual.note?'备注「'+actual.note+'」':'清空备注',type:actual.type==='event'?'类型为活动':'类型为待办',
+    remindDays:'提前 '+actual.remindDays+' 天提醒'};
+  return (base==='pending'?'接着上份草稿':'从已保存的日程')+'修改'+fields.map(key=>captions[key]).join('、')+'。';
+}
+function proposal(task,state,options,normalize,now,change) {
   if (!task.id) task={type:'task',time:'',...task};
   const duplicate = !task.id && state.tasks.find(t=>!t.deleted && t.title===task.title && t.date===task.date && t.time===(task.time||''));
   if (duplicate) return clarify(details(duplicate)+' 已在日历中。请核对已有事项。');
   const result=normalize({type:'task.save',payload:{task}},state,now);
   if (result.kind==='action') {
     result.calendarProposal=true;
-    if (task.id) result.calendarEditFields=editableFields.filter(key=>key!=='id' && Object.hasOwn(edit,key));
-    const actual={...original,...result.action.payload.task};
-    const change=original && (original.date!==actual.date || original.time!==actual.time);
-    const description=change ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
-    result.summary=description+'。'+(actual.time
+    const original=change?.original, actual={...original,...result.action.payload.task};
+    let editSummary='';
+    if (change) {
+      result.calendarEditBase=change.base;
+      result.calendarEditFields=editableFields.filter(key=>Object.hasOwn(change.edit,key));
+      editSummary=editDescription(change.base,result.calendarEditFields,actual);
+    }
+    const moved=original && (original.date!==actual.date || original.time!==actual.time);
+    const description=moved ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
+    result.summary=description+'。'+editSummary+(actual.time
       ? deviceNotificationNote(options.context?.notificationStatus)
       : '未设具体时间，仅加入当天清单。')+'请核对后保存。';
   }
@@ -145,10 +164,20 @@ function changeError(args,expected) {
   if (args.operation==='cancel' && (args.date!==undefined || args.time!==undefined)) return '请确认是取消事项还是改期。';
   if (!expected) return;
   const hasTarget=expected.date!==undefined || expected.time!==undefined;
-  if ((expected.operation && expected.operation!==args.operation) ||
+  if ((expected.operation && expected.operation!==args.operation) || (expected.base && expected.base!==args.base) ||
       (hasTarget && (expected.date!==args.date || expected.time!==args.time))) {
     return '核对的操作或目标时间发生变化，请重新确认要怎样处理这条日程。';
   }
+}
+function prepareChange(task,args,state,now,options,normalize) {
+  if (args.operation==='cancel') return task.id?normalize({type:'task.delete',payload:{taskId:task.id}},state,now):clarify('这条日程仍是草稿，可以取消草稿。');
+  if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
+  const patch={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
+  if (!task.id) {
+    if (args.base==='saved') return clarify('这条日程还没有保存，要接着上份草稿改吗？');
+    return proposal({...task,...patch},state,options,normalize,now);
+  }
+  return existingProposal(task,patch,args.base,state,options,normalize,now,true);
 }
 function calendarChange(args,state,now,options,normalize) {
   const choices=calendarChoices(state.tasks,options.messages);
@@ -157,27 +186,24 @@ function calendarChange(args,state,now,options,normalize) {
   if ((args.sourceDate!==undefined && !validDate(args.sourceDate)) || (args.date!==undefined && !validDate(args.date))) {
     return clarify('请核对日历日期。');
   }
-  const refer=args.reference==='last' && !args.title && !args.sourceDate && args.sourceTime===undefined;
-  let matches=matchingTasks(state.tasks,args);
-  const selected=refer && options.context?.form==='task' && matches.find(task=>task.id===options.context.targetId);
-  if (args.reference==='last' && options.draftStatus?.stale && !selected) {
-    return clarify('上次的日程草稿已过期，请重新核对当前日程的日期和名称。');
+  let matches;
+  if (args.reference==='last') {
+    const prior=priorCalendar(state,options);
+    if (!prior) return clarify('上次的日程无法继续使用，请重新核对当前日程的日期和名称。');
+    const task=prior.saved ?? prior.task;
+    if (!matchingTasks([task],args).length) return clarify('指定的原事项与上次的日程不一致，请核对要修改哪一条。');
+    matches=[task];
+    if (args.base===undefined && prior.status==='pending') args={...args,base:'pending'};
+  } else {
+    if (!args.title && !args.sourceDate && args.sourceTime===undefined) return clarify('想改哪条日程？请说原来的日期或事项名称。');
+    matches=matchingTasks(state.tasks,args);
   }
-  if (refer) {
-    const prior=priorTask(state,options);
-    matches=selected?[selected]:prior?[prior]:[];
-  }
-  else if (!args.title && !args.sourceDate && !args.sourceTime) return clarify('想改哪条日程？请说原来的日期或事项名称。');
   if (choices && (choices.stale || matches.some(task=>!choices.rows.some(row=>row.id===task.id)))) {
     return clarify('原日程选项已变化或不包含这条事项，请重新核对。');
   }
   if (!matches.length) return clarify('在当前家庭日历中找不到对应事项，请核对原日期和事项名称。');
   if (matches.length>1) return choicesFor(matches,args);
-  const task=matches[0];
-  if (args.operation==='cancel') return task.id?normalize({type:'task.delete',payload:{taskId:task.id}},state,now):clarify('这条日程仍是草稿，可以取消草稿。');
-  if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
-  const edit={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
-  return proposal({...taskFields(task),...edit},state,options,normalize,now,edit);
+  return prepareChange(matches[0],args,state,now,options,normalize);
 }
 
-module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,pendingTaskEdit,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={calendarRead,calendarChange,prepareChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,priorCalendar,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
