@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const B = require('./browser.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const CASE = process.argv[2] || process.env.ASSISTANT_PANEL_CASE || 'layout';
-assert.ok(['layout', 'footer', 'lifecycle', 'drafts', 'voice', 'hold', 'hold-touch', 'native-readiness', 'history', 'receipts', 'mixed-notes'].includes(CASE));
+assert.ok(['layout', 'footer', 'lifecycle', 'drafts', 'voice', 'hold', 'hold-touch', 'native-readiness', 'history', 'receipts', 'mixed-notes', 'calendar'].includes(CASE));
 const OUT = process.env.TEST_ARTIFACT_DIR ? path.resolve(process.env.TEST_ARTIFACT_DIR) : path.join(ROOT, 'data', 'assistant-panel-verification', CASE);
 const report = { case: CASE, startedAt: new Date().toISOString(), checks: [], errors: [], boundary: 'Real Edge/Chromium, isolated panel and deterministic callback transport. VisualViewport and microphone events are controlled fixtures. This does not verify native iPad/Safari, an OS keyboard, a real microphone, an external model or the integrated SaaS host.' };
 report.sourceHashes = Object.fromEntries(['assistant.js', 'assistant-panel.js', 'assistant-panel.css', 'test/assistant-panel-browser.cjs'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex')]));
@@ -69,7 +69,7 @@ async function fixture(width = 390, height = 844, viewportOptions = {}, cloudVoi
   await page.addScriptTag({ path: path.join(ROOT, 'assistant.js') });
   await page.addScriptTag({ path: path.join(ROOT, 'assistant-panel.js') });
   await page.evaluate(() => {
-    FamilyAssistantPanel.init({ request: __qaRequest, scope: () => __qaScope, context: () => ({ view: 'points', form: 'pointItem' }), contextLabel: () => '正在编辑常用行为', canOpen: () => __qaAllowed,
+    FamilyAssistantPanel.init({ request: __qaRequest, scope: () => __qaScope, openCalendarDate: date => { window.__qaOpenedDate = date; }, context: () => window.__qaContext || ({ view: 'points', form: 'pointItem' }), contextLabel: () => '正在编辑常用行为', canOpen: () => __qaAllowed,
       applyResult: (result, meta) => { __qaApplies.push({ result, meta }); }, onClose: info => { __qaClose.push(info); }, onCleared: previous => { __qaCleared.push(previous); } });
     document.getElementById('launcher').addEventListener('click', function () { FamilyAssistantPanel.open({ trigger: this }); });
   });
@@ -385,6 +385,33 @@ async function lifecycle() {
     assert.deepEqual(await page.evaluate(() => __qaRequests.filter(call => call.url.endsWith('/turn')).map(call => call.body)), [original]);
     assert.equal(await page.$eval('#assistant-chat-input', node => node.value), '下一条消息');
     assert.equal((await state()).pendingTurnId, '');
+  });
+}
+async function calendar() {
+  await fixture();
+  await page.evaluate(() => { window.__qaContext = { view: 'reminders', selectedDate: '2026-12-03' }; });
+  await open();
+  async function ask(text, result) {
+    await page.evaluate(next => { window.__qaNextResult = next; }, result);
+    await write(text); await page.click('#assistant-chat-send'); await ready();
+  }
+  await check('A query changes the date for the next turn in the same panel', async () => {
+    await ask('下周五有什么安排？', { kind: 'answer', answer: '2026-12-11 没有安排', calendarDates: ['2026-12-11'] });
+    assert.match(await page.$eval('#assistant-panel-context', el => el.textContent), /2026-12-11/);
+    await ask('把那天的郊游改到周一', { kind: 'clarify', question: '选择郊游', choices: [{ label: '10:00 郊游', reply: '选择上午十点的郊游' }] });
+    assert.equal(await page.evaluate(() => __qaRequests.at(-1).body.context.selectedDate), '2026-12-11');
+  });
+  await check('Selecting a matching item sends one clarification, and a date link opens the calendar', async () => {
+    await page.evaluate(() => { window.__qaNextResult = { kind: 'answer', answer: '已选择' }; });
+    await page.click(a('calendar-choice')); await ready();
+    assert.equal(await page.evaluate(() => __qaRequests.at(-1).body.text), '选择上午十点的郊游');
+    assert.equal(await page.$(a('calendar-choice')), null);
+    await page.click(a('calendar-date'));
+    assert.equal((await state()).open, false);
+    assert.equal(await page.evaluate(() => window.__qaOpenedDate), '2026-12-11');
+    await page.evaluate(() => { window.__qaContext.selectedDate = '2026-12-16'; });
+    await open(); await ask('查那天的安排', { kind: 'answer', answer: '没有安排' });
+    assert.equal(await page.evaluate(() => __qaRequests.at(-1).body.context.selectedDate), '2026-12-16');
   });
 }
 async function drafts() {
@@ -1097,7 +1124,7 @@ async function mixedNotes() {
 (async () => {
   save(); browser = await B.launch();
   try {
-    await ({ layout, footer, lifecycle, drafts, voice, hold, 'hold-touch': holdTouch, 'native-readiness': nativeReadiness, history, receipts, 'mixed-notes':mixedNotes })[CASE]();
+    await ({ calendar, layout, footer, lifecycle, drafts, voice, hold, 'hold-touch': holdTouch, 'native-readiness': nativeReadiness, history, receipts, 'mixed-notes':mixedNotes })[CASE]();
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(OUT, 'panel.png') });
     assert.deepEqual(report.errors, []); report.passed = true;
   } catch (error) { report.passed = false; report.failure = { message: error.message, stack: error.stack }; if (page && !page.isClosed()) await page.screenshot({ path: path.join(OUT, 'failure.png') }); throw error; }

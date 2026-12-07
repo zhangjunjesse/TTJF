@@ -141,6 +141,8 @@ test('every non-public action fails without a real grant and cannot change the f
     { id: 'deny-approve', type: 'redemption.approve', requestId: 'request-any', expectedPoints: 12 },
     { id: 'deny-item', type: 'pointItem.save', item: { name: '测试', points: 3 } },
     { id: 'deny-item-delete', type: 'pointItem.delete', itemId: 'point-reading' },
+    { id: 'deny-category', type: 'pointCategory.save', category: { name: '音乐' } },
+    { id: 'deny-correction', type: 'points.categorize', pointId: 'seed-p1', categoryId: 'study' },
     { id: 'deny-reward', type: 'reward.save', reward: { name: '测试', points: 3 } },
     { id: 'deny-task', type: 'task.save', task: { title: '测试', date: '2026-11-14' } },
     { id: 'deny-delete', type: 'task.delete', taskId: 'task-reading' },
@@ -442,6 +444,7 @@ test('old v1 files migrate without reseeding and unprovable legacy action IDs ca
   await close(f.server);
   const legacy = Model.apply(Model.createSeed(NOW), credit('legacy-id'), NOW);
   delete legacy.childAvatar;
+  delete legacy.pointCategories;
   delete legacy.pet;
   delete legacy.requests;
   legacy.tasks.forEach(row => { delete row.ackAt; delete row.snoozeUntil; });
@@ -454,9 +457,18 @@ test('old v1 files migrate without reseeding and unprovable legacy action IDs ca
   assert.equal(restored.body.revision, 4);
   assert.equal(Model.totals(restored.body.state).earned, 133);
   assert.deepEqual(restored.body.state.requests, []);
+  assert.deepEqual(restored.body.state.pointCategories, Model.pointCategories(legacy));
+  assert.deepEqual(restored.body.state.points, legacy.points);
   assert.ok(restored.body.state.tasks.every(row => row.ackAt === '' && row.snoozeUntil === ''));
   assert.equal((await post(restarted, '/api/action', { revision: 4, action: credit('legacy-id') })).body.code, 'ACTION_ID_REUSED');
   assert.equal((await submit(restarted, credit('after-migration'), 4)).status, 200);
+  const category = await submit(restarted, { id: 'legacy-category', type: 'pointCategory.save', category: { name: '探索' } }, 5);
+  assert.equal(category.status, 200);
+  const categoryId = category.body.state.pointCategories.at(-1).id;
+  const assigned = await submit(restarted, { id: 'legacy-classify', type: 'points.categorize', pointId: legacy.points[0].id, categoryId }, 6);
+  assert.equal(assigned.status, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.dataFile, 'utf8')).state.points[0], { ...legacy.points[0], categoryId });
+  assert.deepEqual(Model.totals(assigned.body.state), Model.totals(category.body.state));
 });
 
 test('write failure keeps the old ledger, credential and grant so the exact action can retry atomically', async t => {

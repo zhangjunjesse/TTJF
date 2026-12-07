@@ -1,0 +1,59 @@
+name: Point categories
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  assistant-category:
+    name: Assistant category draft (${{ matrix.scenario }})
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        scenario: [existing, override, custom, new-pin, standalone, unmatched, archived, legacy]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:assistant:categories -- ${{ matrix.scenario }}
+  categories:
+    name: Category mobile flows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Classify a past award and maintain its category
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: history
+      - name: Confirm an edited assistant suggestion
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: assistant
+      - name: Reuse a template with an explicit category choice
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: template
+      - name: Recognize a new category and distinguish similar templates
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: matching
+      - name: Replace an assistant-filled behavior in the same form
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: assistant-replace
+      - name: Edit a legacy template and compare the next booked award
+        run: npm run test:point-categories:browser
+        env:
+          POINT_CATEGORY_CASE: template-edit

@@ -13,7 +13,8 @@ const CASES = ['phone', 'phone-award', 'phone-award-draft', 'phone-scrim', 'phon
 assert.ok(CASES.includes(CASE), 'Unknown DEVICE_HOME_CASE');
 const KEY = 'ttjf-device-home-v1';
 const SOURCES = ['test/device-home-browser.cjs', 'test/browser.cjs', 'test/saas-browser.cjs',
-  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-ui.js', 'world-ui.js', 'farm-world.css', 'styles.css', 'index.html'];
+  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-ui.js', 'world-ui.js', 'farm-world.css', 'styles.css', 'index.html',
+  'partner-game.js', 'partner-game.css', 'saas/partner-games.cjs'];
 const hashes = () => Object.fromEntries(SOURCES.map(file => [file,
   crypto.createHash('sha256').update(fs.readFileSync(path.join(Q.ROOT, file))).digest('hex')]));
 const email = 'device-home-' + CASE + '-' + Q.RUN + '@example.test';
@@ -49,7 +50,7 @@ async function metrics(target, width, height, screenWidth, screenHeight) {
 async function mode(expected, target = page) {
   await target.waitForFunction(value => document.querySelector('#main [data-home-mode]')?.dataset.homeMode === value,
     { timeout: 6000 }, expected);
-  const choices = await target.$$eval('[data-action="home-view"]', nodes => nodes.map(node => ({
+  const choices = await target.$$eval('.home-mode-switch [data-action="home-view"]', nodes => nodes.map(node => ({
     id: node.dataset.id, pressed: node.getAttribute('aria-pressed')
   })));
   assert.deepEqual(choices.map(choice => choice.id).sort(), ['companion', 'points']);
@@ -62,18 +63,24 @@ async function noPetRenderer(target = page) {
   }, { timeout: 7000 });
   assert.equal(await target.$('#main .pet-home-stage, #main canvas.family-farm-canvas'), null,
     'points home has no hidden pet scene or WebGL canvas');
+  assert.equal(await target.$('.partner-game-frame'), null, 'points home releases the game frame');
   const d = await target.evaluate(() => ({ farm: window.FamilyFarmUI.diagnostics(), scene: window.FamilyFarmScene?.diagnostics() || null,
     viewport: { width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height } }));
   report.diagnostics.push({ mode: 'points', ...d });
 }
-async function companionRenderer(target = page) {
-  await target.waitForFunction(() => {
-    const r = window.FamilyFarmUI?.diagnostics().renderer;
-    return r && r.ready && r.webgl && r.drawCalls > 0;
-  }, { timeout: 10000 });
-  const d = await target.evaluate(() => ({ farm: window.FamilyFarmUI.diagnostics(), scene: window.FamilyFarmScene.diagnostics() }));
-  assert.equal(d.scene.instances.length, 1, 'companion home has exactly one actual renderer');
-  assert.ok(d.scene.activeCount <= 1);
+async function companionHome(target = page) {
+  await Q.emptyPartnerHome(target);
+  const d = await target.evaluate(() => ({
+    farm: window.FamilyFarmUI.diagnostics(), world: window.FamilyWorldUI.diagnostics(),
+    scene: window.FamilyFarmScene?.diagnostics() || null,
+    bounds: document.querySelector('[data-partner-message]').getBoundingClientRect().toJSON(),
+    viewport: { width: innerWidth, height: innerHeight }, horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1
+  }));
+  assert.equal(d.world.route, 'game'); assert.equal(d.world.renderer, null); assert.equal(d.farm.renderer, null);
+  assert.equal(d.scene?.instances.length || 0, 0);
+  assert.ok(d.bounds.width > 0 && d.bounds.height > 0 && d.bounds.left >= 0 && d.bounds.top >= 0 &&
+    d.bounds.right <= d.viewport.width + 1 && d.bounds.bottom <= d.viewport.height + 1, 'the empty catalog message stays inside the viewport');
+  assert.equal(d.horizontalOverflow, false);
   report.diagnostics.push({ mode: 'companion', ...d });
 }
 async function unchanged(before, marker, label, target = page) {
@@ -167,9 +174,9 @@ async function phone() {
   });
   await check('A temporary companion choice survives rotation and resize but does not become a refresh default', async () => {
     const before = await sql(), marker = env.calls.length;
-    await B.homeView(page, 'companion'); await mode('companion'); await companionRenderer();
-    await metrics(page, 844, 390, 844, 390); await mode('companion');
-    await metrics(page, 768, 1024, 390, 844); await mode('companion');
+    await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
+    await metrics(page, 844, 390, 844, 390); await mode('companion'); await companionHome();
+    await metrics(page, 768, 1024, 390, 844); await mode('companion'); await companionHome();
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 390, 844, 390, 844); await reload();
     await mode('points'); await noPetRenderer(); assert.equal(await preference(page), null);
@@ -213,7 +220,18 @@ async function phoneAwardFixture(allCommon = true) {
   }
   await reload(); await mode('points');
 }
-async function ledgerAwardReceipt(phase, expected) {
+const brush = a('choose-point', 'device-home-brush');
+async function openAward() {
+  await click(page, a('add-points'));
+  await page.waitForSelector('#editor-form #award-options', { visible: true });
+  assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false);
+}
+async function selectBrush() {
+  await openAward(); await click(page, brush);
+  assert.equal(await page.$eval(brush, node => node.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$('#parent-form'), null);
+}
+async function ledgerAwardReceipt(expected) {
   await page.waitForFunction(() => {
     const world = window.FamilyWorldUI?.diagnostics();
     return world && world.route === 'authorization' && world.visible === false;
@@ -254,7 +272,7 @@ async function ledgerAwardReceipt(phase, expected) {
       world: window.FamilyWorldUI.diagnostics()
     };
   });
-  assert.equal(receipt.phase, phase); assert.equal(receipt.role, 'dialog'); assert.equal(receipt.modal, 'true');
+  assert.equal(receipt.phase, 'verify'); assert.equal(receipt.role, 'dialog'); assert.equal(receipt.modal, 'true');
   assert.equal(receipt.name, expected.name);
   assert.equal(receipt.amount.replace(/\s+/g, ''), '+' + expected.points + '分');
   assert.ok(receipt.child.includes('合成设备宝')); assert.ok(receipt.meta.includes(expected.time));
@@ -262,11 +280,11 @@ async function ledgerAwardReceipt(phase, expected) {
   assert.ok(receipt.description.length && receipt.description.every(row => row.text), 'the receipt has a valid accessible dialog description');
   assert.ok(receipt.readable.every(Boolean), 'the child, behavior, amount and time are readable in the real receipt');
   assert.equal(receipt.focused, true, 'focus stays in the active award dialog');
-  assert.equal(receipt.homeVisible, true, 'the actual points home remains visible behind review and PIN');
+  assert.equal(receipt.homeVisible, true, 'the points home remains visible behind the PIN dialog');
   assert.equal(receipt.homeHiddenFromReader, 'true', 'the background is excluded from the active dialog reading order');
-  assert.equal(receipt.worldStageVisible, false, 'no 3D location replaces the actual ledger during review or PIN');
+  assert.equal(receipt.worldStageVisible, false, 'the PIN dialog stays over the ledger');
   assert.equal(receipt.world.route, 'authorization'); assert.equal(receipt.world.visible, false);
-  if (CASE === 'phone-award' && phase === 'confirm') {
+  if (CASE === 'phone-award') {
     const layout = receipt.layout;
     assert.ok(layout.contentWidth > 0 && layout.summary.width >= layout.contentWidth * .9,
       'the real receipt fills at least 90% of the available phone sheet content: ' + JSON.stringify(layout));
@@ -278,18 +296,15 @@ async function ledgerAwardReceipt(phase, expected) {
     assert.equal(receipt.reason, null, 'a blank optional reason has no empty receipt row');
     assert.doesNotMatch(receipt.text, /未填写/);
   }
-  if (phase === 'confirm') {
-    const cta = await page.$eval(a('points-confirm'), node => ({ text: node.textContent.trim(), busy: node.getAttribute('aria-busy'), disabled: node.disabled }));
-    assert.match(cta.text, /家长验证/); assert.doesNotMatch(cta.text, /发放|完成|成功|已加/);
-    assert.equal(cta.busy, 'false'); assert.equal(cta.disabled, false);
-    assert.equal(receipt.pinLabel, null, 'a review does not ask for a PIN before the explicit verification action');
-  } else assert.match(receipt.pinLabel, /家长\s*PIN/);
+  assert.match(receipt.pinLabel, /家长\s*PIN/);
+  const cta = await page.$eval(Q.parentSubmit, node => ({ text: node.textContent.trim(), busy: node.getAttribute('aria-busy'), disabled: node.disabled }));
+  assert.match(cta.text, /验证/); assert.equal(cta.busy, 'false'); assert.equal(cta.disabled, false);
   return receipt;
 }
 async function phoneAward() {
   await phoneAwardFixture();
-  await check('The phone award review paints an opaque, tappable top edge with both zero and 47px safe-area insets', async () => {
-    const before = await sql(), marker = env.calls.length, chosen = a('choose-point', 'device-home-brush');
+  await check('The phone award PIN dialog paints an opaque, tappable top edge with both zero and 47px safe-area insets', async () => {
+    const before = await sql();
     const session = deviceSessions.get(page);
     const topEdge = () => page.evaluate(() => {
       const probe = document.createElement('div');
@@ -317,72 +332,68 @@ async function phoneAward() {
         const home = await topEdge();
         assert.equal(home.safeAreaTop, inset, 'the browser applies the actual CSS safe-area inset');
         assert.equal(home.overlay, false, 'the ordinary points home has no top-edge modal hit target');
-        await click(page, chosen, { scroll: false });
-        assert.equal((await ui(page)).authPhase, 'confirm');
-        assert.ok(await page.$('.ledger-award-dialog .award-photo-editor'), 'the real award review includes its photo controls');
-        const review = await topEdge();
-        report.phoneAwardTopEdge.push({ inset, home, review }); progress('Measured award review top edge at ' + inset + 'px safe area');
-        assert.equal(review.overlay, true, 'the actual viewport top hit belongs to the open award overlay: ' + JSON.stringify(review));
-        assert.equal(review.position, 'fixed', 'the actual viewport top is painted by a fixed element');
-        assert.ok(review.box.height > 10 && review.box.top <= 0 && review.box.bottom > 4,
-          'the top-edge hit target remains taller than 10px even without a safe area: ' + JSON.stringify(review));
-        assert.ok(review.box.left <= 0 && review.box.right >= review.width && review.sameAcrossTop,
+        const marker = env.calls.length;
+        await selectBrush();
+        assert.ok(await page.$('#editor-form .award-photo-editor'), 'the award can receive photos before submitting');
+        await unchanged(before, marker, 'selecting a preset before verification');
+        await click(page, Q.save); await page.waitForSelector('#parent-form [name="answer"]');
+        assert.equal((await ui(page)).authPhase, 'verify');
+        const pin = await topEdge();
+        report.phoneAwardTopEdge.push({ inset, home, pin }); progress('Measured PIN dialog top edge at ' + inset + 'px safe area');
+        assert.equal(pin.overlay, true, 'the actual viewport top hit belongs to the open award overlay: ' + JSON.stringify(pin));
+        assert.equal(pin.position, 'fixed', 'the actual viewport top is painted by a fixed element');
+        assert.ok(pin.box.height > 10 && pin.box.top <= 0 && pin.box.bottom > 4,
+          'the top-edge hit target remains taller than 10px even without a safe area: ' + JSON.stringify(pin));
+        assert.ok(pin.box.left <= 0 && pin.box.right >= pin.width && pin.sameAcrossTop,
           'one real top-edge element covers and receives hits across the full viewport width');
-        assert.equal(review.opacity, '1'); assert.equal(review.pixel[3], 255, 'the sampled top-edge background is fully opaque');
-        assert.deepEqual(review.pixel, review.themePixel, 'the real top-edge paint agrees with the browser theme color');
-        assert.ok(review.action && review.action === review.backdropAction, 'the top edge uses the existing backdrop action');
+        assert.equal(pin.opacity, '1'); assert.equal(pin.pixel[3], 255, 'the sampled top-edge background is fully opaque');
+        assert.deepEqual(pin.pixel, pin.themePixel, 'the real top-edge paint agrees with the browser theme color');
+        assert.ok(pin.action && pin.action === pin.backdropAction, 'the top edge uses the existing backdrop action');
         await Q.shot(page, 'phone-award-top-edge-' + inset);
-        await page.mouse.click(review.width / 2, 4);
-        await page.waitForFunction(() => {
-          const current = window.FamilyDemo.getUI(); return !current.auth && current.form === null && current.view === 'points';
-        });
+        await page.mouse.click(pin.width / 2, 4);
+        await page.waitForSelector('#editor-form [name="name"]', { visible: true });
+        assert.equal(await page.$eval('#editor-form [name="itemId"]', node => node.value), 'device-home-brush');
+        await click(page, '.sheet-nav-start ' + a('form-close'));
         await mode('points');
         const closed = await topEdge(); report.phoneAwardTopEdge.at(-1).closed = closed;
         assert.equal(closed.overlay, false, 'closing removes the top-edge overlay hit target');
         for (const property of ['theme', 'rootColor', 'bodyColor']) assert.equal(closed[property], home[property], 'closing restores the home ' + property);
-        assert.equal(await page.$eval(chosen, node => node === document.activeElement), true, 'a top-edge tap returns focus to the original behavior');
-        await unchanged(before, marker, 'top-edge cancellation at ' + inset + 'px safe area');
+        assert.equal(await page.$eval(a('add-points'), node => node === document.activeElement), true, 'closing the editor returns focus to its home trigger');
+        assert.deepEqual(await sql(), before); assert.deepEqual(await snapshot(page), before.state);
+        assert.deepEqual(env.calls.slice(marker).filter(call => call.method === 'POST').map(call => call.path),
+          ['/api/parent/challenge'], 'cancelling verification leaves the award uncommitted');
       }
     } finally {
       await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 0 } });
     }
   });
-  await check('A visible phone common behavior opens its real receipt directly and authorizes one point before returning to the first home record', async () => {
+  await check('A phone preset fills the home editor and authorizes one point before returning to the latest record', async () => {
     const before = await sql(), marker = env.calls.length, beforeTotals = Q.M.totals(before.state);
-    const commonItems = await page.$$eval('.points-behavior-grid [data-action="choose-point"]', nodes => nodes.map(node => ({
+    await openAward();
+    const commonItems = await page.$$eval('#award-options [data-action="choose-point"]', nodes => nodes.map(node => ({
       id: node.dataset.id, text: node.textContent.trim()
     })));
-    assert.equal(commonItems.length, 4, 'the portrait points home exposes all four common behaviors');
-    const chosen = a('choose-point', 'device-home-brush'), target = await B.metrics(page, chosen);
+    assert.deepEqual(commonItems.map(item => item.id).toSorted(), before.state.pointItems.map(item => item.id).toSorted());
+    const target = await B.metrics(page, brush);
     assert.ok(target.some(row => row.width >= 47.9 && row.height >= 47.9 && row.inViewport && row.reachable),
-      'the actual brush-teeth behavior is visible and tappable without first opening the picker: ' + JSON.stringify(target));
-    assert.match(await page.$eval(chosen, node => node.textContent), /自己刷牙.*\+1/);
+      'the brush-teeth preset is visible and tappable in the four-option editor: ' + JSON.stringify(target));
+    assert.match(await page.$eval(brush, node => node.textContent), /自己刷牙.*\+1/);
     await Q.shot(page, 'phone-brush-common-visible');
-    await click(page, chosen, { scroll: false });
-    assert.equal((await ui(page)).authPhase, 'confirm');
-    await click(page, '.ledger-award-dialog .sheet-header button[aria-label="取消本次加分"]');
-    await page.waitForFunction(() => {
-      const current = window.FamilyDemo.getUI(); return !current.auth && current.form === null && current.view === 'points';
-    });
+    await click(page, brush, { scroll: false });
+    assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '自己刷牙');
+    await click(page, '.sheet-nav-start ' + a('form-close'));
     await mode('points');
-    assert.equal(await page.$eval(chosen, node => node === document.activeElement), true,
-      'one visible cancel returns to the same common-behavior home button');
-    await unchanged(before, marker, 'the visible quick-review cancellation');
-    progress('The visible cancel returned once to the original home behavior without authorization or writing');
-    await click(page, chosen, { scroll: false });
-    assert.equal((await ui(page)).form, 'points');
-    assert.equal((await ui(page)).authPhase, 'confirm');
-    assert.equal(await page.$('#editor-form'), null, 'the unchanged visible template does not open or focus an editor first');
-    const preview = await ledgerAwardReceipt('confirm', { name: '自己刷牙', points: 1, time: '12:30' });
-    assert.equal(await page.$('#parent-form [name="answer"]'), null, 'the preview does not ask for a PIN yet');
-    assert.deepEqual(await sql(), before, 'opening the behavior and its preview does not write any points');
-    assert.deepEqual(env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method)), [],
-      'the visible behavior and review do not request authorization or persist an award');
-    await Q.shot(page, 'phone-brush-preview');
-    await click(page, a('points-confirm'));
+    assert.equal(await page.$eval(a('add-points'), node => node === document.activeElement), true);
+    await unchanged(before, marker, 'closing a preset-filled editor');
+    await selectBrush();
+    const label = await page.$eval(Q.save, node => node.textContent.trim());
+    assert.match(label, /确认加\s*1\s*分/);
+    await unchanged(before, marker, 'the editable preset before submission');
+    await Q.shot(page, 'phone-brush-editor');
+    await click(page, Q.save);
     await page.waitForSelector('#parent-form [name="answer"]');
     assert.equal((await ui(page)).authPhase, 'verify');
-    const pin = await ledgerAwardReceipt('verify', { name: '自己刷牙', points: 1, time: '12:30' });
+    const pin = await ledgerAwardReceipt({ name: '自己刷牙', points: 1, time: '12:30' });
     assert.deepEqual(await sql(), before, 'the parent challenge alone does not award a point');
     assert.equal(env.calls.slice(marker).filter(call => call.path === '/api/parent/challenge').length, 1);
     assert.equal(env.calls.slice(marker).filter(call => call.path === '/api/action').length, 0);
@@ -415,25 +426,23 @@ async function phoneAward() {
     assert.deepEqual(await snapshot(page), after.state, 'the home and SQLite agree on the actually committed ledger');
     const writes = env.calls.slice(marker).filter(call => call.path === '/api/action');
     assert.equal(writes.length, 1); assert.equal(writes[0].action.type, 'points.add'); assert.equal(writes[0].action.hasGrant, true);
-    report.phoneAward = { commonItems, brushTargets: target, preview, pin, notice, firstRecord, firstRecordTargets,
+    report.phoneAward = { commonItems, brushTargets: target, label, pin, notice, firstRecord, firstRecordTargets,
       beforeTotals, afterTotals, beforeRevision: before.revision, afterRevision: after.revision, authorizedWrites: writes.length };
     progress('Brush-teeth award committed once and visible on the returned phone home');
   });
 }
 async function phoneAwardDraft() {
   await phoneAwardFixture(false);
-  const chosen = a('choose-point', 'device-home-brush'), before = await sql(), marker = env.calls.length;
+  const before = await sql(), marker = env.calls.length;
   const readDraft = () => page.$eval('#editor-form', form => Object.fromEntries(['name', 'points', 'reason', 'recordTime']
     .map(name => [name, form.elements[name].value])));
-  await check('Returning from a common-behavior receipt keeps an editable draft and requests no authorization', async () => {
-    await click(page, chosen); assert.equal((await ui(page)).authPhase, 'confirm');
-    await click(page, '.sheet-footer ' + a('parent-cancel'));
-    assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false);
+  await check('Choosing a phone preset fills the editable draft without requesting authorization', async () => {
+    await selectBrush();
     assert.deepEqual(await readDraft(), { name: '自己刷牙', points: '1', reason: '', recordTime: '12:30' });
-    await unchanged(before, marker, 'returning from the direct common-behavior review');
-    await Q.shot(page, 'phone-brush-return-to-edit');
+    await unchanged(before, marker, 'selecting a common behavior');
+    await Q.shot(page, 'phone-brush-filled-editor');
   });
-  await check('Separate amount, reason and time drafts reopen for editing instead of being overwritten by quick review', async () => {
+  await check('Separate amount, reason and time edits survive closing the form and reselecting the same preset', async () => {
     const drafts = [
       { label: 'amount', values: { points: 7 }, expected: { points: '7', reason: '', recordTime: '12:30' } },
       { label: 'reason', values: { points: 1, reason: '早餐后自己刷牙' }, expected: { points: '1', reason: '早餐后自己刷牙', recordTime: '12:30' } },
@@ -444,9 +453,9 @@ async function phoneAwardDraft() {
       await B.fillForm(page, draft.values);
       await click(page, '.sheet-header ' + a('form-close')); await mode('points');
       assert.equal((await ui(page)).form, null);
-      await click(page, chosen);
+      await selectBrush();
       assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false,
-        draft.label + ' changes must open the saved editor rather than a replacement review');
+        draft.label + ' changes reopen in the editable form');
       assert.equal(await page.$('.points-confirm-dialog'), null);
       const actual = await readDraft(); assert.deepEqual(actual, { name: '自己刷牙', ...draft.expected });
       report.phoneAwardDrafts.push({ field: draft.label, draft: actual });
@@ -455,13 +464,12 @@ async function phoneAwardDraft() {
     await unchanged(before, marker, 'reopening each independent common-behavior draft');
     await Q.shot(page, 'phone-brush-time-draft-retained');
   });
-  await check('The edited common-behavior receipt and cancelled PIN leave both the template and ledger unchanged', async () => {
-    await B.fillForm(page, { points: 7, reason: '早餐后自己刷牙' }); await click(page, Q.save);
-    const review = await ledgerAwardReceipt('confirm', { name: '自己刷牙', points: 7, reason: '早餐后自己刷牙', time: '10:05' });
-    await unchanged(before, marker, 'edited common-behavior review');
+  await check('The edited award appears in its PIN dialog and cancellation preserves the draft, template and ledger', async () => {
+    await B.fillForm(page, { points: 7, reason: '早餐后自己刷牙' });
+    await unchanged(before, marker, 'edited common-behavior draft');
+    await click(page, Q.save); await page.waitForSelector('#parent-form [name="answer"]');
+    const pin = await ledgerAwardReceipt({ name: '自己刷牙', points: 7, reason: '早餐后自己刷牙', time: '10:05' });
     await Q.shot(page, 'phone-brush-edited-receipt');
-    await click(page, a('points-confirm')); await page.waitForSelector('#parent-form [name="answer"]');
-    const pin = await ledgerAwardReceipt('verify', { name: '自己刷牙', points: 7, reason: '早餐后自己刷牙', time: '10:05' });
     await B.fill(page, '#parent-form [name="answer"]', Q.PIN);
     assert.deepEqual(await sql(), before, 'entering a valid PIN still needs its explicit verify action');
     await click(page, '.sheet-footer ' + a('parent-cancel'));
@@ -471,15 +479,15 @@ async function phoneAwardDraft() {
     assert.deepEqual(await sql(), before, 'cancelling a PIN never changes the template or stored ledger');
     assert.deepEqual(await snapshot(page), before.state);
     const requests = env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method));
-    assert.deepEqual(requests.map(call => call.path), ['/api/parent/challenge'], 'only the explicit review action requests one challenge; cancelled PIN never verifies or commits');
-    report.phoneAwardCancellation = { review, pin, beforeRevision: before.revision, afterRevision: (await sql()).revision, requests };
+    assert.deepEqual(requests.map(call => call.path), ['/api/parent/challenge'], 'only submitting the editor requests a challenge');
+    report.phoneAwardCancellation = { pin, beforeRevision: before.revision, afterRevision: (await sql()).revision, requests };
     await Q.shot(page, 'phone-brush-cancelled-no-record');
   });
 }
 async function phoneScrim() {
   await phoneAwardFixture(false);
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
-  const before = await sql(), marker = env.calls.length, chosen = a('choose-point', 'device-home-brush');
+  const before = await sql(), marker = env.calls.length;
   report.sheetScrim = [];
   async function open(selector, expected = '.sheet-overlay') {
     await page.evaluate(expected => {
@@ -553,15 +561,20 @@ async function phoneScrim() {
       assert.deepEqual(measured.edge.pixel, measured.edge.themePixel, 'the edge immediately matches theme-color');
     }
   }
-  await check('A fully transparent opening scrim is immediately tappable to cancel a preset review', async () => {
-    const opening = await open(chosen); immediate(opening.first); assert.equal(opening.first.opacity, 0);
+  await check('A fully transparent opening scrim immediately accepts a tap to close the gift sheet', async () => {
+    const trigger = a('jump-rewards'), opening = await open(trigger, '.ledger-gift-sheet');
+    immediate(opening.first); assert.equal(opening.first.opacity, 0);
     await page.mouse.click(195, 80);
     await page.waitForSelector('.sheet-overlay', { hidden: true });
-    assert.equal(await page.$eval(chosen, node => node === document.activeElement), true, 'cancel restores the original trigger focus');
+    assert.equal(await page.$eval(trigger, node => node === document.activeElement), true, 'cancel restores the original trigger focus');
   });
-  await check('Phone picker, award and gift scrims fade for about 100ms without delaying the dialog or opaque top edge', async () => {
-    for (const [name, selector] of [['picker', a('add-points')], ['award', chosen], ['gift', a('jump-rewards')]]) {
-      const opening = await open(selector);
+  await check('Phone award and gift scrims fade for about 100ms without delaying the dialog or opaque top edge', async () => {
+    for (const name of ['award', 'gift']) {
+      if (name === 'award') {
+        await selectBrush();
+        await page.evaluate(() => window.__qaTransport.arm({ path: '/api/parent/challenge', status: 200, method: 'POST' }));
+      }
+      const opening = name === 'award' ? await open(Q.save, '.ledger-award-dialog') : await open(a('jump-rewards'), '.ledger-gift-sheet');
       const evidence = { name, ...opening, samples: [] }; report.sheetScrim.push(evidence); progress('Captured ' + name + ' first frame');
       assert.ok(opening.timing, name + ': the actual browser has an opening scrim animation');
       assert.ok(opening.timing.duration >= 80 && opening.timing.duration <= 120, 'the entrance lasts about 100ms');
@@ -591,7 +604,8 @@ async function phoneScrim() {
           });
           qa.rerenderObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
         });
-        await click(page, a('points-confirm'), { scroll: false, delay: 0 });
+        await page.waitForFunction(() => window.__qaTransport.pending().length === 1);
+        await page.evaluate(() => window.__qaTransport.release());
         await page.waitForSelector('#parent-form [name="answer"]');
         const rerender = await page.evaluate(() => {
           const qa = window.__qaSheetScrim; qa.rerenderObserver.disconnect();
@@ -599,7 +613,7 @@ async function phoneScrim() {
         });
         const rerendered = rerender.current; evidence.rerendered = rerendered; evidence.rerenderFrames = rerender.frames;
         assert.equal(rerendered.opacity, held.opacity, 'rerendering does not flash or restart the held midpoint');
-        assert.ok(rerender.frames.length > 0, 'the real confirmation-to-PIN rerender was observed before paint');
+        assert.ok(rerender.frames.length > 0, 'the real challenge response displayed the PIN field before paint');
         for (const frame of [...rerender.frames, rerendered]) {
           immediate(frame);
           assert.equal(frame.opacity, held.opacity, 'every rerender keeps the held scrim midpoint before paint');
@@ -609,9 +623,8 @@ async function phoneScrim() {
       await Q.home(page);
     }
   });
-  await check('A new review scrim fades after the full-screen custom award editor has settled', async () => {
-    await click(page, a('add-points')); await page.waitForSelector('.behavior-picker-sheet');
-    await click(page, a('points-new')); await page.waitForSelector('.sheet[data-form-kind="points"]');
+  await check('The PIN scrim fades after the full-screen custom award editor has settled', async () => {
+    await openAward();
     await B.fillForm(page, { name: '合成完整编辑加分', points: 3, reason: '完整编辑后首次核对' });
     await B.delay(220);
     const editor = await page.$eval('.sheet[data-form-kind="points"]', sheet => ({
@@ -619,18 +632,18 @@ async function phoneScrim() {
       edge: getComputedStyle(document.querySelector('.sheet-status-edge')).display
     }));
     assert.equal(editor.top, 0); assert.equal(editor.height, editor.viewport); assert.equal(editor.edge, 'none');
-    const opening = await open(Q.save, '.ledger-award-dialog[data-auth-phase="confirm"]');
-    const evidence = { name: 'custom-review', editor, ...opening, samples: [] }; report.sheetScrim.push(evidence);
-    assert.equal((await ui(page)).authPhase, 'confirm'); immediate(opening.first);
-    assert.ok(opening.timing, 'entering a review after a settled full-screen editor starts a new fade');
-    assert.equal(opening.first.opacity, 0, 'a newly visible review scrim starts transparent');
+    const opening = await open(Q.save, '.ledger-award-dialog');
+    const evidence = { name: 'custom-pin', editor, ...opening, samples: [] }; report.sheetScrim.push(evidence);
+    await page.waitForSelector('#parent-form [name="answer"]'); immediate(opening.first);
+    assert.ok(opening.timing, 'entering verification after a settled full-screen editor starts a new fade');
+    assert.equal(opening.first.opacity, 0, 'a newly visible PIN scrim starts transparent');
     assert.ok(opening.timing.duration >= 80 && opening.timing.duration <= 120);
     for (const time of [0, opening.timing.duration / 2, opening.timing.duration]) {
       const measured = await sample(time); evidence.samples.push({ time, ...measured }); immediate(measured);
       assert.ok(Math.abs(measured.opacity - time / opening.timing.duration) <= .001,
-        'the new review visibly progresses at its actual animation time: ' + JSON.stringify({ time, measured }));
+        'the PIN scrim progresses at the sampled animation time: ' + JSON.stringify({ time, measured }));
     }
-    await Q.shot(page, 'phone-scrim-custom-review-complete'); await Q.home(page);
+    await Q.shot(page, 'phone-scrim-custom-pin-complete'); await Q.home(page);
   });
   await check('Opening scrims interpolate at quarter frames without CSS custom-property registration', async () => {
     const registrationsRemoved = await page.evaluate(() => {
@@ -644,7 +657,7 @@ async function phoneScrim() {
       }
       return count;
     });
-    const opening = await open(chosen);
+    const opening = await open(a('jump-rewards'), '.ledger-gift-sheet');
     const evidence = { name: 'unregistered', registrationsRemoved, ...opening, samples: [] }; report.sheetScrim.push(evidence);
     assert.ok(opening.timing, 'the legacy-capability simulation still has a scrim entrance'); immediate(opening.first);
     const duration = opening.timing.duration;
@@ -658,19 +671,21 @@ async function phoneScrim() {
   await check('Reduced motion and desktop preserve an immediate fully painted scrim', async () => {
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
-    const reduced = await open(chosen); report.sheetScrim.push({ name: 'reduced-motion', ...reduced });
+    await selectBrush();
+    const reduced = await open(Q.save, '.ledger-award-dialog'); report.sheetScrim.push({ name: 'reduced-motion', ...reduced });
     immediate(reduced.first); assert.equal(reduced.timing, null); assert.equal(reduced.first.opacity, 1);
     await Q.home(page);
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
     await metrics(page, 1024, 768, 1024, 768);
-    const desktop = await open(chosen); report.sheetScrim.push({ name: 'desktop', ...desktop });
+    await selectBrush();
+    const desktop = await open(Q.save, '.ledger-award-dialog'); report.sheetScrim.push({ name: 'desktop', ...desktop });
     immediate(desktop.first, false); assert.equal(desktop.timing, null); assert.equal(desktop.first.opacity, 1);
     assert.equal(desktop.first.edge.visible, false, 'the mobile sampling edge remains absent on desktop');
     await Q.home(page);
-    assert.deepEqual(await sql(), before, 'motion, review and cancellation never change stored family data');
+    assert.deepEqual(await sql(), before, 'opening and cancelling these dialogs preserves stored family data');
     assert.deepEqual(await snapshot(page), before.state);
     assert.deepEqual(env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method)).map(call => call.path),
-      ['/api/parent/challenge'], 'only the explicit verification step requests a challenge; no authorization or award is submitted');
+      Array(4).fill('/api/parent/challenge'), 'each submitted editor requests a challenge, and cancellations never verify or write an award');
   });
 }
 async function landscape() {
@@ -685,17 +700,17 @@ async function landscape() {
   });
 }
 async function tablet() {
-  await check('An iPad starts with its actual companion and a temporary points choice survives rotation', async () => {
+  await check('An iPad opens on points and keeps the selected partner page during rotation', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('companion'); await companionRenderer();
+    await mode('points'); await noPetRenderer();
     assert.equal(await preference(page), null);
-    await Q.shot(page, 'ipad-companion-default');
-    await B.homeView(page, 'points'); await mode('points'); await noPetRenderer();
-    await metrics(page, 1024, 768, 1024, 768); await mode('points');
-    await metrics(page, 390, 844, 768, 1024); await mode('points');
+    await Q.shot(page, 'ipad-points-default');
+    await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
+    await metrics(page, 1024, 768, 1024, 768); await mode('companion'); await companionHome();
+    await metrics(page, 390, 844, 768, 1024); await mode('companion'); await companionHome();
     assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 768, 1024, 768, 1024); await reload();
-    await mode('companion'); await companionRenderer();
+    await mode('points'); await noPetRenderer();
     await unchanged(before, marker, 'iPad default and temporary choice');
   });
 }
@@ -706,7 +721,7 @@ async function preferences() {
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
     await saveDefault(); assert.equal(await preference(page), 'companion');
     assert.ok((await preferenceWrites(page)).length >= 1);
-    await reload(); await mode('companion'); await companionRenderer();
+    await reload(); await mode('companion'); await companionHome();
     await unchanged(before, marker, 'explicit local default');
   });
   const other = await env.newPage({ width: 768, height: 1024, controlledClock: true });
@@ -715,7 +730,7 @@ async function preferences() {
   await Q.login(other, email, Q.PASSWORD, familyId); await Q.ready(other, familyId); await Q.home(other);
   await check('The same family on another device has an independent local default', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('companion', other); assert.equal(await preference(other), null, 'the first device preference is not copied with the account');
+    await mode('points', other); assert.equal(await preference(other), null, 'the first device preference is not copied with the account');
     await B.homeView(other, 'points'); await saveDefault(other); assert.equal(await preference(other), 'points');
     await reload(other); await mode('points', other); await noPetRenderer(other);
     await reload(); await mode('companion'); assert.equal(await preference(page), 'companion');
@@ -760,6 +775,10 @@ async function sync() {
     return saved.body;
   }
   const week = '[data-testid="home-week-summary"]';
+  const readTrend = () => page.$eval('#main .points-trend', root => ({
+    categories: [...root.querySelectorAll('[data-action="home-category"]')].map(button => [button.dataset.id, button.querySelector('strong').textContent]),
+    readings: root.querySelector('[role="img"]').getAttribute('aria-label')
+  }));
   const daySummary = index => week + ' .points-summary-day:nth-child(' + index + ') > summary';
   const readSummary = () => page.$eval(week, root => {
     const number = node => Number(node.textContent.match(/\d+/)[0]);
@@ -790,14 +809,16 @@ async function sync() {
   Q.report.boundaries.push('The sync case submits a real PIN-authorized API award using a second isolated browser session, then waits for the normal five-second browser poll; it does not inject a state, a response, or a refresh event.');
   await check('An open seven-day summary follows a remote award through polling and preserves expanded dates, focus and scroll', async () => {
     await remoteAction(page, { type: 'parent.setup', method: 'pin', pin: Q.PIN, confirmPin: Q.PIN }, false);
-    await remoteAction(page, { type: 'points.add', name: '合成昨天已完成', points: 3, reason: '保留昨天展开的明细' });
+    await remoteAction(page, { type: 'points.add', name: '合成昨天已完成', categoryId: 'study', points: 3, reason: '保留昨天展开的明细' });
     await env.setClock(Date.parse('2026-11-20T04:30:00Z'));
-    await remoteAction(page, { type: 'points.add', name: '合成今天已完成', points: 5, reason: '保留今天关闭的明细' });
+    await remoteAction(page, { type: 'points.add', name: '合成今天已完成', categoryId: 'habits', points: 5, reason: '保留今天关闭的明细' });
     await reload();
     const other = await env.newPage({ width: 390, height: 844, controlledClock: true });
     await other.goto(env.origin, { waitUntil: 'load' }); await Q.waitView(other, 'login');
     await Q.login(other, email, Q.PASSWORD, familyId); await Q.ready(other, familyId);
     assert.notEqual(other.browserContext(), page.browserContext(), 'the remote endpoint has an independent login session');
+    const originalTrend = await readTrend();
+    assert.deepEqual(originalTrend.categories, [['habits', '5 分'], ['study', '3 分']]);
     await click(page, a('home-week')); await page.waitForSelector(week);
     const baseline = await readSummary();
     assert.deepEqual(baseline.stats, [8, 2, 2]);
@@ -816,7 +837,7 @@ async function sync() {
     };
     page.on('response', receive);
     try {
-      const saved = await remoteAction(other, { type: 'points.add', name: '合成远端轮询加分', points: 7,
+      const saved = await remoteAction(other, { type: 'points.add', name: '合成远端轮询加分', categoryId: 'study', points: 7,
         reason: '另一台设备刚完成的鼓励', at: '2026-11-20T04:29:00.000Z' });
       assert.equal(saved.revision, beforeUI.revision + 1);
       await page.waitForFunction(expected => window.FamilyDemo.getUI().revision === expected &&
@@ -842,6 +863,21 @@ async function sync() {
         'polling preserves the user-selected expanded and collapsed dates');
       assert.equal(afterPosition.focusedDate, position.focusedDate, 'polling keeps keyboard focus on the selected date');
       assert.ok(Math.abs(afterPosition.scrollTop - position.scrollTop) <= 1, 'polling preserves the summary scroll position');
+      await Q.home(page);
+      const updatedTrend = await readTrend();
+      assert.deepEqual(updatedTrend.categories, [['study', '10 分'], ['habits', '5 分']]);
+      assert.match(updatedTrend.readings, /学习。[^。]*11月19日 3 分，11月20日 7 分/);
+      assert.match(updatedTrend.readings, /生活习惯。[^。]*11月19日 0 分，11月20日 5 分/);
+      await click(page, a('home-category', 'study'));
+      assert.equal(await page.$eval('#home-week-filter', select => select.value), 'category:study');
+      const details = await page.$$eval('.points-detail-records strong', nodes => nodes.map(node => node.textContent));
+      assert.deepEqual(details, ['合成远端轮询加分', '合成昨天已完成']);
+      report.sync.trends = { before: originalTrend, after: updatedTrend, details };
+      await Q.home(page); await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
+      const pointsSwitch = '.home-mode-switch ' + a('home-view', 'points');
+      await B.reachable(page, pointsSwitch); await click(page, pointsSwitch);
+      await mode('points'); assert.deepEqual(await readTrend(), updatedTrend);
+      assert.equal(await page.$eval(pointsSwitch, node => node === document.activeElement), true);
       assert.deepEqual(await sql(), { revision: saved.revision, state: saved.state }, 'reading the open summary does not create any extra family write');
     } finally { page.off('response', receive); }
   });

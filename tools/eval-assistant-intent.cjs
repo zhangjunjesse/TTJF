@@ -144,7 +144,7 @@ function selectCases(groups = [], caseIds = []) {
 }
 
 function sourceHashes() {
-  const files = ['tools/eval-assistant-intent.cjs', 'assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs', 'assistant.js', 'model.js', 'config/assistant/system.md', 'config/assistant/tools.json'];
+  const files = ['tools/eval-assistant-intent.cjs', 'assistant-service.cjs', 'assistant-chat.cjs', 'assistant-tools.cjs', 'assistant.js', 'model.js', 'config/assistant/system.md', 'config/assistant/tools.json', 'assistant-agent.cjs', 'assistant-agent-calendar.cjs', 'assistant-agent-points.cjs', 'assistant-agent-gifts.cjs', 'assistant-calendar.cjs', 'config/assistant/points.md', 'config/assistant/gifts.md', 'config/assistant/calendar.md', 'config/assistant/analysis.md'];
   return Object.fromEntries(files.map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex')]));
 }
 
@@ -207,9 +207,9 @@ async function runCase(item, attempt, context) {
     const check = (name, passed, expected, actual) => observation.checks.push({ name, passed: !!passed, expected, actual });
     check('business_state_unchanged', JSON.stringify(state) === original, true, JSON.stringify(state) === original);
     if (observation.result) {
-      const expectedSource = mode === 'model' ? 'model' : 'local';
+      const expectedSource = 'model';
       check('actual_response_source', observation.result.source === expectedSource, expectedSource, observation.result.source ?? null);
-      check('actual_response_mode', observation.result.mode === (mode === 'model' ? 'connected' : 'local'), mode === 'model' ? 'connected' : 'local', observation.result.mode ?? null);
+      check('actual_response_mode', observation.result.mode === ('connected'), 'connected', observation.result.mode ?? null);
       turn.expect(observation.result, check);
       observation.status = observation.checks.every(row => row.passed) ? 'passed' : 'behavior_failure';
       messages.push({ role: 'user', text: turn.text }, { role: 'assistant', text: wordingOf(observation.result) });
@@ -229,7 +229,7 @@ async function runCase(item, attempt, context) {
 }
 
 function validateOptions(options) {
-  if (!['model', 'local'].includes(options.mode)) throw new Error('INVALID_MODE');
+  if (options.mode !== 'model') throw new Error('INVALID_MODE');
   if (!Number.isSafeInteger(options.repeat) || options.repeat < 1 || options.repeat > 20) throw new Error('INVALID_REPEAT');
   if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 60000) throw new Error('INVALID_TIMEOUT');
 }
@@ -241,11 +241,11 @@ async function runEvaluation(options = {}) {
   const base = path.resolve(options.outDir || path.join(ROOT, 'data', 'assistant-intent-' + Model.dateKey(new Date(), 'Asia/Shanghai').replace(/-/g, '')));
   const runDir = path.join(base, 'run-' + new Date().toISOString().replace(/[^0-9TZ]/g, '') + '-' + crypto.randomBytes(3).toString('hex'));
   fs.mkdirSync(runDir, { recursive: true });
-  const provider = options.providerOptions || {}, apiKey = mode === 'local' ? '' : (provider.apiKey ?? process.env.AI_API_KEY ?? '');
-  const evidenceType = mode === 'local' ? 'local_rule_baseline' : provider.fetch ? 'controlled_provider_runner_check' : 'configured_provider_intent_check';
+  const provider = options.providerOptions || {}, apiKey = (provider.apiKey ?? process.env.AI_API_KEY ?? '');
+  const evidenceType = provider.fetch ? 'controlled_provider_runner_check' : 'configured_provider_intent_check';
   const write = outputWriter(runDir, apiKey), calls = [];
   const summary = { version: 2, status: 'running', requestedMode: mode, evidenceType, externalModelRun: mode === 'model' && !provider.fetch,
-    transport: mode === 'local' ? 'local_no_network' : provider.fetch ? 'injected_fetch_not_a_real_model_verification' : 'normal_provider_fetch', fixedNow: FIXED_NOW,
+    transport: provider.fetch ? 'injected_fetch_not_a_real_model_verification' : 'normal_provider_fetch', fixedNow: FIXED_NOW,
     assessmentScope: 'Exit code and status report automatic assertions only. Open-ended content has a separate pending human review.',
     boundary: 'Synthetic in-memory family only; service.chat interpretation, no SaaS persistence, microphone, UI, or real parent authorization.',
     startedAt: new Date().toISOString(), runDir, sourceHashes: sourceHashes(), selectedCaseIds: selected.map(item => item.id),
@@ -254,11 +254,12 @@ async function runEvaluation(options = {}) {
   write('summary.json', summary); progress(null);
   let service;
   try {
-    service = createAssistantService({ ...provider, apiKey, chatEnabled: mode === 'model', formOnly: false, timeoutMs,
+    service = createAssistantService({ ...provider, apiKey, chatEnabled: true, timeoutMs,
+      ...(provider.fetch ? {model:'deepseek-flash'} : {}),
       fetch: observedFetch(provider.fetch || global.fetch, calls) });
     summary.chatStatus = service.chatStatus();
     if (mode === 'model' && summary.chatStatus.mode !== 'connected') throw new Error('AI_API_KEY_REQUIRED');
-    summary.model = mode === 'model' ? (provider.model || process.env.AI_MODEL || 'gpt-4.1-mini') : null;
+    summary.model = mode === 'model' ? (provider.model || process.env.AI_MODEL || 'deepseek-flash') : null;
   } catch (_) {
     summary.status = 'configuration_error'; summary.errorCode = 'AI_CONFIGURATION_INVALID_OR_MISSING'; summary.exitCode = EXIT.api;
     summary.externalModelRun = false; summary.finishedAt = new Date().toISOString();
@@ -304,7 +305,7 @@ function help() {
     '  --case ID[,ID]   Select individual cases; --list shows their inputs.\n' +
     '  --repeat 1..20   Independent repetitions, saved in a new run directory.\n' +
     '  --out DIRECTORY --timeout-ms 12000\n' +
-    '  --mode model|local  Default model requires AI_API_KEY; local is explicitly not a model evaluation.\n' +
+    '  --mode model  Requires AI_API_KEY.\n' +
     '  --list --help\n' +
     'Exit: 0 automatic checks passed; 1 behavioral failure; 2 API/service/configuration error; 3 both.\n' +
     'Open-ended content needs the separate human review saved with its response; an automatic pass does not grade content quality.\n' +

@@ -7,11 +7,12 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const M=require('../model.js');
 const T=require('../assistant-tools.cjs');
-const {createAssistantService}=require('../assistant-service.cjs');
+const {createAssistantService}=require('./assistant-fixture.cjs');
 const now=new Date('2026-11-22T09:00:00+08:00');
 const seed=()=>M.createSeed(now);
 const validAvatar='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+KvAkAAAAASUVORK5CYII=';
-const local=()=>createAssistantService({apiKey:'',chatEnabled:false});
+const ask=()=>tools([['ask_clarification',{question:'请核对要办理的操作和分数。'}]]);
+const call=(name,args={})=>tools([[name,args]]);
 function provider(message,inspect) {
   return async (url,options)=>{
     if (inspect) inspect(url,options,JSON.parse(options.body));
@@ -27,243 +28,59 @@ function tools(calls,inspect) {
 }
 function types(result) { return (result.kind==='steps'?result.steps:[result]).filter(row=>row.kind==='action').map(row=>row.action.type); }
 
-test('config: system prompts and 24 public tool contracts are readable and server-bounded',()=>{
-  for (const name of ['system.md','legacy-system.md','point-item-create-system.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
-  const definitions=T.toolDefinitions(); assert.equal(definitions.length,24);
+test('config: system prompts and 28 public tool contracts are readable and server-bounded',()=>{
+  for (const name of ['system.md','points.md','gifts.md','analysis.md','calendar.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
+  const definitions=T.toolDefinitions(); assert.equal(definitions.length,28);
   for (const tool of definitions) { assert.equal(tool.type,'function'); assert.ok(tool.function.description); assert.equal(tool.function.parameters.additionalProperties,false); }
   assert.equal(T.validateCall('__proto__',{}),false);
   assert.equal(T.validateCall('read_balance',{grant:'fake'}),false);
   assert.equal(T.validateCall('read_ledger',{days:0}),false);
   assert.equal(T.validateCall('read_tasks',{date:'2026-11-22',includeDone:'true'}),false);
+  assert.equal(T.validateCall('draft_point_category',{name:'饮食习惯'}),true);
+  for (const args of [{name:'钓鱼',id:'foreign'},{name:'旧分类',archived:false},{name:''}]) {
+    assert.equal(T.validateCall('draft_point_category',args),false);
+  }
+  assert.equal(T.validateCall('draft_award',{name:'吃饭很快',points:5,categoryId:'',newCategoryName:'饮食习惯'}),false);
   for (const after of [[],[-1],[6],[0,0]]) assert.equal(T.validateCall('read_balance',{after}),false);
   assert.equal(T.validateCall('read_balance',{after:[0]}),true); assert.equal(T.validateCall('cancel_draft',{}),true);
   definitions[0].function.name='changed'; assert.equal(T.toolDefinitions()[0].function.name,'read_balance');
 });
-test('local: recurring rule and a single actual award stay distinct without writing state',async()=>{
-  const state=seed(),before=JSON.stringify(state),service=local();
-  const rule=await service.chat('以后自己读书满二十分钟，奖励五分',state,now);
-  const award=await service.chat('今天独立阅读加5分',state,now);
-  assert.equal(rule.action.type,'pointItem.save'); assert.equal(rule.action.payload.item.points,5);
-  assert.deepEqual(award.action,{type:'points.add',payload:{name:'独立阅读',points:5}});
-  assert.equal(award.source,'local'); assert.equal(award.mode,'local');
-  assert.equal(JSON.stringify(state),before);
-});
-test('local: a homophone in an award keeps the behavior and score without awarding ordinary portions',async()=>{
-  const service=local(), state=seed();
-  state.pointItems.push({id:'water-plants',name:'照看薄荷',points:5,enabled:true});
-  state.pointItems.push({id:'disabled-plants',name:'照看罗勒',points:5,enabled:false});
-  const before=JSON.stringify(state);
-  for (const [input,name,points] of [
-    ['自己刷牙加一份','自己刷牙',1],
-    ['自己刷牙加一分','自己刷牙',1],
-    ['自己睡觉加一份','自己睡觉',1],
-    ['自己睡觉，加 １ 份！','自己睡觉',1],
-    ['照看薄荷，加 2 份。','照看薄荷',2],
-    ['照看薄荷，加２份！','照看薄荷',2]
-  ]) {
-    const result=await service.chat(input,state,now);
-    assert.deepEqual(result.action,{type:'points.add',payload:{name,points}},input);
-  }
-  for (const input of ['早餐再加一份','给我一份早餐','刷牙杯加一份','不要给自己刷牙加一份',
-    '照看罗勒加一份','自己睡觉加一份早餐','自己睡觉加一份吗？','自己睡觉不加一份',
-    '自己睡觉加一份，刷牙加二份','早餐+1份']) {
-    assert.ok(!types(await service.chat(input,state,now)).includes('points.add'),input);
-  }
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: a single positive award sign preserves the behavior as an uncommitted draft',async()=>{
-  const service=local(),state=seed(),before=JSON.stringify(state);
-  for (const [input,name,points] of [
-    ['自己睡觉+1分','自己睡觉',1],
-    ['自己睡觉 ＋ １ 分。','自己睡觉',1],
-    ['自己睡觉，+ 1 分！','自己睡觉',1],
-    ['行为：自己睡觉，＋１分。','自己睡觉',1],
-    ['自己刷牙+一分','自己刷牙',1],
-    ['整理书包 + ２ 分!','整理书包',2],
-    ['自己睡觉加１分。','自己睡觉',1],
-    ['主动帮助别人+1分','主动帮助别人',1],
-    ['主动请教问题+1分','主动请教问题',1],
-    ['没有挑食+1分','没有挑食',1],
-    ['不用提醒就自己刷牙+1分','不用提醒就自己刷牙',1],
-    ['独立阅读20分钟+1分','独立阅读20分钟',1]
-  ]) {
-    const result=await service.chat(input,state,now);
-    assert.equal(result.kind,'action',input+': '+JSON.stringify(result));
-    assert.deepEqual(result.action,{type:'points.add',payload:{name,points}},input);
-    assert.equal(result.source,'local');
-    assert.equal(result.mode,'local');
-  }
-  assert.equal(JSON.stringify(state),before,'the assistant only prepares an editable draft');
-});
-
-test('local: positive award notation does not turn questions, negations or calculations into awards',async()=>{
-  const service=local(),state=seed(),before=JSON.stringify(state);
-  for (const input of [
-    '+1分','35+100等于多少','35+100分','自己睡觉+1+2分','自己睡觉+-1分','自己睡觉＋－１分',
-    '自己睡觉+1.5分','自己睡觉＋１．５分','自己睡觉+1分，刷牙+2分','自己睡觉+1分还是+2分',
-    '自己睡觉+1分钟','自己睡觉加一份钟','自己睡觉+1分吗？','自己睡觉+1分？',
-    '不要给自己睡觉+1分','自己睡觉别+1分','别给自己睡觉＋１分','自己睡觉-1分',
-    '自己睡觉+1分，1+2等于几','没有自己睡觉+1分','不想给自己睡觉+1分',
-    '自己睡觉无需+1分','查询自己睡觉+1分','查看自己睡觉+1分','如果自己睡觉+1分',
-    '三十五+一百分','查一下自己睡觉+1分','自己睡觉不需要+1分','自己睡觉不用+1分',
-    '不用给自己睡觉+1分','不需要给自己睡觉+1分','请问自己睡觉+1分',
-    '自己睡觉没必要+1分','没必要给自己睡觉+1分'
-  ]) {
-    assert.ok(!types(await service.chat(input,state,now)).includes('points.add'),input);
-  }
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: plus signs in reminder text keep the existing reminder route',async()=>{
+test('model: a reminder completion is a candidate and never silently awards points',async()=>{
   const state=seed(),before=JSON.stringify(state);
-  const result=await local().chat('明天七点提醒做1+1练习题',state,now);
-  assert.equal(result.kind,'action',JSON.stringify(result));
-  assert.deepEqual(result.action,{type:'task.save',payload:{task:{type:'task',title:'做1+1练习题',date:'2026-11-23',time:'07:00',note:'',remindDays:0}}});
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: reminder titles containing award notation keep the existing reminder route',async()=>{
-  const state=seed(),before=JSON.stringify(state);
-  for (const title of ['自己睡觉+1分','自己睡觉＋１分']) {
-    const result=await local().chat('明天七点提醒'+title,state,now);
-    assert.equal(result.kind,'action',JSON.stringify(result));
-    assert.deepEqual(result.action,{type:'task.save',payload:{task:{type:'task',title,date:'2026-11-23',time:'07:00',note:'',remindDays:0}}});
-  }
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: conversational queries and calculations with award notation never become awards',async()=>{
-  const service=local(),state=seed(),before=JSON.stringify(state);
-  for (const input of [
-    '我想查询自己睡觉+1分','我想查一下自己睡觉+1分','能帮我查一下自己睡觉+1分',
-    '请你帮我查一下自己睡觉+1分',
-    '算一下35+100分','计算35+100分','请帮我算一算３５＋１００分'
-  ]) {
-    assert.equal((await service.chat(input,state,now)).kind,'clarify',input);
-  }
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: negated operations and unfinished behaviors with award notation require clarification',async()=>{
-  const service=local(),state=seed(),before=JSON.stringify(state);
-  for (const input of [
-    '自己睡觉不要再+1分','不要再给自己睡觉+1分','请不要再给自己睡觉+1分',
-    '先不要给自己睡觉+1分','自己睡觉不再+1分','没有按时睡觉+1分','没有独立完成作业+1分'
-  ]) {
-    assert.equal((await service.chat(input,state,now)).kind,'clarify',input);
-  }
-  assert.equal(JSON.stringify(state),before);
-});
-
-test('local: enabled positive-habit templates keep their negated names in award notation',async()=>{
-  const state=seed(),service=local();
-  state.pointItems.push({id:'no-temper',name:'没发脾气',points:5,enabled:true});
-  const before=JSON.stringify(state);
-  const result=await service.chat('没发脾气+2分',state,now);
-  assert.equal(result.kind,'action',JSON.stringify(result));
-  assert.deepEqual(result.action,{type:'points.add',payload:{name:'没发脾气',points:2}});
-  assert.equal(JSON.stringify(state),before);
-});
-test('local: unspecified reasons never overwrite a manually completed award form',async()=>{
-  for (const text of ['今天独立阅读加5分','行为：阅读，加5分','自主阅读，加5分']) {
-    const result=await local().chat(text,seed(),now,{context:{form:'points',view:'points'}});
-    assert.equal(result.kind,'action',JSON.stringify(result));
-    assert.equal(Object.hasOwn(result.action.payload,'reason'),false);
-    const manuallyFilled={name:'手填行为',points:3,reason:'自己选了一本书'};
-    assert.equal({...manuallyFilled,...result.action.payload}.reason,'自己选了一本书');
-  }
-  const explicit=await local().chat('行为：阅读，原因：自己选了一本书，加5分',seed(),now);
-  assert.equal(explicit.action.payload.reason,'自己选了一本书');
-});
-test('local: incomplete rules retain known fields and accept a later score',async()=>{
-  const service=local(),state=seed(),draft=await service.chat('每天阅读20分钟',state,now);
-  assert.equal(draft.kind,'form'); assert.deepEqual(draft.fields,{name:'每天阅读20分钟'});
-  const next=await service.chat('5分',state,now,{draft,messages:[{role:'user',text:'每天阅读20分钟'}]});
-  assert.equal(next.action.type,'pointItem.save'); assert.equal(next.action.payload.item.points,5);
-  assert.equal(next.action.payload.item.name,'每天阅读20分钟');
-});
-test('local: the latest correction switches between rule and award without borrowing a preset reason',async()=>{
-  const service=local(),state=seed();
-  const rule=await service.chat('每天独立阅读，每次5分',state,now);
-  const once=await service.chat('不是规则，只给这次，改成8分',state,now,{draft:rule});
-  assert.equal(once.action.type,'points.add'); assert.equal(once.action.payload.points,8); assert.equal(once.action.payload.reason,undefined);
-  const recurring=await service.chat('不是这次，是以后每次，改成6分',state,now,{draft:once});
-  assert.equal(recurring.action.type,'pointItem.save'); assert.equal(recurring.action.payload.item.points,6);
-});
-test('local: rule edits require a unique current entity and keep untouched fields',async()=>{
-  const state=seed(),before=JSON.stringify(state),service=local();
-  const result=await service.chat('把自主阅读改成每次8分',state,now);
-  assert.equal(result.action.payload.item.id,'point-reading'); assert.equal(result.action.payload.item.points,8);
-  assert.equal(result.action.payload.item.reason,state.pointItems[0].reason);
-  state.pointItems.push({...state.pointItems[0],id:'duplicate-reading'});
-  assert.equal((await service.chat('把自主阅读改成每次8分',state,now)).kind,'clarify');
-  state.pointItems.pop(); assert.equal(JSON.stringify(state),before);
-});
-test('local: selected rule and reminder edits work with short corrections',async()=>{
-  const service=local(),state=seed();
-  const rule=await service.chat('分值改为8分',state,now,{context:{form:'pointItem',targetId:'point-reading'}});
-  assert.equal(rule.action.payload.item.id,'point-reading'); assert.equal(rule.action.payload.item.points,8);
-  const reminder=await service.chat('改到明天八点',state,now,{context:{form:'task',view:'reminders',targetId:'task-bag'}});
-  assert.equal(reminder.action.payload.task.id,'task-bag'); assert.equal(reminder.action.payload.task.date,'2026-11-23');
-  assert.equal(reminder.action.payload.task.time,'08:00');
-});
-test('local: balance, ledger, week, rules, requests and settings are deterministic live queries',async()=>{
-  const state=M.apply(seed(),{id:'pet-spend',type:'pet.buy',itemId:'snack',quantity:1,expectedPoints:3},now),before=JSON.stringify(state),service=local();
-  const balance=await service.chat('积分余额',state,now), ledger=await service.chat('查看积分流水',state,now), week=await service.chat('查看七日小结',state,now);
-  assert.equal(balance.data.available,85); assert.equal(ledger.data.rows.find(row=>row.kind==='partner').points,-3); assert.equal(week.data.available,85);
-  assert.equal((await service.chat('有哪些常用行为规则',state,now)).query.type,'rules');
-  assert.equal((await service.chat('看看兑换申请记录',state,now)).data.rows.length,0);
-  assert.equal((await service.chat('查看家庭积分设置',state,now)).data.monthEndDays,3);
-  assert.equal(JSON.stringify(state),before);
-});
-test('local: reward queries use availability and never propose redemption for only-check requests',async()=>{
-  const state=seed(),before=JSON.stringify(state),service=local();
-  const result=await service.chat('只查不兑，看看够不够换汉堡',state,now);
-  assert.equal(result.kind,'answer'); assert.equal(result.data.rows.length,1); assert.equal(result.data.rows[0].id,'reward-burger');
-  assert.equal(result.data.rows[0].allowed,true); assert.deepEqual(types(result),[]);
-  const weekday=await service.chat('只查不兑，看看够不够换汉堡',state,new Date('2026-11-23T09:00:00+08:00'));
-  assert.equal(weekday.data.rows[0].allowed,false); assert.match(weekday.answer,/周六|周日/);
-  const selected=await service.chat('选定礼品还差多少分',state,now,{context:{form:'reward',targetId:'reward-trip'}});
-  assert.equal(selected.data.rows[0].gap,92);
-  assert.equal(JSON.stringify(state),before);
-});
-test('local: a reminder completion is a candidate and never silently awards points',async()=>{
-  const state=seed(),before=JSON.stringify(state);
-  const result=await local().chat('完成读一会儿喜欢的书',state,now);
+  const result=await call('draft_reminder_status',{taskId:'task-reading',operation:'done'}).chat('完成读一会儿喜欢的书',state,now);
   assert.deepEqual(result.action,{type:'task.toggle',payload:{taskId:'task-reading'}});
   assert.equal(JSON.stringify(state),before);
 });
-test('local: verification, family, partner, farm and profile requests route without networking',async()=>{
-  const service=local();
+test('model: verification, family, partner, farm and profile requests route through model tools',async()=>{
+
   for (const [text,route] of [['帮我答家长验证题','parent'],['邀请家庭成员','family'],['给伙伴换装扮','partner'],['打开农场','farm'],['修改孩子头像','profile']]) {
-    const result=await service.chat(text,seed(),now); assert.equal(result.kind,'route'); assert.equal(result.route,route); assert.equal(result.source,'local');
+    const result=await call('open_view',{route}).chat(text,seed(),now); assert.equal(result.kind,'route'); assert.equal(result.route,route); assert.equal(result.source,'model');
   }
 });
-test('local: an explicitly configured legacy provider does not authorize sending ordinary chat',async()=>{
+test('model: an explicitly configured legacy provider does not authorize sending ordinary chat',async()=>{
   let calls=0;
   const service=createAssistantService({apiKey:'test-key',chatEnabled:false,formOnly:false,fetch:async()=>{calls++;throw new Error('unexpected');}});
-  assert.equal((await service.chat('积分余额',seed(),now)).source,'local'); assert.equal(calls,0);
-  assert.equal(service.status().mode,'connected'); assert.equal(service.chatStatus().mode,'local');
+  await assert.rejects(service.chat('积分余额',seed(),now),/ASSISTANT_UNAVAILABLE/); assert.equal(calls,0);
+  assert.equal(service.status().mode,'unavailable'); assert.equal(service.chatStatus().mode,'unavailable');
 });
-test('local: form-only AI keeps its isolated new-rule flow and never sends history or drafts',async()=>{
+test('model: new-rule form keeps its isolated new-rule flow and never sends history or drafts',async()=>{
   let calls=0;
-  const service=createAssistantService({apiKey:'test-key',formOnly:true,chatEnabled:false,fetch:provider({content:JSON.stringify({kind:'form',form:'pointItem',fields:{name:'每天阅读20分钟',points:5}})},(_url,_options,body)=>{
+  const service=tools([['draft_rule',{name:'每天阅读20分钟',points:5}]],(_url,_options,body)=>{
     calls++; const input=JSON.parse(body.messages[1].content);
-    assert.deepEqual(input.context,{inputMode:'pointItemCreate'}); assert.equal(input.messages,undefined); assert.equal(input.draft,undefined);
+    assert.deepEqual(input.context,{scope:'pointItemCreate',pointCategories:M.pointCategories(state).map(({id,name})=>({id,name}))}); assert.deepEqual(input.messages,[]); assert.equal(input.draft,null);
     assert.doesNotMatch(JSON.stringify(body),/HISTORY_PRIVATE|PRIVATE_PARENT|PRIVATE_AVATAR|seed-p1/);
-  })});
+  });
   const state=seed(); state.parent={hash:'PRIVATE_PARENT'}; state.childAvatar=validAvatar;
-  const result=await service.chat('每天阅读20分钟，奖励5分',state,now,{context:{form:'pointItem'},messages:[{role:'user',text:'HISTORY_PRIVATE'}]});
+  const result=await service.interpret('每天阅读20分钟，奖励5分',state,now,{context:'pointItemCreate',messages:[{role:'user',text:'HISTORY_PRIVATE'}]});
   assert.equal(result.mode,'connected'); assert.equal(result.action.type,'pointItem.save'); assert.equal(calls,1);
-  await service.chat('积分余额',seed(),now,{context:{form:'pointItem'},messages:[{role:'user',text:'HISTORY_PRIVATE'}]}); assert.equal(calls,1);
+
 });
-test('local: Shanghai family day is preserved when the host timezone is UTC',async()=>{
+test('model: Shanghai family day is preserved when the host timezone is UTC',async()=>{
   const prior=process.env.TZ; process.env.TZ='UTC';
   try {
-    const actual=new Date('2026-11-22T16:30:00Z'),result=await local().chat('今天早上七点半提醒带水杯',seed(),actual);
+    const actual=new Date('2026-11-22T16:30:00Z'),result=await call('draft_reminder',{title:'带水杯',date:'2026-11-23',time:'07:30'}).chat('今天早上七点半提醒带水杯',seed(),actual);
     assert.equal(result.action.payload.task.date,'2026-11-23'); assert.equal(result.action.payload.task.time,'07:30');
-    assert.equal((await local().chat('查看七日小结',seed(),actual)).data.to,'2026-11-23');
+    assert.equal((await call('read_week_summary').chat('查看七日小结',seed(),actual)).data.to,'2026-11-23');
   } finally { process.env.TZ=prior; }
 });
 test('model: trusted tool calls read minimized state and keep bounded history as conversation data',async()=>{
@@ -273,7 +90,7 @@ test('model: trusted tool calls read minimized state and keep bounded history as
     calls++; const input=JSON.parse(body.messages[1].content);
     assert.equal(input.context.familyDay,'2026-11-22'); assert.equal(input.messages.length,3); assert.equal(input.messages[0].text,'我想查看积分');
     assert.match(input.messages[1].text,/密码.*解释密码管理/); assert.equal(input.messages[2].role,'assistant'); assert.equal(input.messages[2].text,'FABRICATED_ANSWER');
-    assert.equal(body.tools.length,24); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
+    assert.deepEqual(body.tools.map(t=>t.function.name).sort(),['ask_clarification','cancel_draft','load_skill','open_view','read_balance','respond_conversation']); assert.doesNotMatch(options.body,/PRIVATE_AUTH|PRIVATE_PRESET|CREDENTIAL_SENTINEL|999999|seed-p1|seed-r1/);
     assert.doesNotMatch(options.body,/data:image/);
   });
   const result=await service.chat('积分余额',state,now,{messages:[{role:'user',text:'我想查看积分'},{role:'user',text:'密码 CREDENTIAL_SENTINEL，解释密码管理'},{role:'assistant',text:'FABRICATED_ANSWER',result:{answer:'999999分'}}]});
@@ -298,7 +115,7 @@ test('model: explicit credentials are masked in the outgoing turn and past messa
   assert.equal(result.source,'model');
 });
 
-test('model: unrelated catalogs stay local and truncation or ambiguous matches are explicit',async()=>{
+test('model: only explicitly selected records enter context even when names appear in the message',async()=>{
   const state=seed(); state.tasks[0].title='UNRELATED_TASK_SENTINEL'; state.rewards[0].name='UNRELATED_REWARD_SENTINEL';
   const service=tools([['read_balance',{}]],(_url,options,body)=>{
     const context=JSON.parse(body.messages[1].content).context;
@@ -309,9 +126,13 @@ test('model: unrelated catalogs stay local and truncation or ambiguous matches a
   for (let index=0;index<8;index++) state.rewards.push({id:'matching-'+index,name:'绘本',points:10,category:'daily',icon:'pencil',enabled:true});
   const duplicate=tools([['read_rewards',{}]],(_url,_options,body)=>{
     const context=JSON.parse(body.messages[1].content).context;
-    assert.equal(context.rewards.length,6); assert.equal(context.disclosure.truncated.rewards,true); assert.equal(context.disclosure.ambiguous.rewards,true);
+    assert.deepEqual(context.rewards,[]);
   });
   await duplicate.chat('绘本够不够',state,now);
+  await tools([['read_rewards',{}]],(_url,_options,body)=>{
+    const context=JSON.parse(body.messages[1].content).context;
+    assert.deepEqual(context.rewards.map(row=>row.id),['matching-7']);
+  }).chat('余额',state,now,{context:{form:'reward',targetId:'matching-7'}});
 });
 test('model: selected older quotations and assistant wording survive within the history budget',async()=>{
   const messages=[{role:'user',text:'EARLY_RELEVANT_RULE 阅读每次8分'}];
@@ -359,6 +180,29 @@ test('model: valid explicit entity IDs control candidates while missing IDs rema
   assert.equal(unknown.kind,'clarify'); assert.equal(unknown.source,'model'); assert.deepEqual(types(unknown),[]);
   assert.equal(JSON.stringify(state),before);
 });
+test('two edits of one saved rule cannot compete for confirmation, but distinct rules can',async()=>{
+  const state=seed(),before=structuredClone(state);
+  const rename=['draft_rule',{id:'point-reading',name:'晚间阅读'}];
+  const points=['draft_rule',{id:'point-reading',points:2}];
+  for(const other of [points,['draft_rule_delete',{itemId:'point-reading'}]]) {
+    await assert.rejects(tools([rename,other]).chat('晚间阅读，每次两分',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+  const separate=await tools([points,['draft_rule',{id:'point-focus',points:3}]]).chat('阅读改两分，专注改三分',state,now);
+  assert.deepEqual(separate.steps.map(row=>row.action.payload.item.id),['point-reading','point-focus']);
+  assert.deepEqual(state,before);
+});
+test('a saved rule edit may only report its pending card before confirmation',async()=>{
+  const state=seed(),before=structuredClone(state),content='已经保存，每次两分。';
+  const edit=['draft_rule',{id:'point-reading',points:2}];
+  const message={content,tool_calls:[{id:'edit',type:'function',function:{name:edit[0],arguments:JSON.stringify(edit[1])}}]};
+  const service=createAssistantService({apiKey:'test-key',chatEnabled:true,fetch:provider(message)});
+  const result=await service.chat('把阅读改成每次两分',state,now);
+  assert.equal(result.kind,'action');
+  assert.deepEqual(result.action.payload.item,edit[1]);
+  assert.ok(!JSON.stringify(result).includes(content));
+  await assert.rejects(tools([edit,['respond_conversation',{message:content}]]).chat('把阅读改成每次两分',state,now),/ASSISTANT_UNAVAILABLE/);
+  assert.deepEqual(state,before);
+});
 test('model: valid provider scores are not replaced by numbers parsed from the utterance',async()=>{
   const state=seed(),before=JSON.stringify(state),draft={kind:'action',action:{type:'pointItem.save',payload:{item:{name:'阅读',points:5}}}};
   for (const text of ['每天阅读20分钟','每天阅读3次','每天阅读奖励3.5分','每天阅读奖励-5分','改成8分']) {
@@ -382,13 +226,16 @@ test('model: provider award names and reasons remain intact without text-based r
   assert.equal(Object.hasOwn(without.action.payload,'reason'),false,'the program does not add omitted model fields');
   assert.equal(JSON.stringify(state),before);
 });
-test('model: provider chooses award, rule or redemption candidate independently of wording',async()=>{
+test('model: provider chooses a candidate for open-ended requests and respects an explicit redemption inquiry',async()=>{
   const state=seed(),before=JSON.stringify(state);
   const award=await tools([['draft_award',{name:'阅读',points:5}]]).chat('以后每天阅读每次5分',state,now);
   assert.equal(award.kind,'action'); assert.equal(award.action.type,'points.add'); assert.equal(award.source,'model');
   for (const [name,type] of [['draft_redemption_request','redemption.request'],['draft_direct_redemption','reward.redeem']]) {
-    const result=await tools([[name,{rewardId:'reward-burger'}]]).chat('只查不兑，看看够不够换汉堡',state,now);
+    const service=tools([[name,{rewardId:'reward-burger'}]]);
+    const result=await service.chat('帮我处理一下汉堡这件事',state,now);
     assert.equal(result.kind,'action'); assert.equal(result.action.type,type); assert.equal(result.source,'model');
+    const inquiry=await call('read_rewards',{rewardId:'reward-burger'}).chat('只查不兑，看看够不够换汉堡',state,now);
+    assert.equal(inquiry.query.type,'rewards'); assert.deepEqual(types(inquiry),[]);
   }
   assert.equal(JSON.stringify(state),before,'model proposals never perform the mutation');
 });
@@ -416,8 +263,8 @@ test('model: provider failures, timeout and invalid transport reject instead of 
   ];
   for (const service of failures) await assert.rejects(service.chat('积分余额',state,now),error=>error instanceof Error && !/PRIVATE_|test-key/.test(error.message));
   assert.equal(JSON.stringify(state),before);
-  const disabled=await local().chat('积分余额',state,now);
-  assert.equal(disabled.data.available,88); assert.equal(disabled.source,'local'); assert.equal(disabled.mode,'local');
+  await assert.rejects(createAssistantService({apiKey:'',chatEnabled:false}).chat('积分余额',state,now),/ASSISTANT_UNAVAILABLE/);
+
 });
 test('followup: committed status reaches the model and a new proposal still waits for confirmation',async()=>{
   const state=seed(),before=JSON.stringify(state),draft={kind:'action',action:{type:'points.add',payload:{name:'阅读',points:5}}}; let calls=0;
@@ -438,7 +285,7 @@ test('followup: ordered draft context keeps real statuses and excludes action cr
 });
 test('followup: add-then-check waits for the real commit, sees the new balance, and never requests redemption',async()=>{
   const state=seed(); state.rewards.push({id:'reward-book',name:'绘本',points:93,category:'daily',icon:'pencil',enabled:true});
-  const before=JSON.stringify(state),result=await local().chat('今天独立阅读加5分，加完看看能不能换绘本，先别兑换',state,now);
+  const before=JSON.stringify(state),result=await tools([['draft_award',{name:'独立阅读',points:5}],['read_rewards',{rewardId:'reward-book',after:[0]}]]).chat('今天独立阅读加5分，加完看看能不能换绘本，先别兑换',state,now);
   assert.equal(result.kind,'steps',JSON.stringify(result)); assert.deepEqual(types(result),['points.add']);
   const deferred=result.steps[1]; assert.equal(deferred.deferred,true); assert.deepEqual(deferred.after,[0]); assert.equal(deferred.data,undefined); assert.doesNotMatch(deferred.answer,/88|不够|还差/);
   assert.equal(T.read('read_rewards',{rewardId:'reward-book'},state,now).data.rows[0].allowed,false);
@@ -514,37 +361,37 @@ test('followup: missing dependencies and unknown query types cannot trigger writ
   assert.deepEqual(T.resolveFollowup(result,state,now,{committedIndexes:[]}),result);
   assert.equal(T.resolveFollowup(result,state,now,{committedIndexes:[0]}).steps[1].kind,'clarify'); assert.equal(JSON.stringify(state),before);
 });
-test('local: score guidance and growth questions return real record facts without labeling children',async()=>{
-  const state=seed(),before=JSON.stringify(state),service=local();
-  const advice=await service.chat('阅读该给几分？',state,now);
+test('model: score guidance and growth questions return real record facts without labeling children',async()=>{
+  const state=seed(),before=JSON.stringify(state);
+  const advice=await call('read_guidance',{topic:'points',behavior:'自主阅读'}).chat('阅读该给几分？',state,now);
   assert.equal(advice.kind,'answer'); assert.equal(advice.query.type,'guidance'); assert.equal(advice.data.rows[0].points,5); assert.match(advice.answer,/自主阅读.*5 分/);
-  const week=await service.chat('这周是不是偷懒',state,now);
+  const week=await call('read_guidance',{topic:'week',period:'week'}).chat('这周是不是偷懒',state,now);
   assert.equal(week.kind,'answer'); assert.equal(week.query.topic,'week'); assert.equal(week.data.earned,88); assert.equal(week.data.available,88); assert.doesNotMatch(week.answer,/偷懒|懒惰|不努力/);
   assert.deepEqual(types(advice),[]); assert.deepEqual(types(week),[]); assert.equal(JSON.stringify(state),before);
 });
-test('local: account and password changes route to account-family UI rather than child profile',async()=>{
-  for (const text of ['改邮箱','修改密码','注销账号','登录账号']) assert.equal((await local().chat(text,seed(),now)).route,'family');
-  assert.equal((await local().chat('修改孩子头像',seed(),now)).route,'profile');
+test('model: account and password changes route to account-family UI rather than child profile',async()=>{
+  for (const text of ['改邮箱','修改密码','注销账号','登录账号']) assert.equal((await call('open_view',{route:'family'}).chat(text,seed(),now)).route,'family');
+  assert.equal((await call('open_view',{route:'profile'}).chat('修改孩子头像',seed(),now)).route,'profile');
 });
-test('local: explicit draft cancellation remains available without AI and does not cancel business requests',async()=>{
-  const service=local();
+test('only an explicit model cancellation tool cancels a pending draft',async()=>{
+  const service=call('cancel_draft');
   for (const text of ['取消这张草稿','这笔先不记了','把当前草稿取消']) {
     const state=seed(),before=JSON.stringify(state),result=await service.chat(text,state,now);
-    assert.equal(result.cancelDraft,true); assert.equal(result.source,'local'); assert.deepEqual(types(result),[]); assert.equal(JSON.stringify(state),before);
+    assert.equal(result.cancelDraft,true); assert.equal(result.source,'model'); assert.deepEqual(types(result),[]); assert.equal(JSON.stringify(state),before);
   }
-  for (const text of ['取消汉堡申请','取消这张草稿然后帮我加分','已取消','你好']) assert.equal(T.isDraftCancellation(text),false);
+  for (const text of ['取消汉堡申请','取消这张草稿然后帮我加分','已取消','你好']) assert.equal((await natural('请核对').chat(text,seed(),now)).cancelDraft,undefined);
   const invented=await jsonText({kind:'answer',cancelDraft:true,query:{type:'balance'}}).chat('积分余额',seed(),now);
   assert.equal(invented.cancelDraft,undefined);
 });
 test('correction regression: independent queries and new behaviors never reuse the previous draft name',async()=>{
-  const service=local(),state=seed(),draft=await service.chat('今天独立阅读加5分',state,now),snapshot=JSON.stringify(draft),before=JSON.stringify(state);
-  const query=await service.chat('那帮我看看积分余额',state,now,{draft});
+  const state=seed(),draft=await call('draft_award',{name:'独立阅读',points:5}).chat('今天独立阅读加5分',state,now),snapshot=JSON.stringify(draft),before=JSON.stringify(state);
+  const query=await call('read_balance').chat('那帮我看看积分余额',state,now,{draft});
   assert.equal(query.kind,'answer'); assert.equal(query.query.type,'balance'); assert.deepEqual(types(query),[]);
-  const rule=await service.chat('每天整理书包，每次3分',state,now,{draft});
+  const rule=await call('draft_rule',{name:'整理书包',points:3}).chat('每天整理书包，每次3分',state,now,{draft});
   assert.equal(rule.action.type,'pointItem.save'); assert.match(rule.action.payload.item.name,/整理书包/); assert.doesNotMatch(rule.action.payload.item.name,/阅读/);
-  const award=await service.chat('这次整理书包加8分',state,now,{draft});
+  const award=await call('draft_award',{name:'整理书包',points:8}).chat('这次整理书包加8分',state,now,{draft});
   assert.equal(award.action.type,'points.add'); assert.equal(award.action.payload.name,'整理书包'); assert.equal(award.action.payload.points,8);
-  const correction=await service.chat('那把分值改成8分',state,now,{draft});
+  const correction=await call('draft_award',{name:'独立阅读',points:8}).chat('那把分值改成8分',state,now,{draft});
   assert.equal(correction.action.payload.name,'独立阅读'); assert.equal(correction.action.payload.points,8);
   assert.equal(JSON.stringify(draft),snapshot,'read and independent messages do not mutate the pending draft'); assert.equal(JSON.stringify(state),before);
 });
@@ -567,22 +414,22 @@ function weekFixture() {
   return {actual,state};
 }
 test('week regression: this week starts Monday in Shanghai, crosses months and filters only requested behavior',async()=>{
-  const {actual,state}=weekFixture(),before=JSON.stringify(state),service=local();
-  const result=await service.chat('这周阅读加了几分',state,actual);
+  const {actual,state}=weekFixture(),before=JSON.stringify(state);
+  const result=await call('read_week_summary',{period:'week',behavior:'阅读'}).chat('这周阅读加了几分',state,actual);
   assert.equal(result.kind,'answer'); assert.equal(result.query.type,'week'); assert.equal(result.query.period,'week'); assert.equal(result.query.behavior,'阅读');
   assert.equal(result.data.from,'2026-11-30'); assert.equal(result.data.to,'2026-12-01'); assert.equal(result.data.earned,12);
   assert.match(result.answer,/2026-11-30.*2026-12-01/); assert.match(result.answer,/阅读/); assert.doesNotMatch(result.answer,/29 分|40 分/);
-  const rolling=await service.chat('最近7天阅读加了几分',state,actual);
+  const rolling=await call('read_week_summary',{period:'last7',behavior:'阅读'}).chat('最近7天阅读加了几分',state,actual);
   assert.equal(rolling.query.period,'last7'); assert.equal(rolling.data.from,'2026-11-25'); assert.equal(rolling.data.earned,23);
   assert.equal(JSON.stringify(state),before);
 });
 test('week regression: Monday includes only its Shanghai date and a whole-week summary includes other behaviors',async()=>{
-  const {state}=weekFixture(),monday=new Date('2026-11-30T09:00:00+08:00'),service=local();
-  const reading=await service.chat('本周阅读加了几分',state,monday);
+  const {state}=weekFixture(),monday=new Date('2026-11-30T09:00:00+08:00');
+  const reading=await call('read_week_summary',{period:'week',behavior:'阅读'}).chat('本周阅读加了几分',state,monday);
   assert.equal(reading.data.from,'2026-11-30'); assert.equal(reading.data.to,'2026-11-30'); assert.equal(reading.data.earned,5);
-  const summary=await service.chat('本周小结',state,monday);
+  const summary=await call('read_week_summary',{period:'week'}).chat('本周小结',state,monday);
   assert.equal(summary.query.period,'week'); assert.equal(summary.data.earned,22); assert.match(summary.answer,/本周/);
-  const recent=await service.chat('最近七天小结',state,monday);
+  const recent=await call('read_week_summary',{period:'last7'}).chat('最近七天小结',state,monday);
   assert.equal(recent.query.period,'last7'); assert.equal(recent.data.from,'2026-11-24'); assert.equal(recent.data.earned,74);
 });
 
@@ -593,17 +440,17 @@ test('week guidance regression: this-week advice uses Shanghai Monday and recent
     let state=M.createEmptyFamily({childName:'周范围核对'},sunday);
     state=M.apply(state,{id:'weekly-sunday',type:'points.add',name:'阅读',points:11},sunday,T.ZONE);
     state=M.apply(state,{id:'weekly-monday',type:'points.add',name:'阅读',points:5},monday,T.ZONE);
-    const before=JSON.stringify(state),service=local();
-    const control=await service.chat('本周小结',state,actual);
+    const before=JSON.stringify(state);
+    const control=await call('read_week_summary',{period:'week'}).chat('本周小结',state,actual);
     assert.equal(control.data.from,'2026-11-23'); assert.equal(control.data.earned,5);
     for (const text of ['这周表现怎么样','本周表现怎么样','这周有哪些建议','本周有哪些建议','这周是不是偷懒','本周是不是偷懒','本星期表现如何','这个星期有哪些建议']) {
-      const result=await service.chat(text,state,actual);
+      const result=await call('read_guidance',{topic:'week',period:'week'}).chat(text,state,actual);
       assert.equal(result.query?.type,'guidance',text); assert.equal(result.query.topic,'week',text); assert.equal(result.query.period,'week',text);
       assert.equal(result.data.from,'2026-11-23',text); assert.equal(result.data.to,'2026-11-23',text); assert.equal(result.data.earned,5,text);
       assert.equal(result.data.available,16,text); assert.doesNotMatch(result.answer,/偷懒|懒惰|不努力/);
     }
     for (const text of ['最近7天表现怎么样','最近七天有哪些建议','最近一周表现如何','最近表现怎么样']) {
-      const result=await service.chat(text,state,actual);
+      const result=await call('read_guidance',{topic:'week',period:'last7'}).chat(text,state,actual);
       assert.equal(result.query?.type,'guidance',text); assert.equal(result.query.period,'last7',text);
       assert.equal(result.data.from,'2026-11-17',text); assert.equal(result.data.earned,16,text);
     }
@@ -612,7 +459,7 @@ test('week guidance regression: this-week advice uses Shanghai Monday and recent
 });
 
 test('week guidance regression: explicit reminders keep performance questions as task content',async()=>{
-  const state=seed(),before=JSON.stringify(state),service=local();
+  const state=seed(),before=JSON.stringify(state);
   for (const [text,title] of [
     ['明天晚上八点提醒我分析本周表现','分析本周表现'],
     ['明天晚上八点提醒我评价本周表现','评价本周表现'],
@@ -625,13 +472,13 @@ test('week guidance regression: explicit reminders keep performance questions as
     ['帮我添加一条明天晚上八点提醒评价本周表现','评价本周表现'],
     ['你好，明天晚上八点提醒我分析本周表现','分析本周表现']
   ]) {
-    const result=await service.chat(text,state,now);
+    const result=await call('draft_reminder',{date:'2026-11-23',time:'20:00',title}).chat(text,state,now);
     assert.equal(result.kind,'action',text); assert.equal(result.action.type,'task.save',text);
     assert.equal(result.action.payload.task.title,title,text); assert.equal(result.action.payload.task.date,'2026-11-23',text);
     assert.equal(result.action.payload.task.time,'20:00',text); assert.equal(result.query,undefined,text);
   }
   for (const [text,period] of [['分析本周表现','week'],['评价本周表现','week'],['分析这周表现','week'],['分析最近七天表现','last7'],['这周的提醒完成情况有什么建议','week']]) {
-    const result=await service.chat(text,state,now);
+    const result=await call('read_guidance',{topic:'week',period}).chat(text,state,now);
     assert.equal(result.kind,'answer',text); assert.equal(result.query.type,'guidance',text); assert.equal(result.query.period,period,text);
   }
   assert.equal(JSON.stringify(state),before);
@@ -661,7 +508,7 @@ test('ledger regression: equal instants follow actual action order across awards
   ]) state=M.apply(state,action,now,T.ZONE);
   // Imported timestamps may express the same instant with a different offset.
   state.points[0].at='2026-11-22T09:00:00+08:00';
-  const before=JSON.stringify(state),full=await local().chat('查看积分流水',state,now),page=T.executeTool('read_ledger',{limit:2},state,now);
+  const before=JSON.stringify(state),full=await call('read_ledger').chat('查看积分流水',state,now),page=T.executeTool('read_ledger',{limit:2},state,now);
   const expected=['points-zz-last','purchase-cc-purchase','redeem-bb-gift','points-aa-first'];
   assert.deepEqual(full.data.rows.map(row=>row.id),expected); assert.deepEqual(page.data.rows.map(row=>row.id),expected.slice(0,2));
   assert.deepEqual(full.data.rows.map(row=>row.kind),['award','partner','redemption','award']);
@@ -715,16 +562,16 @@ test('correction regression: model names remain intact even when a previous beha
 });
 test('list regression: long rules are bounded, explicitly partial and omit unused preset reasons',async()=>{
   const state=seed(); state.pointItems=Array.from({length:30},(_,index)=>({id:'large-rule-'+index,name:'常用行为'+index,points:5,reason:'预设原因'.repeat(300),enabled:true}));
-  const result=await local().chat('查看常用行为规则',state,now);
+  const result=await call('read_rules').chat('查看常用行为规则',state,now);
   assert.equal(result.kind,'answer'); assert.equal(result.data.total,30); assert.equal(result.data.hasMore,true); assert.equal(result.data.rows.length,12);
   assert.equal(result.data.rows[0].reason,undefined); assert.match(result.answer,/共 30 条/); assert.ok(Buffer.byteLength(JSON.stringify(result))<20000);
 });
 test('list regression: reward eligibility and a late named reward match the full catalog before limiting rows',async()=>{
   const state=seed(); state.rewards=Array.from({length:40},(_,index)=>({id:'long-reward-'+index,name:'停用礼品'+index,points:1,category:'daily',icon:'pencil',enabled:false}));
   state.rewards.push({id:'late-book',name:'最后一本绘本',points:80,category:'daily',icon:'pencil',enabled:true}); state.settings.preferredReward='';
-  const eligible=await local().chat('现在可以换什么',state,now);
+  const eligible=await call('read_rewards',{onlyEligible:true}).chat('现在可以换什么',state,now);
   assert.equal(eligible.data.total,1); assert.equal(eligible.data.rows[0].id,'late-book'); assert.equal(eligible.data.hasMore,false);
-  const named=await local().chat('最后一本绘本还差多少分',state,now);
+  const named=await call('read_rewards',{rewardId:'late-book'}).chat('最后一本绘本还差多少分',state,now);
   assert.equal(named.data.rows[0].id,'late-book'); assert.equal(named.data.rows[0].gap,0);
 });
 test('list regression: six large read results together stay below the actual chat result limit',async()=>{
@@ -733,7 +580,7 @@ test('list regression: six large read results together stay below the actual cha
   state.rewards=Array.from({length:50},(_,index)=>({id:'reward-'+index,name:longName+index,points:1,category:'daily',icon:'pencil',enabled:true})); state.settings.preferredReward='';
   state.tasks=Array.from({length:50},(_,index)=>({...state.tasks[0],id:'task-'+index,title:longName+index}));
   state.requests=Array.from({length:50},(_,index)=>({id:'request-'+index,rewardId:'reward-'+index,name:longName+index,points:1,category:'daily',status:'cancelled',createdAt:now.toISOString(),updatedAt:now.toISOString(),redemptionId:''}));
-  const before=JSON.stringify(state),service=tools([['read_rules',{limit:50}],['read_rewards',{limit:50}],['read_tasks',{limit:50}],['read_requests',{limit:50}],['read_rules',{limit:50}],['read_rewards',{limit:50}]]);
+  const before=JSON.stringify(state),service=tools([['read_rules',{limit:50}],['read_rewards',{limit:50}],['read_tasks',{date:state.tasks[0].date,limit:50}],['read_requests',{limit:50}],['read_rules',{limit:50}],['read_rewards',{limit:50}]]);
   const result=await service.chat('分别查看规则、礼品、提醒和申请',state,now);
   assert.equal(result.kind,'steps'); assert.equal(result.steps.length,6); assert.ok(Buffer.byteLength(JSON.stringify(result))<=18000,Buffer.byteLength(JSON.stringify(result)));
   for (const row of result.steps) { assert.equal(row.kind,'answer'); assert.equal(row.data.total,50); assert.equal(row.data.hasMore,true); assert.ok(row.data.rows.length>=1); assert.match(row.answer,/共 50 条/); }
@@ -808,22 +655,22 @@ test('conversation regression: numeric, status and operation wording is not a pr
   const write=await natural('Done, I added five points.').chat('今天独立阅读加5分',seed(),now);
   assert.equal(write.scope,'conversation'); assert.equal(write.answer,'Done, I added five points.'); assert.deepEqual(types(write),[]); assert.equal(write.source,'model');
 });
-test('conversation regression: disabled AI stays local while a failed connected request rejects',async()=>{
+test('conversation regression: disabled AI rejects while a failed connected request rejects',async()=>{
   let calls=0;
   const disabled=createAssistantService({apiKey:'test-key',chatEnabled:false,formOnly:true,fetch:async()=>{calls++;throw new Error('unexpected');}});
   for (const text of ['你是谁','Who are you?','How do I use this app?','hello there']) {
-    const result=await disabled.chat(text,seed(),now,{context:{form:'pointItem'}});
-    assert.equal(result.kind,'answer'); assert.equal(result.source,'local'); assert.equal(result.mode,'local'); assert.match(result.answer,/本地/); assert.doesNotMatch(result.answer,/我是.*AI/);
+    await assert.rejects(disabled.chat(text,seed(),now,{context:{form:'pointItem'}}),/ASSISTANT_UNAVAILABLE/);
+
   }
   assert.equal(calls,0,'form-only AI must not receive ordinary conversation');
   const failed=createAssistantService({apiKey:'test-key',chatEnabled:true,fetch:async()=>{throw new Error('PROVIDER_FAILURE_PRIVATE');}});
   await assert.rejects(failed.chat('介绍一下自己',seed(),now),error=>error instanceof Error && !/PROVIDER_FAILURE_PRIVATE|test-key/.test(error.message));
 });
 test('conversation regression: draft then hello then an explicit score correction keeps the same pending behavior',async()=>{
-  const service=local(),state=seed(),draft=await service.chat('今天独立阅读加5分',state,now),before=JSON.stringify(draft);
+  const state=seed(),draft=await call('draft_award',{name:'独立阅读',points:5}).chat('今天独立阅读加5分',state,now),before=JSON.stringify(draft);
   const hello=await natural('你好！想先聊聊应用怎么用，还是整理一件待确认的小事？').chat('hello',state,now,{draft});
   assert.equal(hello.scope,'conversation'); assert.equal(hello.cancelDraft,undefined); assert.deepEqual(types(hello),[]); assert.equal(JSON.stringify(draft),before);
-  const corrected=await service.chat('改成8分',state,now,{draft,messages:[{role:'user',text:'hello'},{role:'assistant',text:hello.answer,result:hello}]});
+  const corrected=await call('draft_award',{name:'独立阅读',points:8}).chat('改成8分',state,now,{draft,messages:[{role:'user',text:'hello'},{role:'assistant',text:hello.answer,result:hello}]});
   assert.equal(corrected.action.type,'points.add'); assert.equal(corrected.action.payload.name,'独立阅读'); assert.equal(corrected.action.payload.points,8);
 });
 test('conversation regression: the provider chooses tools, queries and clarifications even for a greeting',async()=>{
@@ -843,17 +690,17 @@ test('conversation regression: the provider chooses tools, queries and clarifica
 });
 test('conversation regression: a greeting mixed with an explicit business request still uses controlled candidates',async()=>{
   const text='hi，今天独立阅读加5分',state=seed(),before=JSON.stringify(state);
-  for (const service of [local(),tools([['draft_award',{name:'独立阅读',points:5}]])]) {
+  for (const service of [call('draft_award',{name:'独立阅读',points:5,categoryId:'study'})]) {
     const result=await service.chat(text,state,now);
-    assert.equal(result.kind,'action'); assert.deepEqual(result.action,{type:'points.add',payload:{name:'独立阅读',points:5}});
+    assert.equal(result.kind,'action'); assert.deepEqual(result.action,{type:'points.add',payload:{name:'独立阅读',points:5,categoryId:'study'}});
   }
   assert.equal(JSON.stringify(state),before);
 });
 test('conversation regression: Chinese and English greeting-prefixed reminder requests remain executable candidates',async()=>{
   const state=seed(),before=JSON.stringify(state),task={type:'task',title:'阅读',date:'2026-11-23',time:'20:00',note:'',remindDays:0};
   for (const [text,service] of [
-    ['你好，明天晚上八点提醒我阅读',local()],
-    ['你好明天晚上八点提醒我阅读',local()],
+    ['你好，明天晚上八点提醒我阅读',call('draft_reminder',task)],
+    ['你好明天晚上八点提醒我阅读',call('draft_reminder',task)],
     ['你好，明天晚上八点提醒我阅读',tools([['draft_reminder',task]])],
     ['Hi, remind me to read tomorrow at 8',tools([['draft_reminder',{...task,time:'08:00'}]])]
   ]) {
@@ -966,5 +813,200 @@ test('model: truncated provider replies fail without a candidate and allow the s
     const retried=await service.chat('请准备阅读候选',state,now,{draft});
     assert.equal(calls,2); assert.equal(retried.kind,'action'); assert.equal(retried.action.type,'points.add'); assert.equal(retried.action.payload.points,5); assert.equal(retried.source,'model');
     assert.equal(JSON.stringify(state),before); assert.equal(JSON.stringify(draft),snapshot);
+  }
+});
+
+test('each explicitly selected template category survives a compound model turn',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'},
+    {id:'walking',name:'散步',points:2,enabled:true,categoryId:'exercise'});
+  for (const [text,calls,expected] of [
+    ['按阅读模板加分，这次归为运动，然后查看余额',[['draft_award',{itemId:'reading',categoryId:'exercise'}],['read_balance',{}]],['exercise']],
+    ['按阅读模板加分，这次归为未分类，然后按散步模板加分，这次归为学习',
+      [['draft_award',{itemId:'reading',categoryId:''}],['draft_award',{itemId:'walking',categoryId:'study'}]],['','study']]
+  ]) {
+    const result=await tools(calls).chat(text,state,now);
+    assert.equal(result.source,'model');
+    assert.deepEqual(result.steps.filter(step=>step.kind==='action').map(step=>step.action.payload.categoryId),expected);
+  }
+});
+
+test('model-selected template ID survives both entry points',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:''});
+  const fields={itemId:'reading',categoryId:''};
+  for (const result of [
+    await tools([['draft_award',fields]]).chat('按阅读模板加分',state,now),
+    await call('draft_award',fields).interpret('按阅读模板加分',state,now,{context:'points'})
+  ]) assert.deepEqual([result.action.payload.itemId,result.action.payload.categoryId],['reading','']);
+});
+
+test('换成 requests a category change on an existing template',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const item={id:'reading',categoryId:'exercise'}, text='把阅读模板的分类换成运动';
+  for (const result of [
+    await tools([['draft_rule',item]]).chat(text,state,now),
+    await call('draft_rule',item).interpret(text,state,now,{context:'pointItems',targetId:'reading'})
+  ]) assert.equal(result.action?.payload.item.categoryId,'exercise');
+});
+
+test('balance follow-up is computed after the award through its model-declared dependency',async()=>{
+  const state=seed(), template={id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'};
+  state.pointItems.push(template);
+  const first=['draft_award',{itemId:'reading'}];
+  for (const calls of [[first,['read_balance',{after:[0]}]]]) {
+    const result=await tools(calls).chat('按阅读模板加分，这次归为运动，然后查看余额',state,now);
+    assert.equal(result.steps?.length,2);
+    assert.equal(result.steps[0].action?.type,'points.add');
+    assert.deepEqual(result.steps[1].after,[0]);
+    assert.equal(result.steps[1].deferred,true);
+    assert.equal(result.steps[1].data,undefined);
+    const booked=M.apply(state,{id:'confirmed',type:'points.add',...result.steps[0].action.payload},now);
+    const resolved=T.resolveFollowup(result,booked,now,{committedIndexes:[0]});
+    assert.equal(resolved.steps[1].data.available,M.totals(booked).available);
+  }
+});
+
+test('asking for balance before awarding keeps the original balance snapshot',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const result=await tools([['read_balance',{}],['draft_award',{itemId:'reading'}]])
+    .chat('先查看余额，然后按阅读模板加分，这次归为运动',state,now);
+  assert.equal(result.steps[0].data.available,M.totals(state).available);
+  assert.notEqual(result.steps[0].deferred,true);
+  assert.equal(result.steps[1].action.type,'points.add');
+});
+
+test('template awards bind the household item, explicit amount and category to the booked row',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'},
+    {id:'walking',name:'散步',points:6,enabled:true,categoryId:'exercise'});
+
+  for (const [text,points,category] of [
+    ['按阅读模板加分',3,'study'],
+    ['按阅读模板加五分，这次归为运动',5,'exercise'],
+    ['按阅读模板加一百二十分，这次归为运动',120,'exercise'],
+    ['按阅读模板加一百零二分，这次归为运动',102,'exercise'],
+    ['按阅读模板加两百分，这次归为运动',200,'exercise'],
+    ['按阅读模板加５分，这次归为运动，然后查看余额',5,'exercise'],
+    ['按阅读模板加分，这次归为运动，然后按阅读模板加分，这次归为运动',3,'exercise']
+  ]) {
+    const repeated=text.includes('然后按');
+    const calls=Array.from({length:repeated?2:1},()=>['draft_award',{itemId:'reading',points,categoryId:category}]);
+    for (const service of [tools(calls)]) {
+      const result=await service.chat(text,state,now);
+      const actions=(result.steps || [result]).filter(row=>row.kind==='action');
+      assert.equal(actions.length,repeated?2:1,text);
+      for (const {action} of actions) {
+        assert.equal(action.type,'points.add',text);
+        const booked=M.apply(state,{id:'book',type:action.type,...action.payload},now);
+        const row=booked.points.at(-1);
+        assert.deepEqual([row.itemId,row.name,row.points,row.categoryId],['reading','阅读',points,category],text);
+        assert.deepEqual(booked.pointItems.length,state.pointItems.length);
+      }
+    }
+  }
+  const rule=['draft_rule',{name:'按阅读',points:5}];
+  for (const text of ['按阅读模板加1.5分','按阅读模板加负2分，这次归为运动','按阅读模板加0分','按观星模板加5分']) {
+    for (const service of [ask()]) {
+      assert.equal((await service.chat(text,state,now)).kind,'clarify',text);
+    }
+  }
+  assert.equal((await tools([rule]).interpret('按阅读模板加5分',state,now,{context:'points'})).kind,'clarify');
+});
+
+test('ambiguous Chinese template amounts require an exact number before any award is proposed',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  for (const amount of ['一百二','一两','两三','二百百','十十','一百零','1二']) {
+    for (const suffix of ['，这次归为运动','，这次归为运动，然后查看余额']) {
+      const text='按阅读模板加'+amount+'分'+suffix;
+      for (const service of [ask()]) {
+        const reply=await service.chat(text,state,now), steps=reply.steps || [reply];
+        assert.ok(steps.some(step=>step.kind==='clarify'),text);
+        assert.ok(!steps.some(step=>step.action),text);
+      }
+    }
+  }
+});
+
+test('model one-time awards and plus notation also require an exact Chinese amount',async()=>{
+  const state=seed();
+  for (const text of ['读书加一两分','读书+一百二分']) {
+    assert.equal((await ask().chat(text,state,now)).kind,'clarify',text);
+  }
+  assert.equal((await call('draft_award',{name:'读书',points:102}).chat('读书+一百零二分',state,now)).action.payload.points,102);
+});
+
+test('template award restrictions apply across chat and the award and template forms',async()=>{
+  const state=seed(), item={id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'};
+  state.pointItems.push(item);
+
+  for (const text of ['先不要按阅读模板加8分，这次归为运动','按阅读模板给孩子先不要加8分']) {
+    for (const draft of [await ask().chat(text,state,now),await ask().interpret(text,state,now,{context:'points'}),
+      await call('draft_rule',item).interpret(text,state,now,{context:'points'})]) {
+      assert.deepEqual(types(draft),[],text);
+    }
+  }
+  const text='用阅读模板给孩子加8分，不要新建模板，这次归为运动';
+  for (const service of [call('draft_award',{itemId:'reading',points:8,categoryId:'exercise'})]) {
+    const award=await service.interpret(text,state,now,{context:'points'});
+    assert.equal(award.action.type,'points.add');
+    const {itemId,points,categoryId}=award.action.payload;
+    assert.deepEqual([itemId,points,categoryId],['reading',8,'exercise']);
+    assert.equal((await service.interpret(text,state,now,{context:'pointItems'})).kind,'clarify');
+    await assert.rejects(service.interpret(text,state,now,{context:'pointItemCreate'}),/ASSISTANT_UNAVAILABLE/);
+  }
+});
+
+test('negative balance follow-ups and compound category edits keep their requested effects',async()=>{
+  const state=seed();
+  state.pointItems.push({id:'reading',name:'阅读',points:3,enabled:true,categoryId:'study'});
+  const award=['draft_award',{itemId:'reading'}], balance=['read_balance',{}];
+  for (const service of [tools([award])]) {
+    const result=await service.chat('按阅读模板加分，然后不要再查余额',state,now);
+    assert.equal(result.kind,'action');
+    assert.equal(result.action.type,'points.add');
+  }
+  const result=await tools([balance,['draft_rule',{id:'reading',categoryId:'exercise'}]])
+    .chat('把阅读模板的分类换成运动，然后查看余额',state,now);
+  const {action}=result.steps.find(row=>row.action);
+  const updated=M.apply(state,{id:'edit',type:action.type,...action.payload},now);
+  assert.equal(updated.pointItems.find(row=>row.id==='reading').categoryId,'exercise');
+});
+
+test('latest exact behavior query includes older awards and excludes similar names',async()=>{
+  let state=seed();
+  for (const [name,id,date] of [['跳绳','older','2026-10-01'],['跳绳','latest','2026-10-02'],['花式跳绳','other','2026-10-03']]) {
+    state=M.apply(state,{id,type:'points.add',name,points:4},new Date(date+'T09:00:00+08:00'));
+  }
+  const result=await call('read_ledger',{period:'all',behavior:'跳绳',exactBehavior:true,limit:1}).chat('列出跳绳这项行为最近一笔加分记录',state,now);
+  assert.deepEqual(result.query,{type:'ledger',period:'all',behavior:'跳绳',exactBehavior:true,limit:1});
+  assert.deepEqual(result.data.rows.map(row=>[row.name,row.day]),[['跳绳','2026-10-02']]);
+});
+
+test('only an explicit calendar selection enters the current view, regardless of prior dates',async()=>{
+  for (const selectedDate of [undefined,'2026-11-26']) {
+    const service=tools([['ask_clarification',{question:'哪一天？'}]],(_url,_options,body)=>{
+      const input=JSON.parse(body.messages[1].content);
+      assert.equal(input.context.selectedDate,selectedDate);
+      assert.equal(input.instruction,'那天有什么安排？');
+    });
+    await service.chat('那天有什么安排？',seed(),now,{context:{view:'reminders',...(selectedDate?{selectedDate}:{})},
+      messages:[{role:'assistant',text:'之前的日期',result:{calendarDates:['2026-11-25']}}]});
+  }
+});
+
+test('offline chat never interprets former shortcut phrases or creates an operation',async()=>{
+  const state=seed(),before=structuredClone(state);
+  for (const config of [{chatEnabled:false,apiKey:'fixture'},{chatEnabled:true,apiKey:''},
+    {chatEnabled:true,apiKey:'fixture',fetch:async()=>{throw Error('offline');}},
+    {chatEnabled:true,apiKey:'fixture',fetch:async()=>new Response('{}')}]) {
+    const service=createAssistantService(config);
+    for (const text of ['兑换两个足球按每个5分','申请','明天提醒我取消订阅','把家长会改到明天25点','取消明天10点的订阅','明天提醒我给阅读加五分，然后查余额','那天有什么安排？']) {
+      await assert.rejects(service.chat(text,state,now),/ASSISTANT_UNAVAILABLE/);
+    }
+    assert.deepEqual(state,before);
   }
 });

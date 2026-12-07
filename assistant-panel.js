@@ -7,6 +7,7 @@
   var hasMore = false, nextCursor = null, historyExpanded = false;
   var loaded = false, text = '', notice = '', error = '', retry = '', confirming = false;
   var opener = null, openingContext, hasOpeningContext = false, voice = null, voiceEpoch = 0;
+  var conversationDate = null, calendarTurnId = '';
   var listening = false, voiceNote = '', applying = false, holding = null, editing = false, holdClickUntil = 0;
   var composerPress = null, composerClick = null, composing = false;
   var MIN_HOLD_MS = 300, HOLD_PRESS_MS = 360, HOLD_MOVE_PX = 12;
@@ -70,7 +71,14 @@
   }
 
   function contextLabel() { return typeof config.contextLabel === 'function' ? String(config.contextLabel() || '') : ''; }
-  function contextValue() { return copy(hasOpeningContext ? openingContext : typeof config.context === 'function' ? config.context() : config.context || 'general'); }
+  function contextValue() {
+    var value = copy(hasOpeningContext ? openingContext : typeof config.context === 'function' ? config.context() : config.context || 'general');
+    if (conversationDate !== null && value && value.view === 'reminders') {
+      if (conversationDate) value.selectedDate = conversationDate;
+      else delete value.selectedDate;
+    }
+    return value;
+  }
   function parts(result) { return result && result.kind === 'steps' && Array.isArray(result.steps) ? result.steps : result ? [result] : []; }
   function actionAt(index) { var rows = draft && draft.actions || []; for (var i = 0; i < rows.length; i++) if (rows[i].index === index) return rows[i]; return null; }
   function resultTitle(result) {
@@ -83,7 +91,7 @@
   function resultSummary(result) {
     if (result.summary || result.reason) return String(result.summary || result.reason);
     var payload = result.action && result.action.payload || {}, fields = result.fields || payload.item || payload.reward || payload.task || payload;
-    return [fields.name || fields.title || '', fields.points == null ? '' : fields.points + ' 分', fields.date || '', fields.time || '', fields.reason || fields.note || '', result.question || ''].filter(function (part) { return part !== ''; }).join(' · ');
+    return [fields.name || fields.title || '', fields.points == null ? '' : fields.points + ' 分', result.categoryName || '', fields.date || '', fields.time || '', fields.reason || fields.note || '', result.question || ''].filter(function (part) { return part !== ''; }).join(' · ');
   }
   function routeCard(result, messageIndex, index, isDraft) {
     return '<div class="assistant-route"><div><strong>' + esc(resultTitle(result)) + '</strong>' + (result.reason ? '<p>' + esc(result.reason) + '</p>' : '') + '</div>' + button('route', '打开' + icon('arrow'), 'assistant-route-button', ' data-message-index="' + messageIndex + '" data-step-index="' + index + '" data-from-draft="' + !!isDraft + '" data-generation="' + esc(generation) + '"') + '</div>';
@@ -91,10 +99,37 @@
   function resultCard(result, index, isCurrent, committed) {
     var action = isCurrent ? actionAt(index) : null, pending = !!action && action.status === 'pending';
     var label = committed || action && action.status === 'committed' ? '已办理' : isCurrent ? '待核对' : '历史草稿';
-    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' +
-      (pending ? button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', ' data-step-index="' + index + '" data-turn-id="' + esc(draft.turnId) + '" data-generation="' + esc(generation) + '"' + (busy() ? ' disabled' : '')) : '') + '</article>';
+    var actions = '';
+    if (pending) {
+      if (config.presentDraft) result = config.presentDraft(result, action);
+      var attrs = ' data-step-index="' + index + '" data-turn-id="' + esc(draft.turnId) + '" data-generation="' + esc(generation) + '"' + (busy() ? ' disabled' : '');
+      var controls = config.cardControls && config.cardControls(result);
+      if (controls) {
+        var primary = controls.confirm ? 'confirm' : 'category';
+        actions = button(primary, esc(controls.confirm || '选择积分分类') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs) +
+          '<div class="assistant-draft-links">' + (controls.category && controls.confirm ? button('category', '改分类或新建', 'assistant-draft-link', attrs) : '') +
+          button('apply', controls.category ? '修改详情' : '修改名称', 'assistant-draft-link', attrs) + '</div>';
+      } else actions = button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs);
+    }
+    var preview = pending && result.formPreview ? '<p>' + esc(result.formPreview) + '</p>' : '';
+    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' + preview + actions + '</article>';
   }
   function normalized(value) { return String(value || '').replace(/[\s\u200b，,。.!！?？：:；;·“”「」‘’'"+＋、()（）\-—]/g, ''); }
+  function calendarLinks(part, selectable) {
+    var dates = Array.isArray(part.calendarDates) ? part.calendarDates.slice() : [];
+    if (dates.length && part.data && Array.isArray(part.data.preparation)) {
+      part.data.preparation.forEach(function (task) {
+        if (dates.indexOf(task.date) < 0) dates.push(task.date);
+      });
+    }
+    var choices = selectable && Array.isArray(part.choices) ? part.choices : [];
+    var controls = dates.filter(function (date) { return /^\d{4}-\d{2}-\d{2}$/.test(date); }).map(function (date) {
+      return button('calendar-date', esc(date), 'assistant-button', ' aria-label="打开 ' + esc(date) + ' 的日历" data-date="' + esc(date) + '"');
+    }).concat(choices.map(function (choice) {
+      return button('calendar-choice', esc(choice.label), 'assistant-button', ' data-reply="' + esc(choice.reply) + '"');
+    }));
+    return controls.length ? '<div class="assistant-calendar-links">' + controls.join('') + '</div>' : '';
+  }
   function supplementalText(message, result) {
     if (!message.text) return '';
     var rows = parts(result), hasCard = rows.some(function (part) { return part.kind === 'action' || part.kind === 'form' || part.kind === 'route'; });
@@ -111,6 +146,7 @@
       if (part.kind === 'route') html += routeCard(part, -1, index, true);
       else if (part.kind === 'action' || part.kind === 'form') html += resultCard(part, index, true, false);
       else if (part.answer || part.question) html += '<p class="assistant-step-note">' + esc(part.answer || part.question) + '</p>';
+      html += calendarLinks(part, true);
     });
     return html + '</section>';
   }
@@ -139,12 +175,16 @@
       else if (part.kind === 'action' || part.kind === 'form') html += resultCard(part, index, false,
         !!message.committed || Array.isArray(message.committedIndexes) && message.committedIndexes.indexOf(index) >= 0);
       else if ((conversation || hasCard) && (part.answer || part.question)) html += '<p class="assistant-message-text">' + esc(part.answer || part.question) + '</p>';
+      html += calendarLinks(part, messageIndex === messages.length - 1);
     });
     return html + '</div></article>';
   }
   function hasTurn(turnId, role) { return messages.some(function (message) { return message.turnId === turnId && (!role || message.role === role); }); }
-  function examples() {
-    var prompts = [
+  function examples(calendar) {
+    var prompts = calendar ? [
+      { icon: 'bell', label: '查下周安排', text: '下周有什么安排？' },
+      { icon: 'book', label: '加当天待办', text: '那天提醒我带水杯。' }
+    ] : [
       { icon: 'coins', label: '查积分', text: '我现在有多少积分？' },
       { icon: 'book', label: '建常用行为', text: '新建一个阅读的常用行为' },
       { icon: 'bell', label: '设提醒', text: '明天晚上八点提醒我阅读' }
@@ -174,7 +214,8 @@
     var sending = !!active && active.kind === 'turn' || !!serverPending, clearing = !!active && active.kind === 'clear';
     var status = holding && holding.held ? '' : voiceNote || (listening ? '正在听写，只会转成文字。' : clearing ? '正在清空对话…' : sending ? '正在整理，可以收起后再来看。' : active && active.kind === 'read' ? '正在同步对话…' : notice);
     doc.getElementById('assistant-chat-status').textContent = status;
-    var context = contextLabel(), contextNode = doc.getElementById('assistant-panel-context');
+    var activeContext = contextValue();
+    var context = conversationDate ? '提醒 · ' + conversationDate : (conversationDate === '' && activeContext && activeContext.view === 'reminders' && !activeContext.form ? '提醒' : contextLabel()), contextNode = doc.getElementById('assistant-panel-context');
     contextNode.textContent = context;
     contextNode.hidden = !context;
     var speechSupported = speechAvailable();
@@ -204,8 +245,11 @@
     var retryButton = host.querySelector('[data-assistant-action="retry"]'); retryButton.hidden = !retry; retryButton.disabled = !!active;
     retryButton.textContent = retry === 'turn' ? '重试这条消息' : '重新同步';
     doc.getElementById('assistant-clear-confirm').hidden = !confirming;
-    var applies = host.querySelectorAll('[data-assistant-action="apply"]');
+    var applies = host.querySelectorAll('.assistant-draft-pending button');
     Array.prototype.forEach.call(applies, function (node) { node.disabled = busy() || confirming || !!pendingTurn || retry === 'read'; });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-assistant-action="calendar-choice"]'), function (node) {
+      node.disabled = busy() || confirming || !!pendingTurn || !!trim(text);
+    });
     var historyButton = host.querySelector('[data-assistant-action="history"]'); if (historyButton) historyButton.disabled = busy() || confirming;
   }
   function growInput() { if (!input) return; input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, Math.max(48, Math.min(144, (host.clientHeight || root.innerHeight) * 0.25))) + 'px'; }
@@ -250,7 +294,7 @@
   function accept(snapshot, earlier, cleared) {
     var previousGeneration = generation, changed = generation !== snapshot.generation, wasLoaded = loaded, top = log.scrollTop, height = log.scrollHeight;
     if (generation && changed) { stopVoice(); pendingTurn = null; text = ''; input.value = ''; editing = false; voiceNote = ''; }
-    if (changed) historyExpanded = false;
+    if (changed) { historyExpanded = false; conversationDate = null; calendarTurnId = ''; }
     generation = snapshot.generation;
     // A first history read establishes the recording's generation; it is not a conversation reset.
     if (holding && !previousGeneration && !holding.generation) holding.generation = generation;
@@ -259,6 +303,17 @@
     if (earlier) historyExpanded = true;
     draft = snapshot.draft && snapshot.draft.generation === generation ? copy(snapshot.draft) : null;
     serverPending = snapshot.pending ? copy(snapshot.pending) : null;
+    if (calendarTurnId) {
+      var reply = messages.find(function (row) { return row.role === 'assistant' && row.turnId === calendarTurnId; });
+      if (reply) {
+        var days = parts(reply.result).reduce(function (all, part) {
+          (part.calendarDates || []).forEach(function (day) { if (all.indexOf(day) < 0) all.push(day); });
+          return all;
+        }, []);
+        if (days.length) conversationDate = days.length === 1 ? days[0] : '';
+        calendarTurnId = '';
+      }
+    }
     if (!earlier) {
       var saved = snapshot.retryTurn;
       if (failedTurnId && pendingTurn && pendingTurn.turnId === failedTurnId) pendingTurn = null;
@@ -309,6 +364,7 @@
     return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
   }
   function sendTurn(turn) {
+    calendarTurnId = turn.context && turn.context.view === 'reminders' ? turn.turnId : '';
     error = ''; retry = ''; notice = ''; voiceNote = ''; failedTurnId = ''; pendingTurn = turn; draft = null;
     operation('turn', { generation: turn.generation, turnId: turn.turnId, text: turn.text, context: turn.context }, function (status, result) {
       var snapshot = snapshotOf(result);
@@ -335,18 +391,12 @@
     });
   }
 
-  function speechHints() {
-    var hints;
-    try { hints = typeof config.speechHints === 'function' ? config.speechHints() : config.speechHints; } catch (e) { hints = []; }
-    return Array.isArray(hints) ? hints.filter(function (hint) { return typeof hint === 'string' && trim(hint); }) : [];
-  }
   function speechAvailable() {
     if (root.__TTJF_VOLC_ASR__) return !!root.FamilyVolcVoice && root.FamilyVolcVoice.isSupported();
     return !!SPEECH && !!root.FamilyAssistant && typeof root.FamilyAssistant.configureSpeech === 'function' && typeof root.FamilyAssistant.speechTranscript === 'function';
   }
-  function createRecognizer(hints, onTranscript) {
+  function createRecognizer(onTranscript) {
     if (root.__TTJF_VOLC_ASR__) {
-      // Family records are local matching hints. The cloud vocabulary is set on the server.
       return root.FamilyVolcVoice.create({ request: config.request,
         onPartialText: function (words) { onTranscript({ finalText: '', interimText: words }); },
         onFinalText: function (words) { onTranscript({ finalText: words, interimText: '' }); }
@@ -354,7 +404,7 @@
     }
     var recognition = new SPEECH();
     root.FamilyAssistant.configureSpeech(recognition);
-    recognition.onresult = function (event) { onTranscript(root.FamilyAssistant.speechTranscript(event.results, hints)); };
+    recognition.onresult = function (event) { onTranscript(root.FamilyAssistant.speechTranscript(event.results)); };
     return recognition;
   }
   function captureStartEvent(recognition) {
@@ -463,10 +513,10 @@
     if (!current() || !speechAvailable() || holdBusy() || confirming || uncertainTurn() || holding || target.disabled) return false;
     press = press || {};
     stopVoice();
-    var recognition, session = { token: ++voiceEpoch, scope: scope, generation: generation, base: text, hints: speechHints(), target: target,
+    var recognition, session = { token: ++voiceEpoch, scope: scope, generation: generation, base: text, target: target,
       pointerId: keyboard ? null : event.pointerId, startX: press.startX == null ? event.clientX : press.startX, key: keyboard ? event.key : '', rect: press.rect || target.getBoundingClientRect(), started: Date.now(), held: true, released: false,
       captureAt: null, slowStart: false, cancel: false, review: false, finalText: '', interimText: '', uncertain: false, truncated: false, failed: false, ended: false, naturalEnd: false, failure: '', timer: 0, limit: 0 };
-    try { recognition = createRecognizer(session.hints, received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return false; }
+    try { recognition = createRecognizer(received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return false; }
     holding = session; session.recognition = recognition; voice = recognition; listening = false; voiceNote = ''; holdClickUntil = Date.now() + 700;
     if (target === input) { composerClick = { pointerId: event.pointerId }; focus(box); }
     var touch = event.pointerType === 'touch';
@@ -571,8 +621,8 @@
   function startVoice() {
     if (!current() || !speechAvailable() || confirming || holding) return;
     if (voice) { voice[captureStartEvent(voice)] = null; listening = false; voiceNote = '正在整理听写…'; try { voice.stop(); } catch (e) { stopVoice(); voiceNote = '听写已中断，请重新录音。'; } updateControls(); return; }
-    var recognition, token = ++voiceEpoch, base = text, voiceScope = scope, heard = false, atLimit = false, hints = speechHints();
-    try { recognition = createRecognizer(hints, received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return; }
+    var recognition, token = ++voiceEpoch, base = text, voiceScope = scope, heard = false, atLimit = false;
+    try { recognition = createRecognizer(received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return; }
     voice = recognition; listening = false; voiceNote = '正在准备麦克风…'; editing = true;
     function valid() { return voice === recognition && token === voiceEpoch && voiceScope === scopeKey() && current(); }
     var captureEvent = captureStartEvent(recognition);
@@ -614,11 +664,12 @@
   function typed() { if (voice || holding) stopVoice(); text = input.value.slice(0, 1200); editing = true; voiceNote = ''; notice = ''; growInput(); updateControls(); }
   function submitted(event) { event.preventDefault(); event.stopPropagation(); if (event.target.id === 'assistant-chat-form') send(); }
   function showConfirmation(show) { confirming = show; stopVoice(); voiceNote = ''; updateControls(); focus(show ? host.querySelector('[data-assistant-action="cancel-clear"]') : host.querySelector('[data-assistant-action="clear"]')); }
-  function handoff(node, isRoute) {
+  function handoff(node, isRoute, mode) {
     if (!current() || applying || confirming || node.disabled || node.getAttribute('data-generation') !== generation) return;
     var index = Number(node.getAttribute('data-step-index')), fromDraft = !isRoute || node.getAttribute('data-from-draft') === 'true';
     var result = fromDraft ? draft && parts(draft.result)[index] : parts((messages[Number(node.getAttribute('data-message-index'))] || {}).result)[index];
     var action = fromDraft ? actionAt(index) : null, meta = { generation: generation, index: index, readOnly: !!isRoute };
+    if (mode) meta.mode = mode;
     if (!result || typeof config.applyResult !== 'function') return;
     if (!isRoute && (busy() || pendingTurn || retry === 'read' || !action || action.status !== 'pending' || node.getAttribute('data-turn-id') !== draft.turnId)) return;
     if (fromDraft) { meta.draft = copy(draft); meta.turnId = draft.turnId; if (action) meta.actionId = action.actionId; }
@@ -642,8 +693,15 @@
     else if (action === 'voice') startVoice();
     else if (action === 'hold-voice' && !holding && !event.detail && Date.now() >= holdClickUntil) startVoice();
     else if (action === 'history') readEarlier();
+    else if (action === 'calendar-date' && typeof config.openCalendarDate === 'function') {
+      close({restoreFocus:false}); config.openCalendarDate(node.getAttribute('data-date'));
+    }
+    else if (action === 'calendar-choice' && !busy() && !pendingTurn && !trim(text)) {
+      text = node.getAttribute('data-reply') || ''; input.value = text; send();
+    }
     else if (action === 'example') { stopVoice(); text = node.getAttribute('data-prompt') || ''; input.value = text; voiceNote = ''; notice = '已放进输入框，核对后再发送。'; growInput(); updateControls(); }
     else if (action === 'retry' && !active) { if (retry === 'turn' && pendingTurn && pendingTurn.generation === generation) sendTurn(pendingTurn); else read(false); }
+    else if (action === 'confirm' || action === 'category') handoff(node, false, action);
     else if (action === 'apply' || action === 'route') handoff(node, action === 'route');
   }
   function focusables() {
@@ -696,6 +754,10 @@
     build(); if (scope && scope !== scopeKey()) reset();
     if (opened) { fit(); updateControls(); focus(box); if (!active) read(false); return true; }
     opener = options.trigger || doc.activeElement; hasOpeningContext = Object.prototype.hasOwnProperty.call(options, 'context'); openingContext = options.context;
+    conversationDate = null; calendarTurnId = '';
+    var opening = contextValue();
+    box.querySelector('.assistant-examples').outerHTML = examples(opening && opening.view === 'reminders');
+    renderConversation(false);
     scope = scopeKey(); opened = true; host.hidden = false; doc.body.classList.add('assistant-panel-open');
     if (typeof config.onOpen === 'function') config.onOpen();
     if (!trim(text)) editing = false;
@@ -729,7 +791,7 @@
     close({ restoreFocus: false, reason: 'reset' }); epoch++; cancelActive(); stopPoll(); stopVoice();
     generation = ''; messages = []; draft = null; serverPending = null; pendingTurn = null; failedTurnId = ''; loaded = false;
     hasMore = false; nextCursor = null; historyExpanded = false;
-    text = ''; notice = ''; error = ''; retry = ''; confirming = false; opener = null; openingContext = null; hasOpeningContext = false; scope = ''; voiceNote = ''; editing = false; composerClick = null; composing = false;
+    text = ''; notice = ''; error = ''; retry = ''; confirming = false; opener = null; openingContext = null; hasOpeningContext = false; scope = ''; voiceNote = ''; editing = false; composerClick = null; composing = false; conversationDate = null; calendarTurnId = '';
     if (input) input.value = ''; renderConversation(false); updateControls();
   }
   function getState() { return { open: opened, loaded: loaded, busy: busy(), generation: generation, messageCount: messages.length, draft: copy(draft), pendingTurnId: pendingTurn ? pendingTurn.turnId : '', listening: listening, holding: !!holding && holding.held, voiceCancelling: !!holding && holding.cancel, voiceReview: !!holding && holding.review, voiceFinishing: !!holding && holding.released, confirming: confirming, hasMore: hasMore, error: error }; }

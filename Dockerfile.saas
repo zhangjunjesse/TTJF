@@ -5,12 +5,13 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY --chown=node:node saas-server.cjs assistant-service.cjs assistant-chat.cjs assistant-tools.cjs assistant.js model.js ./
+COPY --chown=node:node saas-server.cjs assistant-service.cjs assistant-chat.cjs assistant-agent.cjs assistant-agent-calendar.cjs assistant-agent-points.cjs assistant-agent-gifts.cjs assistant-tools.cjs assistant-calendar.cjs assistant.js model.js ./
 COPY --chown=node:node config/assistant ./config/assistant
 COPY --chown=node:node saas ./saas
 COPY --chown=node:node tools/saas-data.cjs ./tools/saas-data.cjs
 COPY --chown=node:node tools/saas-db.cjs ./tools/saas-db.cjs
-COPY --chown=node:node index.html styles.css app.js award-photos.js award-photos.css runtime.js saas-client.js saas.css pet.js pet.css farm-ui.js farm.css farm-scene.js world-ui.js farm-world.css home-points.js home-points.css assistant-panel.js assistant-panel.css voice-input.js voice-pcm-worklet.js manifest.webmanifest ./
+COPY --chown=node:node index.html styles.css app.js award-photos.js award-photos.css runtime.js saas-client.js saas.css pet.js pet.css farm-ui.js farm.css farm-scene.js world-ui.js farm-world.css home-points.js home-points.css assistant-panel.js assistant-panel.css voice-input.js voice-pcm-worklet.js partner-game-entry.js partner-game.js partner-game.css operator-partner-games.html operator-partner-games.js operator-partner-games.css manifest.webmanifest ./
+COPY --chown=node:node push-client.js push-sw.js ./
 COPY --chown=node:node assets ./assets
 RUN mkdir -p /app/data && chown node:node /app/data
 ENV SQLITE_FILE=/app/data/ttjf.sqlite

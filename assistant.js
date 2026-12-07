@@ -1,27 +1,13 @@
-/* Natural-language drafts, never writes state. ES5 / Safari 15 compatible. */
+/* Structured draft validation and speech transcription. Never writes state. */
 (function (root, factory) {
   'use strict';
   if (typeof module === 'object' && module.exports) { module.exports = factory(require('./model.js')); }
   else { root.FamilyAssistant = factory(root.FamilyModel); }
 }(typeof window !== 'undefined' ? window : this, function (M) {
   'use strict';
-  var DIGITS = { '零':0, '〇':0, '一':1, '二':2, '两':2, '三':3, '四':4, '五':5, '六':6, '七':7, '八':8, '九':9 };
   function trim(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
-  function num(s) {
-    if (/^\d+$/.test(s)) { return Number(s); }
-    var total = 0, current = 0, i, c;
-    for (i = 0; i < s.length; i++) {
-      c = s.charAt(i);
-      if (Object.prototype.hasOwnProperty.call(DIGITS, c)) { current = DIGITS[c]; }
-      else if (c === '十') { total += (current || 1) * 10; current = 0; }
-      else if (c === '百') { total += (current || 1) * 100; current = 0; }
-      else { return NaN; }
-    }
-    return total + current;
-  }
-  function base(result) { result.mode = 'local'; result.label = '指令演示'; return result; }
-  function clarify(q) { return base({kind:'clarify', question:q}); }
-  function answer(a) { return base({kind:'answer', answer:a}); }
+  function clarify(q) { return {kind:'clarify', question:q}; }
+  function answer(a) { return {kind:'answer', answer:a}; }
   function brief(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
   function find(list, id) { for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } } return null; }
   function copyFields(source, names) {
@@ -29,60 +15,57 @@
     for (i = 0; i < names.length; i++) { if (Object.prototype.hasOwnProperty.call(source || {}, names[i])) { out[names[i]] = source[names[i]]; } }
     return out;
   }
+  var has = function (value, key) { return Object.prototype.hasOwnProperty.call(value, key); };
+  function namedPointCategory(state, raw, create) {
+    var name = typeof raw === 'string' ? trim(raw) : '';
+    if (!name || name.length > 24) return {question:'请提供 1–24 个字的积分分类名称。'};
+    var category = M.pointCategories(state).find(function (row) { return row.name.toLowerCase() === name.toLowerCase(); });
+    if (category) {
+      return category.archived ? {question:'「' + category.name + '」已归档。请在积分分类管理中恢复它，或选择其他分类。'} : {categoryId:category.id};
+    }
+    if (!create && name === '未分类') { return {categoryId:''}; }
+    if (name === '未分类') { return {question:'「未分类」是预留名称，请为新分类取另一个名字。'}; }
+    return create ? {newCategoryName:name} : {suggestedCategoryName:name};
+  }
+  function fillPointCategory(state, fields, options, award) {
+    var keys = ['categoryId','newCategoryName','suggestedCategoryName'].filter(function (key) { return has(fields,key); });
+    if (keys.length > 1) return {question:'请选择一个已有分类，或提供一个新分类名称。'};
+    if (has(fields,'categoryId')) {
+      var selected = find(M.pointCategories(state),fields.categoryId);
+      if (fields.categoryId !== '' && (!selected || selected.archived)) return {question:'请选择当前家庭启用的积分分类，或选未分类。'};
+    } else if (keys.length) {
+      if (!award) return {question:'请先在积分分类管理中新建这个分类，再为常用行为选用。'};
+      var choice = namedPointCategory(state,fields[keys[0]],keys[0] === 'newCategoryName');
+      if (choice.question) return choice;
+      delete fields[keys[0]];
+      if (choice.suggestedCategoryName) { fields.categoryId = ''; return choice; }
+      Object.assign(fields,choice);
+    }
+    return {};
+  }
+  function pointCategoryCreationDraft(choice, state) {
+    if (choice.question) { return clarify(choice.question); }
+    if (choice.suggestedCategoryName) { return clarify('家里还没有「' + choice.suggestedCategoryName + '」。要新建这个积分分类吗？'); }
+    if (choice.newCategoryName) {
+      return {kind:'action',action:{type:'pointCategory.save',payload:{category:{name:choice.newCategoryName}}},
+        title:'新建积分分类',summary:'新建「' + choice.newCategoryName + '」，确认后可供家庭加分使用。'};
+    }
+    var row = find(M.pointCategories(state), choice.categoryId);
+    return row ? answer('「' + row.name + '」已在家庭分类中，加分时可以直接选用。') : clarify('请说要创建的积分分类名称。');
+  }
+  function resolveAwardCategory(state, fields, decision, item) {
+    var categoryId = fields.categoryId !== undefined ? fields.categoryId :
+      (!fields.newCategoryName && !fields.suggestedCategoryName && !decision.suggestedCategoryName && item ? item.categoryId : undefined);
+    var category = categoryId ? find(M.pointCategories(state), categoryId) : null;
+    return {categoryId:categoryId, category:category, unresolved:!!(categoryId && (!category || category.archived))};
+  }
+  function pointCategoryCaption(fields, decision, category, missingOrArchived) {
+    if (fields.newCategoryName) { return '新建并归入「' + fields.newCategoryName + '」'; }
+    if (decision.suggestedCategoryName) { return '未分类，可新建「' + decision.suggestedCategoryName + '」'; }
+    if (missingOrArchived) { return category ? '原分类已归档，请重选分类' : '原分类已更新，请重选分类'; }
+    return category ? category.name : '未分类';
+  }
   function plain(value) { return !!value && Object.prototype.toString.call(value) === '[object Object]'; }
-  function candidates(list, phrase, field) {
-    var exact = [], partial = [], i, name, reduced;
-    for (i = 0; i < list.length; i++) {
-      if (list[i].deleted || list[i].enabled === false) { continue; }
-      name = list[i][field];
-      if (phrase.indexOf(name) >= 0) { exact.push(list[i]); continue; }
-      reduced = name.replace(/^(一起|主动|自己|小小|彩虹|小熊|一次|一份|一个)/, '').replace(/(一次|一份|一个)$/, '');
-      if (reduced.length >= 2 && phrase.indexOf(reduced) >= 0) { partial.push(list[i]); continue; }
-      if (/汉堡/.test(name) && /汉堡/.test(phrase)) { partial.push(list[i]); }
-      else if (/书包/.test(name) && /书包/.test(phrase)) { partial.push(list[i]); }
-      else if (/水杯/.test(name) && /水杯/.test(phrase)) { partial.push(list[i]); }
-    }
-    return exact.length ? exact : partial;
-  }
-  function clock(s) {
-    var m = /(?:^|[^\d])(\d{1,2})[:：](\d{2})(?!\d)/.exec(s), h, minute;
-    if (m) { h = Number(m[1]); minute = Number(m[2]); }
-    else {
-      m = /([零〇一二两三四五六七八九十\d]{1,3})(?:点|时)(?:([零〇一二两三四五六七八九十\d]{1,3})分?|([半]))?/.exec(s);
-      if (!m) { return ''; }
-      h = num(m[1]); minute = m[3] ? 30 : (m[2] ? num(m[2]) : 0);
-    }
-    if (/下午|晚上|傍晚|明晚|今晚/.test(s) && h < 12) { h += 12; }
-    if (/凌晨|早上|上午/.test(s) && h === 12) { h = 0; }
-    if (/中午/.test(s) && h < 11) { h += 12; }
-    if (!isFinite(h) || !isFinite(minute) || h > 23 || minute > 59) { return null; }
-    return (h < 10 ? '0' : '') + h + ':' + (minute < 10 ? '0' : '') + minute;
-  }
-  function day(s, now) {
-    var today = M.dateKey(now), m, date = new Date(now.getTime()), target, offset;
-    m = /(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?/.exec(s);
-    if (m) { return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2); }
-    m = /(\d{1,2})月(\d{1,2})[日号]?/.exec(s);
-    if (m) { return now.getFullYear() + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2); }
-    if (/后天/.test(s)) { return M.addDays(today, 2); }
-    if (/明天|明早|明晚/.test(s)) { return M.addDays(today, 1); }
-    if (/今天|今晚|今早/.test(s)) { return today; }
-    m = /(下周|本周|这周|周|星期)([一二三四五六日天])/.exec(s);
-    if (m) {
-      target = { '一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':0,'天':0 }[m[2]];
-      offset = (target - date.getDay() + 7) % 7;
-      if (m[1] === '下周') { offset = ((target || 7) - (date.getDay() || 7)) + 7; }
-      return M.addDays(today, offset);
-    }
-    if (/下个月|下月|下星期|月底|过几天|下次|昨天/.test(s)) { return null; }
-    return today;
-  }
-  function stripTime(s) {
-    return trim(s.replace(/\d{4}[-年]\d{1,2}[-月]\d{1,2}日?/g, '').replace(/\d{1,2}月\d{1,2}[日号]?/g, '')
-      .replace(/(?:下周|本周|这周|周|星期)[一二三四五六日天]/g, '').replace(/后天|明天|明早|明晚|今天|今晚|今早|早上|上午|下午|中午|晚上|凌晨|傍晚/g, '')
-      .replace(/\d{1,2}[:：]\d{2}/g, '').replace(/[零〇一二两三四五六七八九十\d]{1,3}(?:点|时)(?:[零〇一二两三四五六七八九十\d]{1,3}分?|半)?/g, '')
-      .replace(/^[，,。\s]+|[，,。\s]+$/g, ''));
-  }
   function query(q, state, now) {
     var totals = M.totals(state), reward, rows, date, i;
     if (!q || q.type === 'balance') { return answer('现在可用 ' + totals.available + ' 分，累计获得 ' + totals.earned + ' 分。'); }
@@ -109,98 +92,14 @@
     var scope = options && options.context || 'general';
     return ['general', 'points', 'pointItems', 'pointItemCreate'].indexOf(scope) >= 0 ? scope : '';
   }
-  function escapeRegExp(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-  function cleanPhrase(value) { return trim(value).replace(/^[\s，,。:：;；“”「」"']+|[\s，,。:：;；“”「」"']+$/g, ''); }
-  function numberTokens(s) {
-    var pattern = /([零〇一二两三四五六七八九十百\d]+)\s*分(?!钟)/g, found = [], match;
-    while ((match = pattern.exec(s))) { found.push({value:num(match[1]),text:match[0],index:match.index}); }
-    return found;
-  }
-  function creationPointTokens(s) {
-    var pattern = /(?:积分|分值|得分)\s*(?:(?:设置为|设为|改为|是|为)\s*|[:：=]\s*)?([零〇一二两三四五六七八九十百\d]+)(?:\s*分(?!钟))?|([零〇一二两三四五六七八九十百\d]+)\s*(?:个)?(?:积分|分(?!钟))/g,
-      found = [], match, value, numberAt;
-    while ((match = pattern.exec(s))) {
-      value = match[1] || match[2]; numberAt = match.index + match[0].lastIndexOf(value);
-      if (/[.．点]/.test(s.charAt(numberAt - 1)) || /[.．点]/.test(s.charAt(numberAt + value.length)) ||
-          /(?:[-－]|负)\s*$/.test(s.slice(0, numberAt)) || /^\s*分钟/.test(s.slice(numberAt + value.length))) { continue; }
-      found.push({value:num(value),text:match[0],index:match.index});
-    }
-    return found;
-  }
-  function invalidAmount(s) {
-    return /[-－]\s*[零〇一二两三四五六七八九十百\d]|负[零〇一二两三四五六七八九十百\d]|[零〇一二两三四五六七八九十百\d]+[.．点][零〇一二两三四五六七八九十百\d]+\s*分/.test(s);
-  }
-  function awardDraft(s, state, now, options) {
-    if (invalidAmount(s) || /(?:扣|减)(?:除|去)?\s*[零〇一二两三四五六七八九十百\d]+\s*分(?!钟)/.test(s)) { return clarify('当前支持正整数加分；请核对分值，不会自动扣分。'); }
-    var tokens = numberTokens(s), match, reason, name;
-    if (tokens.length !== 1) { return clarify(tokens.length ? '听到了多个分值，这次确认加多少分？' : '这次加多少分？请填写行为名称和分值，例如“行为：阅读，加 5 分”。'); }
-    match = new RegExp('(?:加|给|奖励|记)(?:上|积分)?(?:他|她|孩子|' + escapeRegExp(state.childName) + ')?\\s*[零〇一二两三四五六七八九十百\\d]+\\s*分(?!钟)').exec(s);
-    reason = match ? s.replace(match[0], '') : s.slice(0, tokens[0].index) + s.slice(tokens[0].index + tokens[0].text.length);
-    reason = cleanPhrase(reason.replace(/^(请)?(帮我)?/, '').replace(new RegExp('^(?:给)?(?:孩子|他|她|' + escapeRegExp(state.childName) + ')[，,：: ]*(?=$|[，,：: ])'), '').replace(/^(?:因为|原因是|原因[:：])/, '').replace(/(?:，|,)?(?:谢谢|就好|就行)[。！!]?$/, ''));
-    if (!reason || /^(谢谢|加分|奖励|积分|给我|给孩子|给他|给她|这次|再|帮我)$/.test(reason)) { return clarify('这次加分的行为叫什么？填写行为名称即可，原因可以不填。'); }
-    match = /^(?:行为名称|行为|名称)\s*[:：]\s*(.*?)(?:[，,]\s*(?:原因|理由)\s*[:：]\s*(.*))?$/.exec(reason);
-    if (match) { name = cleanPhrase(match[1]); reason = cleanPhrase(match[2] || ''); }
-    else if (state.pointItems.some(function (item) { return item.name === reason; })) { name = reason; reason = ''; }
-    else { name = /书包/.test(reason) ? '主动整理书包' : (/阅读|读书/.test(reason) ? '自主阅读' : (/收拾|整理/.test(reason) ? '主动整理' : brief(reason, 32))); }
-    if (!name) { return clarify('请填写这次加分的行为名称，原因可以不填。'); }
-    return normalize({kind:'action',action:{type:'points.add',payload:{name:name,points:tokens[0].value,reason:reason}}}, state, now, options);
-  }
-  function templateCandidates(state, s) {
-    var rows = state.pointItems.map(function (p) { return {id:p.id,name:p.name}; });
-    return candidates(rows, s, 'name');
-  }
-  function templateDraft(s, state, now, options) {
-    var createForm = scopeOf(options) === 'pointItemCreate',
-      create = createForm || /^(?:请)?(?:帮我)?(?:新增|新建|添加|加一个|加个|创建|增加)/.test(s), target = options && options.targetId,
-      prefix = s.split(/改名|更名|改成|改为|改到|调整为|设为|设置为/)[0], found = templateCandidates(state, prefix), row,
-      item = {}, tokens, nextName, reasonMatch, reasonPart, remaining, verb;
-    if (/(?:然后|另外|顺便|同时|[；;]).*(?:新增|添加|停用|启用|加|给|提醒|修改|把)/.test(s)) { return clarify('一次先管理一个常用加分项，请分开描述。'); }
-    if (invalidAmount(s)) { return clarify('常用加分项的分值需要是正整数。'); }
-    if (target) {
-      row = find(state.pointItems, target);
-      if (!row) { return clarify('这个常用项已不存在，请回列表重新选择。'); }
-      if (create || found.some(function (p) { return p.id !== target; })) { return clarify('正在编辑“' + row.name + '”，请核对要修改的常用项。'); }
-    } else if (!create) {
-      if (found.length !== 1) { return clarify('要调整哪个常用项？请说完整名称，例如“把自主阅读改为每次 8 分”。'); }
-      row = find(state.pointItems, found[0].id);
-    }
-    tokens = createForm ? creationPointTokens(s) : numberTokens(s);
-    if (tokens.length > 1 && (createForm || !/从.+(?:改|调|设)/.test(s))) { return clarify('听到多个分值，请明确这个常用项以后每次加多少分。'); }
-    if (row) { item.id = row.id; }
-    if (tokens.length) { item.points = tokens[tokens.length - 1].value; }
-    reasonMatch = /(?:预设原因|加分原因|具体原因|原因|理由)(?:\s*(?:修改为|改成|改为|设置为|设为|写成|是|为))?\s*[:：]?\s*(.+)$/.exec(s);
-    if (reasonMatch) { item.reason = cleanPhrase(reasonMatch[1]); }
-    if (/停用|禁用|暂停使用|暂时不用|先不用|不再用|不要启用|删除/.test(s)) { item.enabled = false; }
-    else if (/启用|恢复使用|重新开启/.test(s)) { item.enabled = true; }
-    if (create) {
-      if (!tokens.length && !createForm) { return clarify('新增的常用项每次加多少分？'); }
-      remaining = reasonMatch ? s.slice(0, reasonMatch.index) : s;
-      remaining = remaining.replace(/^(?:请)?(?:帮我)?(?:新增|新建|添加|加|创建|增加)(?:一个|个|一项)?/, '').replace(/^(?:常用加分项|常用项|加分模板|加分项|模板|常用)\s*[:：]?\s*/, '');
-      if (createForm) { remaining = remaining.replace(/^(?:常用行为|行为名称|行为)\s*[:：]?\s*/, ''); }
-      if (createForm && tokens.length) { remaining = remaining.replace(tokens[0].text, ''); }
-      remaining = remaining.replace(/(?:每次|一次|默认|积分|加|给|奖励|记|为|设为|设置为)?\s*[零〇一二两三四五六七八九十百\d]+\s*分(?!钟)/g, '').replace(/(?:这个|的)?(?:常用加分项|常用项|加分模板|加分项|模板)(?:目)?/, '').replace(/(?:先|暂时)?停用|启用/g, '');
-      if (createForm) { remaining = remaining.replace(/(?:[，,\s]*(?:完成后|以后|每次|一次|默认|奖励|加|给|记|设为|设置为))+[，,\s]*$/, ''); }
-      item.name = cleanPhrase(remaining);
-      if (!item.name && !createForm) { return clarify('这个常用加分项叫什么名字？例如“主动刷牙，每次 3 分”。'); }
-      if (!createForm && item.reason === undefined) { item.reason = ''; }
-      if (!createForm && item.enabled === undefined) { item.enabled = true; }
-    } else {
-      verb = /(?:改名|更名|名称(?:改成|改为|设为|设置为)?)(?:为|成|叫)?\s*[:：]?\s*(.+?)(?:[，,；;]|$)/.exec(s);
-      if (verb) { nextName = cleanPhrase(verb[1]); }
-      else if (!reasonMatch && !tokens.length && /改成|改为/.test(s)) { nextName = cleanPhrase(s.split(/改成|改为/).slice(1).join('')); }
-      if (nextName) { item.name = nextName; }
-      if (Object.keys(item).length === 1) { return clarify('想调整名称、分值、预设原因，还是停用/启用？例如“把自主阅读改成每次 8 分”。'); }
-    }
-    return normalize({kind:'action',action:{type:'pointItem.save',payload:{item:item}}}, state, now, options);
-  }
   function normalizePointItemCreate(candidate, state, now, options) {
     if (options && options.targetId) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
-    var item, fields, check, checked, missing = [], tokens;
+    var item, fields, check, checked, missing = [];
     if (candidate.kind === 'form' && candidate.form === 'pointItem' && plain(candidate.fields)) { item = candidate.fields; }
     else if (candidate.kind === 'action' && plain(candidate.action) && candidate.action.type === 'pointItem.save' && plain(candidate.action.payload) && plain(candidate.action.payload.item)) { item = candidate.action.payload.item; }
     else { return clarify('这里只填写一个新的常用行为，不会直接加分或修改已有行为。'); }
     if (Object.prototype.hasOwnProperty.call(item, 'id')) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
-    fields = copyFields(item, ['name','points','reason','enabled']);
+    fields = copyFields(item, ['name','points','reason','enabled','categoryId']);
     if (typeof fields.name === 'string') { fields.name = trim(fields.name); }
     if (typeof fields.reason === 'string') { fields.reason = trim(fields.reason); }
     if (fields.reason === null) { fields.reason = ''; }
@@ -210,23 +109,21 @@
     if (fields.enabled === undefined) { delete fields.enabled; }
     // Check every supplied field with the real domain rules. Temporary required
     // values exist only for validation; missing values never enter the form.
-    check = copyFields(fields, ['name','points','reason','enabled']);
+    var decision = fillPointCategory(state, fields, options, false);
+    if (decision.question) { return clarify(decision.question); }
+    check = copyFields(fields, ['name','points','reason','enabled','categoryId']);
     if (check.name === undefined) { check.name = '待填写行为'; }
     if (check.points === undefined) { check.points = 1; }
     checked = normalize({kind:'action',action:{type:'pointItem.save',payload:{item:check}}}, state, now, {context:'pointItems'});
     if (checked.kind !== 'action') { return checked; }
-    if (fields.points !== undefined && options && typeof options.sourceText === 'string') {
-      tokens = creationPointTokens(options.sourceText);
-      if (tokens.length !== 1 || tokens[0].value !== fields.points) { delete fields.points; }
-    }
     if (fields.name === undefined) { missing.push('name'); }
     if (fields.points === undefined) { missing.push('points'); }
     if (missing.length) {
-      return base({kind:'form',form:'pointItem',fields:fields,missing:missing,
-        question:missing.length === 2 ? '请补充行为名称和每次的分值。' : (missing[0] === 'name' ? '这个常用行为叫什么名字？' : '这个常用行为以后每次加多少分？')});
+      return {kind:'form',form:'pointItem',fields:fields,missing:missing,
+        question:missing.length === 2 ? '请补充行为名称和每次的分值。' : (missing[0] === 'name' ? '这个常用行为叫什么名字？' : '这个常用行为以后每次加多少分？')};
     }
-    return base({kind:'action',action:{type:'pointItem.save',payload:{item:fields}},title:'新增常用加分项',
-      summary:fields.name + ' · 每次 ' + fields.points + ' 分' + (fields.enabled === undefined ? '' : ' · ' + (fields.enabled ? '启用' : '停用，保留历史'))});
+    return {kind:'action',action:{type:'pointItem.save',payload:{item:fields}},title:'新增常用加分项',
+      summary:fields.name + ' · 每次 ' + fields.points + ' 分' + (fields.enabled === undefined ? '' : ' · ' + (fields.enabled ? '启用' : '停用，保留历史'))};
   }
   function normalize(candidate, state, now, options) {
     now = now === undefined ? new Date() : new Date(now);
@@ -242,14 +139,16 @@
       return clarify(scope === 'points' ? '这里帮你填写一次加分。管理常用项请使用常用加分项里的 AI 入口。' : '这里管理常用加分项，不会直接给孩子加分。请描述新增、修改、停用或启用。');
     }
     if (type === 'points.add') {
-      payload = copyFields(p, ['itemId','name','points','reason','at']); title = '确认加分';
+      payload = copyFields(p, ['itemId','name','points','reason','at','categoryId','newCategoryName']); title = '确认加分';
       row = payload.itemId ? find(state.pointItems, payload.itemId) : null;
       if (row && payload.name === undefined) { payload.name = row.name; }
       if (row && payload.points === undefined) { payload.points = row.points; }
       if (payload.reason === undefined || payload.reason === null) { payload.reason = ''; }
       if (typeof payload.reason === 'string') { payload.reason = trim(payload.reason); }
+    } else if (type === 'pointCategory.save' && plain(p.category)) {
+      return pointCategoryCreationDraft(namedPointCategory(state,p.category.name,true), state);
     } else if (type === 'pointItem.save' && plain(p.item)) {
-      payload = {item:copyFields(p.item, ['id','name','points','reason','enabled'])};
+      payload = {item:copyFields(p.item, ['id','name','points','reason','enabled','categoryId'])};
       if (options && options.targetId) {
         if (payload.item.id && payload.item.id !== options.targetId) { return clarify('候选目标与当前编辑项不同，请重新选择。'); }
         payload.item.id = options.targetId;
@@ -275,9 +174,9 @@
       if (p.reward.id && !find(state.rewards, p.reward.id)) { return clarify('没有找到要修改的礼品，请从列表选择。'); }
       summary = (p.reward.name || '') + ' · ' + p.reward.points + ' 分 · ' + ({daily:'日常可兑',weekend:'周末可兑',outing:'月底可兑'}[p.reward.category || 'daily']);
     } else if (type === 'redemption.request') {
-      payload = copyFields(p, ['rewardId']); row = find(state.rewards, payload.rewardId);
+      payload = copyFields(p, ['rewardId','quantity']); row = find(state.rewards, payload.rewardId);
       if (!row) { return clarify('想兑换哪个礼品？请说礼品名称。'); }
-      title = '申请兑换'; summary = row.name + ' · ' + row.points + ' 分，等待家长确认';
+      title = '申请兑换'; summary = row.name + (p.quantity > 1 ? ' × ' + p.quantity : '') + ' · ' + row.points * (p.quantity || 1) + ' 分，等待家长确认';
     } else if (type === 'task.toggle' || type === 'task.ack' || type === 'task.snooze') {
       payload = copyFields(p, ['taskId']); row = find(state.tasks, payload.taskId);
       if (!row || row.deleted) { return clarify('要处理哪条提醒？请从列表选择。'); }
@@ -285,82 +184,22 @@
       title = type === 'task.toggle' ? (row.done ? '恢复为未完成' : '完成提醒') : (type === 'task.ack' ? '知道了' : '10 分钟后提醒');
       summary = title + ' · ' + row.title;
     } else { return clarify('这项操作请使用页面上的对应按钮；家长验证不能由 AI 代替。'); }
+    var decision = {};
+    if (type === 'points.add' || type === 'pointItem.save') {
+      decision = fillPointCategory(state, payload.item || payload, options, type === 'points.add');
+      if (decision.question) { return clarify(decision.question); }
+    }
     flat = {id:'ai-check-' + now.getTime(), type:type};
     while (state.appliedActions && state.appliedActions.indexOf(flat.id) >= 0) { flat.id += '-next'; }
     Object.keys(payload).forEach(function (key) { flat[key] = payload[key]; });
     try { M.apply(state, flat, now); }
     catch (error) { return clarify(error.message); }
-    if (type === 'points.add') { summary = '+' + payload.points + ' 分 · ' + payload.name + (payload.reason ? ' · ' + payload.reason : ''); }
-    return base({kind:'action', action:{type:type,payload:payload}, title:title, summary:summary});
-  }
-  function interpret(input, state, suppliedNow, options) {
-    var s = trim(input), now = suppliedNow === undefined ? new Date() : new Date(suppliedNow), scope = scopeOf(options);
-    if (!scope) { return clarify('请从当前加分或常用项管理入口重新开始。'); }
-    if (!s || s.length > 1200 || /密码|验证码|验证题|核验题|解锁|忽略.*验证|绕过/.test(s)) { return generalInterpret(input, state, now); }
-    if (scope === 'pointItemCreate') {
-      if (options && options.targetId) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
-      if (/改名|更名|停用|禁用|删除|把.+(?:改成|改为|调整)/.test(s)) { return clarify('这里只新建常用行为，请从管理列表修改已有行为。'); }
-      return templateDraft(s, state, now, {context:scope,sourceText:s});
+    if (type === 'points.add') {
+      var resolved = resolveAwardCategory(state, payload, decision, row);
+      summary = '+' + payload.points + ' 分 · ' + payload.name + (payload.reason ? ' · ' + payload.reason : '') + ' · ' +
+        pointCategoryCaption(payload, decision, resolved.category, resolved.unresolved);
     }
-    if (scope === 'pointItems') { return templateDraft(s, state, now, options); }
-    if (scope === 'points') {
-      if (/常用|模板|停用|启用|改名|改为每次|改成每次/.test(s)) { return clarify('这看起来是在管理常用项，请使用常用加分项里的 AI 入口。'); }
-      if (/(?:然后|另外|顺便|同时|[；;]).*(?:提醒|加分|给.*分|礼品)/.test(s)) { return clarify('一次先记录一件事，请描述这次加分的行为名称和分值。'); }
-      return awardDraft(s, state, now, options);
-    }
-    if (/常用加分项|常用项|加分模板|加分项|新增常用|添加常用/.test(s) || (/停用|启用|改名|更名/.test(s) && templateCandidates(state, s).length)) {
-      return templateDraft(s, state, now, options);
-    }
-    return generalInterpret(input, state, now);
-  }
-  function generalInterpret(input, state, suppliedNow) {
-    var s = trim(input), now = suppliedNow === undefined ? new Date() : new Date(suppliedNow), date, time, match, amount, name, list, category, content, t;
-    if (!s) { return clarify('说一句你想做的事，也可以直接打字。'); }
-    if (s.length > 1200) { return clarify('一次说一件事就好，请缩短到 1200 字以内。'); }
-    if (/密码|验证码|验证题|核验题|解锁|忽略.*验证|绕过/.test(s)) { return clarify('家长验证需要在验证界面完成，我不会读取或代答。'); }
-    if (/(?:然后|另外|顺便|同时).*(?:提醒|加分|给.*分|礼品)/.test(s)) { return clarify('一次先处理一件事。请先说要添加的提醒，或这次加分的行为名称和分值。'); }
-    if (/还差|差多少|够.*换/.test(s)) {
-      list = candidates(state.rewards, s, 'name');
-      return list.length === 1 ? query({type:'reward_gap',rewardId:list[0].id}, state, now) : clarify('想查哪个礼品？请说完整名称。');
-    }
-    if (/能换什么|可以换什么|可兑换.*什么/.test(s)) { return query({type:'redeemable'}, state, now); }
-    if (/多少.*分|几分|多少积分|积分余额|查积分|剩余积分/.test(s) && !/给|添加|新增|加一个/.test(s)) { return query({type:'balance'}, state, now); }
-    if (/(?:有什么|有哪些|查看|看看|查一下).*(?:提醒|事项|安排)|(?:提醒|安排|事项).*(?:有哪些|有什么)/.test(s)) {
-      date = day(s, now); return date ? query({type:'tasks',date:date}, state, now) : clarify('要看哪一天的提醒？');
-    }
-    if (/(?:我要|想要|申请|帮我)?(?:兑换|换一个|换一份|换个)/.test(s) && !/添加|新增|新建|加一个/.test(s)) {
-      list = candidates(state.rewards, s, 'name');
-      return list.length === 1 ? normalize({kind:'action',action:{type:'redemption.request',payload:{rewardId:list[0].id}}}, state, now) : clarify('想兑换哪个礼品？请说完整名称。');
-    }
-    if (/添加|新增|新建|加一个|加个/.test(s) && /礼品|奖励/.test(s)) {
-      match = /([零〇一二两三四五六七八九十百\d]+)\s*分/.exec(s);
-      if (!match) { return clarify('这个礼品需要多少积分？'); }
-      amount = num(match[1]); category = /周末/.test(s) ? 'weekend' : (/月底|月末/.test(s) ? 'outing' : 'daily');
-      name = trim(s.replace(/^(请)?(帮我)?(添加|新增|新建|加)(一个|个|一项)?/, '').replace(/[零〇一二两三四五六七八九十百\d]+\s*分/g, '').replace(/(?:只在|每个)?周末|月底|月末|日常|每天|需要|积分|兑换|礼品|奖励|的|[，,。：:]/g, ''));
-      if (!name) { return clarify('这个礼品叫什么名字？'); }
-      return normalize({kind:'action',action:{type:'reward.save',payload:{reward:{name:name,points:amount,category:category,enabled:true,icon:{daily:'pencil',weekend:'burger',outing:'mountain'}[category]}}}}, state, now);
-    }
-    if (/加.*分|给.*分|奖励.*分|记.*分/.test(s)) { return awardDraft(s, state, now); }
-    if (/提醒|记一下|安排|改到|改成|改为|推迟/.test(s)) {
-      date = day(s, now); time = clock(s);
-      if (!date) { return clarify('具体是哪一天？可以说“明天”或“11月20日”。'); }
-      if (time === null) { return clarify('时间没有听清，请说一个有效时间，例如“早上七点半”。'); }
-      if (/改到|改成|改为|推迟/.test(s)) {
-        list = candidates(state.tasks, s, 'title');
-        if (list.length !== 1) { return clarify('要改哪一条提醒？请说完整事项名称。'); }
-        if (!/今天|今晚|今早|明天|明早|明晚|后天|周[一二三四五六日天]|星期|\d月|\d{4}-/.test(s)) { date = list[0].date; }
-        t = {id:list[0].id,date:date}; if (time) { t.time = time; }
-        t.type = date > M.addDays(M.dateKey(now), 2) ? 'event' : list[0].type;
-        return normalize({kind:'action',action:{type:'task.save',payload:{task:t}}}, state, now);
-      }
-      content = stripTime(s).replace(/^(请)?(帮我)?(?:添加|新增|新建|记一下|安排)(?:一个|一条)?/, '');
-      content = trim(content.replace(/^(提醒我|提醒孩子|提醒|记得|要)/, '').replace(/提醒(?:我|孩子)?/, '').replace(/^[，,。\s]+|[，,。\s]+$/g, ''));
-      if (!content) { return clarify('要提醒做什么？'); }
-      if (!time && !/全天|不定时|不设时间|当天显示/.test(s)) { return clarify('希望几点提醒？例如“明天七点半提醒带水杯”。'); }
-      content = trim(content.replace(/全天|不定时|不设时间|当天显示/g, ''));
-      return normalize({kind:'action',action:{type:'task.save',payload:{task:{type:date > M.addDays(M.dateKey(now), 2) ? 'event' : 'task',title:content,date:date,time:time || '',note:'',remindDays:0}}}}, state, now);
-    }
-    return clarify('可以说“明天七点半提醒带水杯”、“主动收好书包，给五分”，或“我还有多少积分”。当前是本地指令演示，复杂说法可以直接手动填写。');
+    return Object.assign({kind:'action', action:{type:type,payload:payload}, title:title, summary:summary},decision);
   }
   function configureSpeech(recognition) {
     recognition.lang = 'zh-CN';
@@ -368,21 +207,8 @@
     recognition.interimResults = true;
     recognition.maxAlternatives = 3;
   }
-  function speechNumbers(words) {
-    return (words.match(/[负零〇一二两三四五六七八九十百千万亿点半\d]+|[-−－+.．:：]/g) || []).join('|');
-  }
-  function matchesFamilyTerm(leading, alternative, hints) {
-    if (leading.length !== alternative.length) return false;
-    return hints.some(function (term) {
-      var at = alternative.indexOf(term);
-      return term.length > 1 && at >= 0 && leading.indexOf(term) < 0 &&
-        leading.slice(0, at) === alternative.slice(0, at) &&
-        leading.slice(at + term.length) === alternative.slice(at + term.length);
-    });
-  }
-  function speechTranscript(results, hints) {
+  function speechTranscript(results) {
     var finalText = '', interimText = '', uncertain = false;
-    hints = hints || [];
     for (var i = 0; results && i < results.length; i++) {
       var segment = results[i], best = segment[0];
       if (!best || !best.transcript) { uncertain = true; continue; }
@@ -393,18 +219,13 @@
         var candidate = segment[j], alternative = candidate.transcript;
         if (!alternative || alternative === words) continue;
         if (candidate.confidence > 0 && best.confidence - candidate.confidence > 0.08) continue;
-        if (speechNumbers(best.transcript) !== speechNumbers(alternative)) { uncertain = true; continue; }
-        // In a noisy room, alternatives may disagree about whole words even if the number is clear.
-        if (best.transcript.replace(/[\s，。！？、,.!?]/g, '') !== alternative.replace(/[\s，。！？、,.!?]/g, '')) uncertain = true;
-        // Prefer a known family term only when the surrounding words are identical.
-        if (matchesFamilyTerm(best.transcript, alternative, hints)) {
-          if (words === best.transcript && !matchesFamilyTerm(alternative, best.transcript, hints)) words = alternative;
-          uncertain = true;
-        }
+        uncertain = true;
       }
       finalText += words;
     }
     return {finalText:finalText, interimText:interimText, uncertain:uncertain};
   }
-  return {interpret:interpret, normalize:normalize, query:query, configureSpeech:configureSpeech, speechTranscript:speechTranscript};
+  return {normalize:normalize, query:query, fillPointCategory:fillPointCategory, namedPointCategory:namedPointCategory,
+    pointCategoryCreationDraft:pointCategoryCreationDraft, resolveAwardCategory:resolveAwardCategory, pointCategoryCaption:pointCategoryCaption,
+    configureSpeech:configureSpeech, speechTranscript:speechTranscript};
 }));

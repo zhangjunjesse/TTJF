@@ -92,11 +92,13 @@ test('apply is pure and duplicate action IDs return the original object without 
   assert.deepEqual(command, { id: 'unique-1', type: 'points.add', itemId: 'point-reading', reason: '主动阅读' });
 });
 
-test('task saves honor the three-day window and important events allow any non-past date', () => {
+test('ordinary reminders and important events both accept future dates', () => {
   let state = action(seed(), 'task.save', { task: { title: '新事项', date: '2026-11-16', time: '23:59' } });
   assert.equal(state.tasks[state.tasks.length - 1].id, 'task-action-1');
   assert.equal(state.tasks[state.tasks.length - 1].type, 'task');
-  assert.throws(() => action(state, 'task.save', { task: { title: '太远', date: '2026-11-17' } }), /今天/);
+  state = action(state, 'task.save', { task: { title: '下周的家长会', date: '2026-11-27', remindDays: 5 } });
+  assert.equal(state.tasks.at(-1).type, 'task');
+  assert.equal(state.tasks.at(-1).remindDays, 0);
   assert.throws(() => action(state, 'task.save', { task: { title: '已过去', date: '2026-11-13' } }), /过去/);
   state = action(state, 'task.save', { task: { type: 'event', title: '来年计划', date: '2027-06-01', remindDays: 7 } });
   assert.equal(state.tasks[state.tasks.length - 1].remindDays, 7);
@@ -104,11 +106,13 @@ test('task saves honor the three-day window and important events allow any non-p
   assert.equal(state.tasks[state.tasks.length - 1].date, '2026-11-14');
 });
 
-test('task window follows natural dates across a year boundary', () => {
+test('ordinary reminders can move across years without changing identity', () => {
   const now = new Date(2026, 11, 31, 23, 59, 0);
   const state = action(Model.createSeed(now), 'task.save', { task: { title: '新年', date: '2027-01-02' } }, now);
   assert.equal(state.tasks[state.tasks.length - 1].date, '2027-01-02');
-  assert.throws(() => action(state, 'task.save', { task: { title: '太远', date: '2027-01-03' } }, now), /今天/);
+  const moved = action(state, 'task.save', { task: { id: state.tasks.at(-1).id, date: '2028-02-29' } }, now);
+  assert.equal(moved.tasks.length, state.tasks.length);
+  assert.equal(moved.tasks.at(-1).date, '2028-02-29');
 });
 
 test('past tasks may keep their original date during edits, without moving to a new past date', () => {
@@ -283,6 +287,46 @@ test('exact balance may be spent down to zero; retries and repeated redemptions 
   assert.throws(() => action(state, 'reward.redeem', { rewardId: 'reward-eraser' }), /还差/);
 });
 
+test('named direct redemptions create one catalog gift and record each confirmed quantity and total once', () => {
+  const family = Model.createEmptyFamily({ childName: '小禾' }, NOW);
+  const funded = action(family, 'points.add', { name: '整理', points: 5 });
+  const first = action(funded, 'reward.redeem', { rewardName: ' 书 ', expectedPoints: 1 });
+  const book = first.rewards[0];
+  assert.equal(book.name, '书'); assert.equal(book.points, 1);
+  assert.equal(book.category, 'daily'); assert.equal(book.enabled, true);
+  const twoBooks = { id: 'two-books', type: 'reward.redeem', rewardName: '书', quantity: 2, expectedPoints: 2 };
+  const second = Model.apply(first, twoBooks, NOW);
+  assert.deepEqual(second.rewards, [book]);
+  assert.deepEqual(second.redemptions.map(row => [row.rewardId, row.quantity, row.points]), [[book.id, 1, 1], [book.id, 2, 2]]);
+  assert.deepEqual(Model.totals(second), { earned: 5, spent: 3, available: 2 });
+  assert.equal(Model.apply(second, twoBooks, NOW), second);
+  const byId = action(second, 'reward.redeem', { rewardId: book.id, quantity: 2, expectedPoints: 2 });
+  assert.equal(Model.totals(byId).available, 0);
+  assert.equal(byId.redemptions.at(-1).quantity, 2);
+});
+
+test('named and multiple redemptions enforce the catalog price, availability, unique target and whole-unit cost', () => {
+  const state = freeze(seed());
+  const redeem = (fields, source = state, now = NOW) => action(source, 'reward.redeem', fields, now);
+  const pencil = { rewardId: 'reward-pencil', quantity: 2, expectedPoints: 24 };
+  assert.throws(() => redeem({ ...pencil, expectedPoints: 12 }), /价格已变化/);
+  assert.throws(() => redeem({ ...pencil, expectedPoints: undefined }), /确认分值/);
+  assert.throws(() => redeem({ ...pencil, rewardName: '书' }), /标识或名称/);
+  for (const quantity of [0, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => redeem({ ...pencil, quantity }), /兑换数量/);
+  }
+  assert.throws(() => redeem({ rewardName: '书', quantity: 2, expectedPoints: 3 }), /单价/);
+  assert.throws(() => redeem({ rewardName: '书', quantity: 2, expectedPoints: 100 }), /还差 12 分/);
+  assert.throws(() => redeem({ rewardId: 'reward-pencil', quantity: 8, expectedPoints: 96 }), /还差 8 分/);
+  const disabled = action(state, 'reward.save', { reward: { id: 'reward-pencil', enabled: false } });
+  assert.throws(() => redeem({ rewardName: '彩虹铅笔', expectedPoints: 12 }, disabled), /停用/);
+  const duplicate = action(state, 'reward.save', { reward: { name: '彩虹铅笔', points: 12 } });
+  assert.throws(() => redeem({ rewardName: '彩虹铅笔', expectedPoints: 12 }, duplicate), /同名/);
+  const weekend = state.rewards.find(row => row.category === 'weekend');
+  assert.throws(() => redeem({ rewardName: weekend.name, expectedPoints: weekend.points }, state, new Date(2026, 10, 16, 12)), /周末/);
+  assert.deepEqual(state, seed());
+});
+
 test('settings and catalog changes validate values, preserve history and support new entries', () => {
   let state = action(seed(), 'pointItem.save', { item: { name: '新行为', points: 6 } });
   assert.equal(state.pointItems[state.pointItems.length - 1].enabled, true);
@@ -384,11 +428,25 @@ test('cancelled and already approved requests cannot be approved again', () => {
   assert.throws(() => action(state, 'redemption.cancel', { requestId: 'missing' }), /不存在/);
 });
 
+test('renaming a requested gift blocks approval at any price but allows cancellation or replacement', () => {
+  const rewardId = 'reward-pencil';
+  const original = action(seed(), 'redemption.request', { rewardId, quantity: 2 });
+  const requestId = original.requests[0].id;
+  for (const points of [12, 19]) {
+    const state = action(original, 'reward.save', { reward: { id: rewardId, name: '篮球', points } });
+    assert.throws(() => action(freeze(state), 'redemption.approve', { requestId, expectedPoints: points * 2 }), /礼品已变化/);
+    assert.equal(action(state, 'redemption.cancel', { requestId }).requests[0].status, 'cancelled');
+    const next = action(state, 'redemption.request', { rewardId });
+    assert.deepEqual(next.requests.map(r => [r.name, r.status]), [['彩虹铅笔', 'cancelled'], ['篮球', 'pending']]);
+    assert.deepEqual(Model.totals(next), Model.totals(original));
+  }
+});
+
 test('approval requires explicit current price and preserves the original request snapshot', () => {
   let state = action(seed(), 'redemption.request', { rewardId: 'reward-pencil' });
   const requestId = state.requests[0].id;
   assert.throws(() => action(state, 'redemption.approve', { requestId }), /确认分值/);
-  state = action(state, 'reward.save', { reward: { id: 'reward-pencil', name: '新铅笔', points: 19 } });
+  state = action(state, 'reward.save', { reward: { id: 'reward-pencil', points: 19 } });
   const before = JSON.stringify(state);
   assert.throws(() => action(state, 'redemption.approve', { requestId, expectedPoints: 12 }), /价格已变化/);
   assert.equal(JSON.stringify(state), before);
@@ -396,7 +454,7 @@ test('approval requires explicit current price and preserves the original reques
   assert.equal(state.requests[0].points, 12);
   assert.equal(state.requests[0].name, '彩虹铅笔');
   assert.equal(state.redemptions[state.redemptions.length - 1].points, 19);
-  assert.equal(state.redemptions[state.redemptions.length - 1].name, '新铅笔');
+  assert.equal(state.redemptions[state.redemptions.length - 1].name, '彩虹铅笔');
   assert.equal(Model.totals(state).earned, 128);
   assert.throws(() => action(state, 'reward.redeem', { rewardId: 'reward-pencil', expectedPoints: 12 }), /价格已变化/);
 });

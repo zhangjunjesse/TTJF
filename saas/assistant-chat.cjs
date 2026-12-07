@@ -9,12 +9,13 @@ const MAX_RESULT_BYTES = 20000;
 // Model output stays at 20KB. A confirmed step may add up to 2000 characters
 // of parent-entered notes/reasons, whose JSON encoding can use six bytes each.
 const MAX_RECEIPT_BYTES = 16000;
-const ACTION_TYPES = new Set(['points.add', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.ack', 'task.snooze',
+const ACTION_TYPES = new Set(['points.add', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.delete', 'task.ack', 'task.snooze',
   'reward.save', 'reward.redeem', 'redemption.request', 'redemption.cancel', 'redemption.approve', 'settings.update']);
 const response = (body, status = 200) => ({ status, body });
 const failure = (status, code, error, extra) => response({ code, error, ...extra }, status);
 const plain = value => !!value && Object.getPrototypeOf(value) === Object.prototype;
 const familyDay = sampled => M.dateKey(sampled, 'Asia/Shanghai');
+const staleDraft = (draft, revision, sampled) => draft.sourceRevision !== revision || draft.familyDay !== familyDay(sampled);
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => S.own(value, key)).map(key => [key, value[key]]));
 const brief = value => Array.from(value).length <= 160 ? value : Array.from(value).slice(0, 160).join('') + '…（完整内容已保存在记录中）';
 function recordOf(rows, id) {
@@ -22,42 +23,58 @@ function recordOf(rows, id) {
   if (!row) throw new Error('Missing committed assistant record');
   return row;
 }
-function ledgerReceipt(action, state) {
+function categoryNameAtCommit(state, record) {
+  return record.categoryId ? recordOf(M.pointCategories(state), record.categoryId).name : '未分类';
+}
+function ledgerReceipt(action, state, before, committing) {
   const type = action.type;
   if (type === 'points.add') {
     const record = recordOf(state.points, 'points-' + action.id), payload = pick(record, ['itemId', 'name', 'points', 'reason', 'at', 'photoIds']);
     if (action.saveAsTemplate) { payload.itemId = ''; payload.saveAsTemplate = true; }
-    return { payload, title: '已加分', summary: record.name + ' · +' + record.points + ' 分' +
+    // Legacy receipts can recover the score, but today's classification may have been edited.
+    const category = committing ? categoryNameAtCommit(state, record) : '';
+    if (committing) payload.categoryId = record.categoryId || '';
+    return { payload, ...(committing ? {record: {categoryName: category}} : {}), title: '已加分', summary: record.name + ' · +' + record.points + ' 分' + (category ? ' · ' + category : '') +
       (record.reason ? ' · ' + brief(record.reason) : '') + (action.saveAsTemplate ? ' · 已保存为常用行为' : '') };
   }
   if (type === 'reward.redeem' || type === 'redemption.approve') {
     const record = recordOf(state.redemptions, 'redeem-' + action.id);
     const payload = { ...(type === 'redemption.approve' ? { requestId: action.requestId } : { rewardId: record.rewardId }),
-      expectedPoints: record.points, note: record.note };
+      ...pick(record, ['quantity']), expectedPoints: record.points, note: record.note };
+    const quantity = record.quantity > 1 ? ' × ' + record.quantity : '';
+    const addedGift = action.rewardName && before && !before.rewards.some(row => row.id === record.rewardId);
     return { record: pick(record, ['id', 'name', 'category', 'at']), payload, title: type === 'redemption.approve' ? '已批准兑换' : '已直接兑换',
-      summary: record.name + ' · -' + record.points + ' 分' + (record.note ? ' · ' + brief(record.note) : '') };
+      summary: record.name + quantity + ' · -' + record.points + ' 分' + (addedGift ? ' · 已新增礼品' : '') + (record.note ? ' · ' + brief(record.note) : '') };
   }
   if (type === 'redemption.request' || type === 'redemption.cancel') {
     const record = type === 'redemption.cancel' ? recordOf(state.requests, action.requestId) :
       state.requests.find(item => item.rewardId === action.rewardId && item.status === 'pending');
     if (!record) throw new Error('Missing committed assistant request');
-    return { record: pick(record, ['id', 'name', 'points', 'status', 'updatedAt']), payload: type === 'redemption.cancel' ? { requestId: record.id } : { rewardId: record.rewardId },
+    return { record: pick(record, ['id', 'name', 'points', 'quantity', 'status', 'updatedAt']), payload: type === 'redemption.cancel' ? { requestId: record.id } : { rewardId: record.rewardId, ...pick(record,['quantity']) },
       title: type === 'redemption.cancel' ? '已取消申请' : '已提交兑换申请',
-      summary: record.name + ' · ' + record.points + ' 分 · ' + (type === 'redemption.cancel' ? '已取消申请' : '等待家长确认') + '（本次未扣分）' };
+      summary: record.name + (record.quantity > 1 ? ' × ' + record.quantity : '') + ' · ' + record.points + ' 分 · ' + (type === 'redemption.cancel' ? '已取消申请' : '等待家长确认') + '（本次未扣分）' };
   }
   return null;
 }
 function configurationReceipt(action, state, before) {
+  if (action.type === 'pointCategory.save') {
+    const category = recordOf(M.pointCategories(state), 'category-' + action.id);
+    return { payload: { category: pick(category, ['id', 'name', 'archived']) }, title: '已创建积分分类', summary: category.name };
+  }
   const type = action.type, save = {
     'pointItem.save': ['pointItems', 'item', 'item-', '已保存常用行为'],
     'reward.save': ['rewards', 'reward', 'reward-', '已保存礼品'],
-    'task.save': ['tasks', 'task', 'task-', '已保存提醒']
+    'task.save': ['tasks', 'task', 'task-', action.task?.id ? '已改期' : '已添加日程']
   }[type];
   if (save) {
     const [list, field, prefix, title] = save, record = recordOf(state[list], action[field].id || prefix + action.id);
     const payload = { [field]: field === 'task' ? pick(record, ['id', 'type', 'title', 'date', 'time', 'note', 'remindDays']) : record };
     const summary = field === 'task' ? record.date + ' ' + (record.time || '全天') + ' · ' + record.title + (record.note ? ' · ' + brief(record.note) : '') :
       record.name + ' · ' + (field === 'item' ? '每次 ' : '') + record.points + ' 分' + (record.enabled ? '' : ' · 停用') + (record.reason ? ' · ' + brief(record.reason) : '');
+    if (field === 'item') {
+      const categoryName = categoryNameAtCommit(state, record);
+      return { record: {categoryName}, payload, title, summary: summary + ' · ' + categoryName };
+    }
     return { ...(field === 'task' ? { record: pick(record, ['done', 'ackAt', 'snoozeUntil']) } : {}), payload, title, summary };
   }
   if (['task.toggle', 'task.ack', 'task.snooze'].includes(type)) {
@@ -65,6 +82,11 @@ function configurationReceipt(action, state, before) {
     const status = type === 'task.toggle' ? record.done ? '已完成' : '已恢复未完成' : type === 'task.ack' ? '已确认提醒' : '十分钟后提醒';
     return { record: pick(record, ['id', 'title', 'date', 'time', 'done', 'ackAt', 'snoozeUntil']), payload: { taskId: record.id, ...(type === 'task.snooze' ? { minutes: 10 } : {}) },
       title: '已更新提醒', summary: record.title + ' · ' + status };
+  }
+  if (type === 'task.delete') {
+    const record = recordOf(state.tasks, action.taskId);
+    return { record: pick(record, ['id', 'title', 'date', 'time']), payload: { taskId: record.id },
+      title: '已取消日程', summary: record.date + ' ' + (record.time || '全天') + ' · ' + record.title };
   }
   if (type === 'pointItem.delete') {
     const record = recordOf(before.pointItems, action.itemId);
@@ -79,7 +101,7 @@ function configurationReceipt(action, state, before) {
   throw new Error('Unsupported committed assistant action');
 }
 function committedCard(original, action, state, before, revision) {
-  const { record, payload, title, summary } = ledgerReceipt(action, state) || configurationReceipt(action, state, before);
+  const { record, payload, title, summary } = ledgerReceipt(action, state, before, revision !== undefined) || configurationReceipt(action, state, before);
   return { ...pick(original, ['mode', 'source', 'label']), kind: 'action', title, summary, action: { type: action.type, payload },
     receipt: { actionId: action.id, ...(revision === undefined ? {} : { revision }), ...(record ? { record } : {}) } };
 }
@@ -123,14 +145,19 @@ function receiptRecovery(state) {
 function contextOf(value) {
   if (value === undefined) return 'general';
   if (typeof value === 'string' && value.length <= 80) return value;
-  if (!plain(value) || Object.keys(value).some(key => !['view', 'form', 'targetId'].includes(key))) {
+  if (!plain(value) || Object.keys(value).some(key => !['view', 'form', 'targetId', 'selectedDate', 'notificationStatus'].includes(key))) {
     S.fail(400, 'VALIDATION_ERROR', '助手情境无效');
   }
   const context = {};
-  for (const key of ['view', 'form', 'targetId']) {
+  for (const key of ['view', 'form', 'targetId', 'selectedDate', 'notificationStatus']) {
     if (!S.own(value, key)) continue;
     if (typeof value[key] !== 'string' || value[key].length > (key === 'targetId' ? 200 : 80) ||
         (key === 'targetId' && value[key] && !S.ID.test(value[key]))) S.fail(400, 'VALIDATION_ERROR', '助手情境无效');
+    if (key === 'selectedDate') {
+      try { if (!/^\d{4}-\d{2}-\d{2}$/.test(value[key])) throw new Error(); M.dateKey(value[key], 'Asia/Shanghai'); }
+      catch (_) { S.fail(400, 'VALIDATION_ERROR', '日历选中日期无效'); }
+    }
+    if (key === 'notificationStatus' && !['enabled','disabled','unavailable','unknown'].includes(value[key])) S.fail(400, 'VALIDATION_ERROR', '通知状态无效');
     context[key] = value[key];
   }
   return context;
@@ -182,14 +209,9 @@ function messagesOf(turns) {
   }
   return messages;
 }
-function contextTerms(text) {
-  const terms = (text.toLowerCase().match(/[a-z0-9]{2,}|[\u3400-\u9fff]{2,}/g) || []).flatMap(word =>
-    /^[a-z0-9]+$/.test(word) ? [word] : Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)));
-  return [...new Set(terms)].slice(-24);
-}
 function contextMessages(turns) {
   let remaining = 24000;
-  return messagesOf([...new Map(turns.map(turn => [turn.turn_id, turn])).values()].sort((a,b) => b.sequence-a.sequence).filter(turn => {
+  return messagesOf(turns.filter(turn => {
     const size = JSON.stringify(turn.result).length + turn.text.length;
     if (size > remaining) return false;
     remaining -= size; return true;
@@ -227,7 +249,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
     const body = { generation: chat.generation, messages: messagesOf(visible.map(turn => ({ ...turn, result: recover(turn.result, turn.actions) }))), hasMore, nextCursor };
     if (chat.draft && chat.draft.actions.some(item => item.status === 'pending')) {
       body.draft = { ...chat.draft, result: recover(chat.draft.result, chat.draft.actions),
-        ...(chat.draft.sourceRevision !== family.revision || chat.draft.familyDay !== familyDay(at()) ? { stale: true } : {}) };
+        ...(staleDraft(chat.draft, family.revision, at()) ? { stale: true } : {}) };
     }
     if (chat.pending_turn_id && +chat.pending_expires_at > +at()) {
       body.pending = { turnId: chat.pending_turn_id };
@@ -294,23 +316,16 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       WHERE family_id=$1 AND user_id=$2 AND generation=$3`, [...scope(family, who), chat.generation]);
     chat.pending_turn_id = null; chat.pending_expires_at = null;
   }
-  async function loadContext(client, family, who, chat, text) {
+  async function loadContext(client, family, who, chat) {
     const ids = [...scope(family, who), chat.generation];
     const recent = (await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
       AND completed_at IS NOT NULL ORDER BY sequence DESC LIMIT 8`, ids)).rows;
-    const terms = contextTerms(text), cutoff = recent.length ? recent.at(-1).sequence : Number.MAX_SAFE_INTEGER;
-    const older = [];
-    if (terms.length) {
-      const score = terms.map((_,index) => "CASE WHEN instr(lower(text || COALESCE(result,'')),$" + (index+5) + ')>0 THEN 1 ELSE 0 END').join('+');
-      older.push(...(await client.query(`SELECT * FROM (SELECT *,(${score}) AS relevance FROM saas_assistant_turns
-        WHERE family_id=$1 AND user_id=$2 AND generation=$3 AND completed_at IS NOT NULL AND sequence<$4)
-        WHERE relevance>0 ORDER BY relevance DESC,sequence DESC LIMIT 4`, [...ids,cutoff,...terms])).rows);
-    }
-    if (chat.context_result) {
-      older.push(...(await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
+    // Only the saved context can extend the window, always within this chat generation.
+    if (chat.context_result && !recent.some(row => row.turn_id === chat.context_result.turnId)) {
+      recent.push(...(await client.query(`SELECT * FROM saas_assistant_turns WHERE family_id=$1 AND user_id=$2 AND generation=$3
         AND turn_id=$4 AND completed_at IS NOT NULL`, [...ids,chat.context_result.turnId])).rows);
     }
-    return [...recent,...older];
+    return recent;
   }
   async function begin(client, who, family, body, input) {
     const chat = await getChat(client, family, who);
@@ -334,13 +349,14 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       [...scope(family, who), chat.generation, input.turnId, sequence, input.digest, input.text, family.revision, familyDay(sampled), sampled, JSON.stringify(input.context)]);
     await client.query(`UPDATE saas_assistant_chats SET sequence=$3,pending_turn_id=$4,pending_expires_at=$5,updated_at=$6 WHERE family_id=$1 AND user_id=$2`,
       [...scope(family, who), sequence, input.turnId, new Date(+sampled + 30000), sampled]);
-    const turns = await loadContext(client, family, who, chat, input.text);
+    const turns = await loadContext(client, family, who, chat);
     const state = JSON.parse(JSON.stringify(family.state)); delete state.childAvatar;
     const recover = receiptRecovery(state);
     return { leaseId, sequence, generation: chat.generation, revision: family.revision, day: familyDay(sampled), state,
       options: { messages: contextMessages(turns.map(turn => ({ ...turn, result: recover(turn.result, turn.actions) }))),
         draft: chat.context_result && recover(chat.context_result.result, chat.context_result.actions), draftStatus: chat.context_result && {
-          actions: chat.context_result.actions, sourceRevision: chat.context_result.sourceRevision, familyDay: chat.context_result.familyDay }, context: input.context } };
+          actions: chat.context_result.actions, turnId: chat.context_result.turnId, sourceRevision: chat.context_result.sourceRevision, familyDay: chat.context_result.familyDay,
+          ...(staleDraft(chat.context_result, family.revision, sampled) ? { stale: true } : {}) }, context: input.context } };
   }
   async function generate(input, started) {
     let timer;
@@ -404,8 +420,16 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
     const entry = turn && turn.actions.find(item => item.actionId === body.action.id && item.type === body.action.type);
     if (!entry) return fail();
     if (replay && entry.status === 'committed') return { chat, turnId, entry };
+    if (entry.type === 'pointCategory.save') {
+      const category = body.action.category;
+      if (!plain(category) || category.id || category.archived) return { error: failure(400, 'VALIDATION_ERROR', '本次草稿只能新建积分分类') };
+    }
     if (!chat.draft || chat.draft.turnId !== turnId || entry.status !== 'pending' ||
         chat.draft.sourceRevision !== family.revision || body.revision !== family.revision || chat.draft.familyDay !== familyDay(at())) return fail();
+    const original = chat.draft.result.kind === 'steps' ? chat.draft.result.steps[entry.index] : chat.draft.result;
+    const payload = original.action?.payload;
+    if (entry.type === 'task.save' && original.calendarProposal && (body.action.task?.id || '') !== (payload?.task?.id || '')) return fail();
+    if (entry.type === 'task.delete' && body.action.taskId !== payload?.taskId) return fail();
     return { chat, turnId, entry, action: body.action, before: family.state };
   }
   async function prepareResume(client, who, family, body, { replay = false, revision } = {}) {
@@ -441,7 +465,9 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
   async function committed(client, who, family, binding, revision) {
     if (!binding) return;
     const { chat, turnId } = binding;
-    const actions = chat.draft.actions.map(item => item.actionId === binding.entry.actionId ? { ...item, status: 'committed' } : item);
+    const savedTaskId = binding.action.type === 'task.save' && (binding.action.task.id || 'task-' + binding.action.id);
+    const actions = chat.draft.actions.map(item => item.actionId === binding.entry.actionId
+      ? { ...item, status: 'committed', ...(savedTaskId ? { savedTaskId } : {}) } : item);
     const original = receiptRecovery(family.state)(chat.draft.result, chat.draft.actions);
     const rows = original.kind === 'steps' ? original.steps : [original];
     const updatedRows = rows.map((row, index) => index === binding.entry.index ? committedCard(row, binding.action, family.state, binding.before, revision) : row);

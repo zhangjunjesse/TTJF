@@ -419,6 +419,18 @@ test('farm display projections and panel navigation never alter stored domain st
   assert.equal(JSON.stringify(state), original);
 });
 
+test('the archived farm opens from reminder settings and disappears when the sheet closes', () => {
+  const ui = farmSceneUI();
+  ui.context.view = 'reminders';
+  ui.farm.afterRender();
+  assert.equal(ui.farm.diagnostics().visible, true);
+  assert.equal(ui.attached.size, 1);
+  ui.context.form = null;
+  ui.farm.afterRender();
+  assert.equal(ui.farm.diagnostics().visible, false);
+  assert.equal(ui.scenes[0].paused, true);
+});
+
 test('a business station releases the farm renderer while preserving night and the exact navigation on return', () => {
   const ui = farmSceneUI(), original = JSON.stringify(ui.context.state);
   ui.farm.afterRender(); const first = ui.scenes[0]; first.ready();

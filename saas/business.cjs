@@ -7,7 +7,6 @@ const { createAwardPhotos } = require('./award-photos.cjs');
 // Private, immutable by callers: these are the existing daily business actions.
 const PUBLIC = new Set(['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel',
   'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare']);
-const DEVICE_ACTIONS = new Set(['points.add', 'redemption.approve', 'reward.redeem']);
 
 function createBusiness({ store, auth, now, assistant }) {
   const at = () => new Date(now());
@@ -63,14 +62,20 @@ function createBusiness({ store, auth, now, assistant }) {
     if (row && +row.expires_at > +at() && row.count >= 5) { rateError(row.expires_at); }
   }
   async function failure(client, family) { await store.rate('parent-failures:' + family.id, 5, 300000, at(), client); }
-  async function deviceEnabled(client, who, family) {
-    return family.parent.configured && (await client.query(`SELECT 1 FROM saas_parent_devices
-      WHERE session_hash=$1 AND family_id=$2 AND user_id=$3`, [who.session.token_hash, family.id, who.user.id])).rowCount > 0;
+  async function deviceScope(client, who, family) {
+    if (!family.parent.configured) return undefined;
+    const row = (await client.query(`SELECT scope_version FROM saas_parent_devices
+      WHERE session_hash=$1 AND family_id=$2 AND user_id=$3`, [who.session.token_hash, family.id, who.user.id])).rows[0];
+    return row?.scope_version;
   }
   async function device(ctx, body) {
     return run(ctx, async (client, who, family) => {
-      if (ctx.method === 'GET') return result({ enabled: await deviceEnabled(client, who, family) });
-      if (typeof body.enabled !== 'boolean' || Object.keys(body).some(key => !['enabled', 'credential'].includes(key)) ||
+      if (ctx.method === 'GET') {
+        const scopeVersion = await deviceScope(client, who, family);
+        return result(scopeVersion ? { enabled: true, scopeVersion } : { enabled: false });
+      }
+      if (typeof body.enabled !== 'boolean' || Object.keys(body).some(key => !['enabled', 'credential', 'scopeVersion'].includes(key)) ||
+          (S.own(body, 'scopeVersion') && (!body.enabled || body.scopeVersion !== 2)) ||
           (S.own(body, 'credential') && (typeof body.credential !== 'string' || body.credential.length > 128))) {
         return error(400, 'VALIDATION_ERROR', '免验证设置无效');
       }
@@ -92,9 +97,12 @@ function createBusiness({ store, auth, now, assistant }) {
         await failure(client, family);
         return error(403, 'VERIFICATION_FAILED', '验证未通过，请重试');
       }
-      await client.query(`INSERT INTO saas_parent_devices(session_hash,family_id,user_id,created_at) VALUES($1,$2,$3,$4)
-        ON CONFLICT(session_hash,family_id,user_id) DO NOTHING`, [...scope, at()]);
-      return result({ enabled: true });
+      // An older open page only disclosed awards and redemption to the parent.
+      const scopeVersion = body.scopeVersion ?? 1;
+      await client.query(`INSERT INTO saas_parent_devices(session_hash,family_id,user_id,created_at,scope_version) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(session_hash,family_id,user_id) DO UPDATE SET scope_version=excluded.scope_version, created_at=excluded.created_at
+        WHERE scope_version<>excluded.scope_version`, [...scope, at(), scopeVersion]);
+      return result({ enabled: true, scopeVersion });
     });
   }
   function configValues(action, family) {
@@ -119,7 +127,7 @@ function createBusiness({ store, auth, now, assistant }) {
   async function meta(ctx) {
     return run(ctx, async (_c, _u, family) => {
       const status = assistant.status();
-      if (!status || !['local', 'connected'].includes(status.mode) || typeof status.label !== 'string') { return error(503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }
+      if (!status || !['local', 'connected', 'unavailable'].includes(status.mode) || typeof status.label !== 'string') { return error(503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }
       const sampled = at();
       return result({ revision: family.revision, parent: publicParent(family), assistant: { mode: status.mode, label: status.label, ...(status.formOnly === true ? {formOnly:true} : {}) }, now: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai') });
     });
@@ -217,7 +225,7 @@ function createBusiness({ store, auth, now, assistant }) {
       let grantHash;
       if (!settingUp && !PUBLIC.has(body.action.type)) {
         if (!family.parent.configured) { return setupRequired(family); }
-        if (!body.grant && !(DEVICE_ACTIONS.has(body.action.type) && await deviceEnabled(client, who, family))) {
+        if (!body.grant && !M.allowsParentDevice(body.action, await deviceScope(client, who, family))) {
           return error(403, 'PARENT_REQUIRED', '此操作需要家长验证');
         }
         if (body.grant) {

@@ -14,19 +14,27 @@ const { createBusiness } = require('./saas/business.cjs');
 const { MAX_UPLOAD_JSON_BYTES } = require('./saas/award-photos.cjs');
 const { createLifecycle } = require('./saas/lifecycle.cjs');
 const { createClientAddress } = require('./saas/network.cjs');
+const { startDailyBackups } = require('./saas/backup-schedule.cjs');
 const { createMaintenance, maintenanceConfig } = require('./saas/maintenance.cjs');
+const { createPushSubscriptions } = require('./saas/push-subscriptions.cjs');
+const { createReminderPush } = require('./saas/reminder-push.cjs');
+const { webPushFromEnv } = require('./saas/web-push-transport.cjs');
 const { initialAccountFromEnv, ensureInitialAccount } = require('./saas/initial-account.cjs');
+const { GAMES, validatedCatalog, gameHtml, selectedPartnerGame, publicGameAsset, GAME_POLICY, partnerGameOperatorEmails, createPartnerGames } = require('./saas/partner-games.cjs');
 const { readVolcConfig, createVolcSession } = require('./saas/volc-asr.cjs');
 const { createAsrGateway, TICKET_PATH } = require('./saas/asr-gateway.cjs');
 const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
   '.webmanifest': 'application/manifest+json; charset=utf-8' });
-const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css', '/farm-ui.js',
-  '/farm.css', '/farm-scene.js', '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/world-ui.js', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js']);
+const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css', '/farm-ui.js',
+  '/farm.css', '/farm-scene.js', '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/world-ui.js', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
+  '/partner-game-entry.js', '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
+const OPERATOR_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.wav', '.ogg']);
 const BUSINESS = new Set(['/api/state', '/api/meta', '/api/parent/device', '/api/parent/challenge', '/api/parent/verify', '/api/action', '/api/assistant',
-  '/api/assistant/chat/read', '/api/assistant/chat/turn', '/api/assistant/chat/clear', '/api/award-photos', '/api/award-photos/discard', '/api/award-photos/read', TICKET_PATH]);
+  '/api/assistant/chat/read', '/api/assistant/chat/turn', '/api/assistant/chat/clear', '/api/partner-game', '/api/award-photos', '/api/award-photos/discard', '/api/award-photos/read', TICKET_PATH,
+  '/api/push/config', '/api/push/status', '/api/push/subscribe', '/api/push/unsubscribe']);
 
 function configuredOrigin(value, production) {
   if (!value) { throw new Error('PUBLIC_ORIGIN is required for mail links and origin validation'); }
@@ -95,10 +103,14 @@ async function createSaasServer(options = {}) {
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) { throw new Error('Invalid maxBodyBytes'); }
   const asrConfig = options.asrConfig === undefined ? readVolcConfig(options.env || process.env) : options.asrConfig;
   const rootDir = fs.realpathSync(path.resolve(options.rootDir || __dirname));
+  const partnerGameCatalog = validatedCatalog(options.partnerGameCatalog ?? GAMES);
+  const initialPartnerGame = selectedPartnerGame(options.partnerGameId === undefined ? process.env.PARTNER_GAME_ID : options.partnerGameId, partnerGameCatalog);
+  const partnerOperators = partnerGameOperatorEmails(options.partnerGameOperatorEmails === undefined ? process.env.PARTNER_GAME_OPERATOR_EMAILS : options.partnerGameOperatorEmails);
   const assistant = options.assistantService || require('./assistant-service.cjs').createAssistantService();
   if (!assistant || typeof assistant.status !== 'function' || typeof assistant.interpret !== 'function') { throw new Error('Invalid assistantService'); }
   const clientAddress = createClientAddress(options.trustedProxies === undefined ? process.env.SAAS_TRUSTED_PROXIES : options.trustedProxies);
   const maintenanceOptions = maintenanceConfig(options);
+  const pushTransport = options.pushTransport === undefined ? webPushFromEnv(options.env || process.env) : options.pushTransport;
   const mail = createMailer({ ...options, environment, publicOrigin });
   let store;
   try {
@@ -114,7 +126,17 @@ async function createSaasServer(options = {}) {
   const families = createFamilies({ store, auth, mail, now, publicOrigin });
   const business = createBusiness({ store, auth, now, assistant });
   const lifecycle = createLifecycle({ store, auth, now });
+  let partnerGames;
+  try {
+    partnerGames = await createPartnerGames({ store, auth, now, initialGame: initialPartnerGame, operators: partnerOperators, games: partnerGameCatalog, readGameHtml });
+  }
+  catch (error) {
+    try { await store.close(); } finally { mail.close(); }
+    throw error;
+  }
   const maintenance = createMaintenance({ store, now, reportError, ...maintenanceOptions });
+  const subscriptions = createPushSubscriptions({ store, auth, now, publicKey: pushTransport?.publicKey });
+  const reminderPush = pushTransport && createReminderPush({ store, now, reportError, send: pushTransport.send });
   const voice = createAsrGateway({ store, auth, now, config: asrConfig, connect: options.asrConnect || createVolcSession,
     limits: options.asrLimits, getCookie: request => cookieToken(request, cookieName), sameOrigin: request => sameOrigin(request, publicOrigin) });
   const commonHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
@@ -144,6 +166,54 @@ async function createSaasServer(options = {}) {
     response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME[path.extname(pathname).toLowerCase()] || 'application/octet-stream', 'Content-Length': bytes.length });
     response.end(request.method === 'HEAD' ? undefined : bytes);
   }
+  function readHtmlFile(file) {
+    if (!file) S.fail(404, 'NOT_FOUND', '未找到资源');
+    const requested = path.resolve(rootDir, file);
+    try {
+      if (fs.realpathSync(requested) !== requested || !within(requested, rootDir) || !fs.statSync(requested).isFile()) throw new Error('outside HTML allowlist');
+      return fs.readFileSync(requested);
+    } catch (_) { S.fail(404, 'NOT_FOUND', '未找到资源'); }
+  }
+  function readGameHtml(game, pathname) {
+    return gameHtml(readHtmlFile(publicGameAsset(pathname, game)), game);
+  }
+  function serveHtml(request, response, bytes, headers) {
+    response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME['.html'], 'Content-Length': bytes.length, ...headers });
+    response.end(request.method === 'HEAD' ? undefined : bytes);
+  }
+  async function publicGame(request, response, pathname) {
+    if (!partnerGameCatalog.some(game => game.entry === pathname)) S.fail(404, 'NOT_FOUND', '未找到资源');
+    const selected = await store.transaction(client => partnerGames.current(client));
+    return serveHtml(request, response, readGameHtml(selected.game, pathname), { 'Content-Security-Policy': GAME_POLICY });
+  }
+  async function operatorPage(ctx, request, response) {
+    return store.transaction(async client => {
+      try { await partnerGames.authorize(client, ctx); }
+      catch (error) {
+        if (!(error instanceof S.HttpError) || ![401, 403].includes(error.status)) throw error;
+        const message = error.status === 401 ? '请先登录已获授权的运营账号，再打开这个页面。' : '这个账号暂不能管理游戏，请联系负责配置运营权限的人。';
+        const page = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>游戏运营</title><link rel="stylesheet" href="/operator-partner-games.css"><main class="operator-shell"><h1>游戏运营</h1><p>' + message + '</p><a href="/">返回首页登录</a></main></html>';
+        response.writeHead(error.status, { ...commonHeaders, 'Content-Type': MIME['.html'], 'Content-Security-Policy': OPERATOR_POLICY, 'X-Frame-Options': 'DENY' });
+        response.end(request.method === 'HEAD' ? undefined : page);
+        return;
+      }
+      if (ctx.pathname.endsWith('/preview')) {
+        const query = new URL(request.url, publicOrigin).searchParams;
+        const selected = query.size === 1 && query.getAll('gameId').length === 1 && partnerGameCatalog.find(game => game.id === query.get('gameId'));
+        if (!selected) S.fail(400, 'VALIDATION_ERROR', '请选择已上架的游戏进行预览');
+        return serveHtml(request, response, readGameHtml(selected, selected.entry), { 'Content-Security-Policy': GAME_POLICY });
+      }
+      return serveHtml(request, response, readHtmlFile('operator-partner-games.html'), { 'Content-Security-Policy': OPERATOR_POLICY, 'X-Frame-Options': 'DENY' });
+    });
+  }
+  async function partnerSelection(ctx) {
+    return store.transaction(async client => {
+      const who = await auth.identity(client, ctx, { verified: true });
+      const family = await store.family(client, who, ctx.familyId);
+      const selected = await partnerGames.current(client);
+      return { body: { familyId: family.id, userId: who.user.id, game: selected.game, selectionRevision: selected.revision } };
+    });
+  }
   function requireMethod(ctx, methods) {
     if (!methods.includes(ctx.method)) {
       const error = new S.HttpError(405, 'METHOD_NOT_ALLOWED', '请求方法不允许'); error.allow = methods.join(', '); throw error;
@@ -153,6 +223,10 @@ async function createSaasServer(options = {}) {
     const p = ctx.pathname;
     if (p === '/api/health') { requireMethod(ctx, ['GET']); await store.database.query('SELECT 1'); return { body: { ok: true } }; }
     if (p === '/api/session') { requireMethod(ctx, ['GET']); return auth.session(ctx); }
+    if (p === '/api/operator/partner-games') {
+      requireMethod(ctx, ['GET', 'POST']);
+      return ctx.method === 'GET' ? partnerGames.operatorRead(ctx) : partnerGames.operatorSave(ctx, body);
+    }
     if (p.startsWith('/api/auth/')) {
       requireMethod(ctx, ['POST']);
       switch (p) {
@@ -190,10 +264,15 @@ async function createSaasServer(options = {}) {
       return section === 'members' ? families.members(ctx, familyId) : ctx.method === 'GET' ? families.invitations(ctx, familyId) : families.invite(ctx, familyId, body);
     }
     if (BUSINESS.has(p)) {
-      requireMethod(ctx, p === '/api/parent/device' ? ['GET', 'POST'] : ['/api/state', '/api/meta'].includes(p) ? ['GET'] : ['POST']);
+      requireMethod(ctx, p === '/api/parent/device' ? ['GET', 'POST'] : ['/api/state', '/api/meta', '/api/partner-game', '/api/push/config'].includes(p) ? ['GET'] : ['POST']);
       switch (p) {
+        case '/api/push/config': return subscriptions.config(ctx);
+        case '/api/push/status': return subscriptions.status(ctx, body);
+        case '/api/push/subscribe': return subscriptions.subscribe(ctx, body);
+        case '/api/push/unsubscribe': return subscriptions.unsubscribe(ctx, body);
         case '/api/state': return business.state(ctx);
         case '/api/meta': return business.meta(ctx);
+        case '/api/partner-game': return partnerSelection(ctx);
         case '/api/parent/device': return business.device(ctx, body);
         case '/api/parent/challenge': return business.challenge(ctx, body);
         case '/api/parent/verify': return business.verify(ctx, body);
@@ -219,7 +298,12 @@ async function createSaasServer(options = {}) {
       try { ctx.pathname = decodeURIComponent(request.url.split('?')[0]); }
       catch (_) { S.fail(400, 'INVALID_PATH', '路径无效'); }
       if (!/^\/[A-Za-z0-9_./-]*$/.test(ctx.pathname) || ctx.pathname.split('/').some(segment => segment.startsWith('.'))) { S.fail(400, 'INVALID_PATH', '路径无效'); }
-      if (!ctx.pathname.startsWith('/api/')) { requireMethod(ctx, ['GET', 'HEAD']); return staticRequest(request, response, ctx.pathname); }
+      if (!ctx.pathname.startsWith('/api/')) {
+        requireMethod(ctx, ['GET', 'HEAD']);
+        if (['/operator/partner-games', '/operator/partner-games/preview'].includes(ctx.pathname)) return await operatorPage(ctx, request, response);
+        if (ctx.pathname.startsWith('/games/')) return await publicGame(request, response, ctx.pathname);
+        return staticRequest(request, response, ctx.pathname);
+      }
       let body;
       if (ctx.write) {
         if (!sameOrigin(request, publicOrigin)) { request.resume(); S.fail(403, 'ORIGIN_DENIED', '仅允许同源提交'); }
@@ -250,17 +334,24 @@ async function createSaasServer(options = {}) {
   server.store = store;
   server.ops = maintenance;
   let closing;
+  let stopBackups;
+  server.once('listening', () => {
+    if (closing) return;
+    reminderPush?.start();
+    if (options.dailyBackups) stopBackups = startDailyBackups({ databasePath: store.database.databasePath, reportError });
+  });
   server.closeSaas = () => {
     if (!closing) {
       closing = (async () => {
-        try { await voice.close(); await maintenance.close(); }
-        finally {
-          try {
-            if (server.listening) {
-              await new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); });
-            }
-          } finally { try { await store.close(); } finally { mail.close(); } }
-        }
+        const drained = server.listening && new Promise((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeIdleConnections();
+        });
+        try {
+          const results = await Promise.allSettled([drained, voice.close(), maintenance.close(), reminderPush?.close(), stopBackups?.()]);
+          const failed = results.find(result => result.status === 'rejected');
+          if (failed) throw failed.reason;
+        } finally { try { await store.close(); } finally { mail.close(); } }
       })();
     }
     return closing;
@@ -280,6 +371,7 @@ if (require.main === module) {
     Promise.resolve().then(() => createSaasServer({
       publicOrigin: process.env.PUBLIC_ORIGIN || (development ? 'http://127.0.0.1:' + port : undefined),
       devMailDir: process.env.DEV_MAIL_DIR,
+      dailyBackups: true,
       initialAccount: initialAccountFromEnv(process.env)
     })).then(server => {
       server.on('error', async () => { console.error('SaaS listener failed'); process.exitCode = 1; await server.closeSaas(); });

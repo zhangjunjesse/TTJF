@@ -37,7 +37,8 @@ function request(server, method, pathname, body, user, options = {}) {
   });
 }
 async function fixture(t, overrides = {}) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-saas-test-'));
+  const tmpRoot = fs.realpathSync(os.tmpdir());
+  const directory = fs.mkdtempSync(path.join(tmpRoot, 'ttjf-saas-test-'));
   const databasePath = path.join(directory, 'test.sqlite');
   const databases = [], servers = [], mail = [];
   t.after(async () => {
@@ -46,7 +47,7 @@ async function fixture(t, overrides = {}) {
     } finally {
       try { for (const database of databases) { await database.close(); } }
       finally {
-        assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
+        assert.equal(path.dirname(directory), tmpRoot);
         assert.match(path.basename(directory), /^ttjf-saas-test-[A-Za-z0-9]+$/);
         assert.equal(fs.realpathSync(directory), directory);
         fs.rmSync(directory, { recursive: true, force: true });

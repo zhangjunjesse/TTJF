@@ -21,21 +21,52 @@ async function validateDatabase(database, options) {
   const triggers = (await database.query("SELECT name FROM sqlite_schema WHERE type='trigger'")).rows;
   requireValue(triggers.length === 0, 'SQLite database contains unrecognized triggers. This application schema has no triggers; backup or restore was refused.');
 }
-function readonlyDatabase(file) {
-  const connection = new DatabaseSync(file, { readOnly: true });
+function readonlyDatabase(file, options = {}) {
+  const connection = new DatabaseSync(file, { readOnly: true, ...options });
   return { connection, async query(sql) { const rows = connection.prepare(sql).all(); return { rows, rowCount: rows.length }; }, async close() { connection.close(); } };
 }
-async function backupDatabase({ databasePath, output }) {
+async function validateBackupFile(file, options) {
+  const snapshot = readonlyDatabase(file);
+  try { await validateDatabase(snapshot, options); }
+  finally { await snapshot.close(); }
+}
+async function backupDatabase({ databasePath, output, skipSourceChecks = false }) {
   requireValue(typeof output === 'string' && output.trim(), 'An explicit private --output destination is required.');
   const target = resolveDatabasePath(output);
   requireValue(!existsEntry(target), 'Backup destination already exists; refusing to overwrite.');
+  if (skipSourceChecks) {
+    if (process.env.DATABASE_URL) {
+      throw new Error('DATABASE_URL belongs to the former PostgreSQL backend. Preserve the old database and remove DATABASE_URL before selecting a private SQLITE_FILE; PostgreSQL data is not migrated automatically.');
+    }
+    const sourcePath = resolveDatabasePath(databasePath ?? (process.env.SQLITE_FILE || path.resolve(__dirname, '..', 'data', 'ttjf.sqlite')), { mustExist: true });
+    const snapshot = readonlyDatabase(sourcePath, { timeout: 5000 });
+    let targetCreated = false;
+    try {
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        const fd = fs.openSync(target, 'wx', 0o600);
+        targetCreated = true;
+        fs.closeSync(fd);
+        await backup(snapshot.connection, target, { rate: 100 });
+      } finally {
+        await snapshot.close();
+      }
+      fs.chmodSync(target, 0o600);
+      const descriptor = fs.openSync(target, 'r+');
+      try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+      await validateBackupFile(target);
+      return { mode: 'backup', databasePath: sourcePath, output: target, bytes: fs.statSync(target).size };
+    } catch (error) {
+      if (targetCreated && existsEntry(target)) fs.unlinkSync(target);
+      throw error;
+    }
+  }
   const store = await createStore({ databasePath, migrate: false });
   try {
     await validateDatabase(store.database);
     await store.database.backup(target);
-    const snapshot = readonlyDatabase(target);
-    try { await validateDatabase(snapshot); }
-    finally { await snapshot.close(); }
+    try { await validateBackupFile(target); }
+    catch (error) { fs.unlinkSync(target); throw error; }
     return { mode: 'backup', databasePath: store.database.databasePath, output: target, bytes: fs.statSync(target).size };
   } finally { await store.close(); }
 }
@@ -102,7 +133,7 @@ async function main() {
     await restoreDatabase({ source: values.source, output: values.output, appStopped: values['app-stopped'] });
   console.log(JSON.stringify(result, null, 2));
 }
-module.exports = { backupDatabase, restoreDatabase, validateDatabase };
+module.exports = { backupDatabase, restoreDatabase, validateDatabase, validateBackupFile };
 if (require.main === module) main().catch(error => {
   console.error(String(error.message).replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL redacted]'));
   process.exitCode = 1;

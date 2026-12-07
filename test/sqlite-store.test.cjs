@@ -13,7 +13,7 @@ const S = require('../saas/security.cjs');
 const AT = new Date('2026-11-17T00:00:00.000Z');
 const AFTER = new Date(+AT + 3600000);
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ttjf-sqlite-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ttjf-sqlite-test-'));
   const resources = [];
   t.after(async () => {
     const results = await Promise.allSettled(resources.reverse().map(resource => resource.close()));
@@ -242,7 +242,7 @@ test('SQLite UUID comparisons, foreign keys and unique identities preserve case-
 test('SQLite migrations are queued/idempotent, preserve supplied databases and refuse unrelated schemas', async t => {
   const f = fixture(t), database = await f.open();
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }]);
   const supplied = await f.store({ database });
   await supplied.close();
   assert.equal((await database.query('SELECT 1 AS value')).rows[0].value, 1);
@@ -251,7 +251,7 @@ test('SQLite migrations are queued/idempotent, preserve supplied databases and r
   await other.exec('CREATE TABLE unrelated(value TEXT) STRICT;');
   await assert.rejects(migrate(other), /another schema/);
   assert.deepEqual((await other.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows, [{ name: 'unrelated' }]);
-  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(6)');
+  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(9)');
   await assert.rejects(migrate(database), /unsupported/);
 });
 
@@ -281,7 +281,7 @@ test('SQLite version 3 upgrades to current schema without changing existing acco
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual((await database.query('SELECT * FROM saas_users')).rows, accounts);
   assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, families);
   assert.deepEqual((await database.query('SELECT * FROM saas_parent_devices')).rows, []);
@@ -313,7 +313,9 @@ test('SQLite version 4 gains photos while retaining the existing family, session
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+  const legacyDevice = before[tables.indexOf('saas_parent_devices')][0];
+  legacyDevice.scope_version = 1;
   for (let index = 0; index < tables.length; index++) {
     assert.deepEqual((await database.query('SELECT * FROM ' + tables[index])).rows, before[index], tables[index] + ' survives the upgrade');
   }
@@ -327,6 +329,123 @@ test('SQLite version 4 gains photos while retaining the existing family, session
   assert.deepEqual((await database.query('SELECT * FROM saas_award_photo_discards')).rows, []);
   await database.exec('DROP TABLE saas_award_photo_discards');
   await assert.rejects(assertDatabaseSchema(database, { allowOlder: true }), /missing or incomplete/, 'v5 must contain its cancellation table');
+});
+
+test('SQLite version 5 gains only an empty partner selection and preserves existing photos and family state', async t => {
+  const f = fixture(t), database = await f.open();
+  for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql']) {
+    await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+  }
+  const existing = await family(database);
+  const photoId = crypto.randomUUID(), bytes = Buffer.alloc(32, 12);
+  await database.query('INSERT INTO saas_award_photos(family_id,id,uploaded_by,data,created_at,expires_at) VALUES($1,$2,$3,$4,$5,$6)',
+    [existing.id, photoId, existing.owner, bytes, AT, AFTER]);
+  const before = (await database.query('SELECT * FROM saas_families')).rows;
+  const photos = (await database.query('SELECT * FROM saas_award_photos')).rows;
+  await assertDatabaseSchema(database, { allowOlder: true });
+  await migrate(database);
+  assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, before);
+  assert.deepEqual((await database.query('SELECT * FROM saas_award_photos')).rows, photos);
+  assert.deepEqual((await database.query("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'saas_partner_*'")).rows,
+    [{ name: 'saas_partner_game_settings' }]);
+  assert.deepEqual((await database.query('SELECT * FROM saas_partner_game_settings')).rows, []);
+});
+
+test('seed policy migration upgrades v5 without changing family progress or the active game and enforces positive integer settings', async t => {
+  const f = fixture(t), database = await f.open('v5.sqlite');
+  await database.transaction(async client => {
+    for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', 'legacy-garden/004-partner-garden.sql', 'legacy-garden/005-partner-game-settings.sql']) {
+      await client.exec(fs.readFileSync(path.resolve(__dirname, '..', 'saas', 'migrations', file), 'utf8'));
+    }
+  });
+  const existing = await family(database);
+  await database.query("INSERT INTO saas_partner_game_settings(singleton,game_id,revision,updated_by,updated_at) VALUES(1,'creek',7,$1,$2)", [existing.owner, AT]);
+  const families = (await database.query('SELECT * FROM saas_families')).rows;
+  const selected = (await database.query('SELECT * FROM saas_partner_game_settings')).rows;
+  await migrate(database);
+  await migrate(database);
+  assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, families);
+  assert.deepEqual((await database.query('SELECT * FROM saas_partner_game_settings')).rows, selected);
+  const policies = [{ crop_id: 'sunflower', task_enabled: 1, suggested_points: 5, earned_threshold: null }];
+  assert.deepEqual((await database.query('SELECT * FROM saas_partner_seed_policies')).rows, policies);
+  assert.equal((await database.query('SELECT count(*) AS n FROM saas_partner_gardens')).rows[0].n, 0);
+  for (const sql of ["UPDATE saas_partner_seed_policies SET crop_id='unknown'", 'UPDATE saas_partner_seed_policies SET task_enabled=2',
+    'UPDATE saas_partner_seed_policies SET suggested_points=0', 'UPDATE saas_partner_seed_policies SET suggested_points=1.5',
+    'UPDATE saas_partner_seed_policies SET earned_threshold=0', 'UPDATE saas_partner_seed_policies SET earned_threshold=9007199254740992']) {
+    await assert.rejects(database.query(sql), /constraint|cannot store REAL/i, sql);
+  }
+  assert.deepEqual((await database.query('SELECT * FROM saas_partner_seed_policies')).rows, policies);
+});
+
+for (const legacyVersion of [4, 6]) {
+  test('retains garden progress from the old local v' + legacyVersion + ' through two opens', async t => {
+    const db = await fixture(t).open();
+    const files = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', 'legacy-garden/004-partner-garden.sql',
+      'legacy-garden/005-partner-game-settings.sql', 'legacy-garden/006-partner-seed-policies.sql'];
+    for (const file of files.slice(0, legacyVersion)) await db.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+    const { id } = await family(db);
+    await db.query('INSERT INTO saas_partner_gardens(family_id,state,clock,created_at,updated_at) VALUES($1,$2,$3,$4,$4)', [id, { crop: 'stored' }, {}, AT]);
+    const before = (await db.query('SELECT * FROM saas_partner_gardens')).rows;
+    if (legacyVersion === 6) await db.query("UPDATE saas_partner_seed_policies SET suggested_points=9 WHERE crop_id='sunflower'");
+    await migrate(db);
+    await migrate(db);
+    await assertDatabaseSchema(db);
+    assert.deepEqual((await db.query('SELECT * FROM saas_partner_gardens')).rows, before);
+    if (legacyVersion === 6) assert.deepEqual((await db.query('SELECT suggested_points FROM saas_partner_seed_policies')).rows, [{ suggested_points: 9 }]);
+  });
+}
+
+test('restoring historical garden snapshots upgrades only the private output', async t => {
+  const directory = fixture(t);
+  for (const version of [4, 5, 6]) {
+    const name = 'legacy-' + version + '.sqlite', database = await directory.open(name);
+    for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', 'legacy-garden/004-partner-garden.sql',
+      'legacy-garden/005-partner-game-settings.sql', 'legacy-garden/006-partner-seed-policies.sql'].slice(0, version)) {
+      await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+    }
+    await family(database);
+    const before = (await database.query('SELECT * FROM saas_families')).rows;
+    await database.close();
+    const source = directory.file(name), output = directory.file('restored-' + version + '.sqlite');
+    const bytes = fs.readFileSync(source);
+    await require('../tools/saas-db.cjs').restoreDatabase({ source, output, appStopped: true });
+    assert.deepEqual(fs.readFileSync(source), bytes);
+    const restored = await directory.open(path.basename(output), { mustExist: true });
+    await assertDatabaseSchema(restored);
+    assert.deepEqual((await restored.query('SELECT * FROM saas_families')).rows, before);
+  }
+});
+
+for (const startingVersion of [4, 5]) {
+  test('repairs a public v' + startingVersion + ' with the local prototype suffix already committed', async t => {
+    const database = await fixture(t).open();
+    const official = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql'];
+    for (const file of official.slice(0, startingVersion)) {
+      await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+    }
+    if (startingVersion === 4) await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations/legacy-garden/005-partner-game-settings.sql'), 'utf8'));
+    await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations/legacy-garden/006-partner-seed-policies.sql'), 'utf8'));
+    await family(database);
+    const before = (await database.query('SELECT * FROM saas_families')).rows;
+    await assert.rejects(assertDatabaseSchema(database), /version is unsupported/);
+    await migrate(database);
+    await migrate(database);
+    await assertDatabaseSchema(database);
+    assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, before);
+  });
+}
+
+test('an incomplete v5 fails atomically without recording v6 or leaving its table behind', async t => {
+  const database = await fixture(t).open();
+  for (const file of ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql']) {
+    await database.exec(fs.readFileSync(path.join(__dirname, '../saas/migrations', file), 'utf8'));
+  }
+  await family(database);
+  await database.exec('DROP TABLE saas_parent_devices');
+  const before = (await database.query('SELECT * FROM saas_schema_migrations ORDER BY version')).rows;
+  await assert.rejects(migrate(database), /missing or incomplete/);
+  assert.deepEqual((await database.query('SELECT * FROM saas_schema_migrations ORDER BY version')).rows, before);
+  assert.deepEqual((await database.query("SELECT name FROM sqlite_schema WHERE name='saas_partner_game_settings'")).rows, []);
 });
 
 test('SQLite uses DELETE journaling, FULL synchronization, foreign keys and a bounded busy wait', async t => {

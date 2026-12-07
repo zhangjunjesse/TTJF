@@ -7,7 +7,12 @@
 !saas-server.cjs
 !assistant-service.cjs
 !assistant-chat.cjs
+!assistant-agent.cjs
+!assistant-agent-calendar.cjs
+!assistant-agent-points.cjs
+!assistant-agent-gifts.cjs
 !assistant-tools.cjs
+!assistant-calendar.cjs
 !assistant.js
 !model.js
 !index.html
@@ -17,6 +22,8 @@
 !award-photos.css
 !runtime.js
 !saas-client.js
+!push-client.js
+!push-sw.js
 !saas.css
 !pet.js
 !pet.css
@@ -31,6 +38,12 @@
 !voice-input.js
 !voice-pcm-worklet.js
 !assistant-panel.css
+!partner-game-entry.js
+!partner-game.js
+!partner-game.css
+!operator-partner-games.html
+!operator-partner-games.js
+!operator-partner-games.css
 !config/
 !config/assistant/
 !config/assistant/*.md
@@ -40,6 +53,8 @@
 !saas/*.cjs
 !saas/migrations/
 !saas/migrations/*.sql
+!saas/migrations/legacy-garden/
+!saas/migrations/legacy-garden/*.sql
 !tools/
 !tools/saas-data.cjs
 !tools/saas-db.cjs
@@ -51,3 +66,7 @@ saas/testing.cjs
 **/*.key
 **/*.pfx
 **/*.p12
+**/*.db
+**/*.sqlite*
+**/data/
+**/data/**

@@ -1,0 +1,49 @@
+name: Family points home
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  home:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Seven-day category trends, drilldown and screen sizes
+        run: npm run test:home:trend
+      - name: Award from a saved behavior or custom entry
+        run: npm run test:home:award
+      - name: Book a preset in two taps from the home
+        run: npm run test:home:award
+        env:
+          HOME_AWARD_CASE: two-taps
+      - name: Redeem a visible gift in two taps on a trusted device
+        run: npm run test:home:gifts
+        env:
+          GIFT_ROUND_CASE: direct-trusted
+      - name: Retry an interrupted award without double booking
+        run: npm run test:home:award
+        env:
+          HOME_AWARD_CASE: retry
+      - name: Confirm gift cost and receive the celebration
+        run: npm run test:home:gifts
+        env:
+          GIFT_ROUND_CASE: direct
+      - name: Two parents confirm the same gift request
+        run: npm run test:home:gifts
+        env:
+          GIFT_ROUND_CASE: direct-race
+      - name: Celebrate with reduced motion
+        run: npm run test:home:gifts
+        env:
+          GIFT_ROUND_CASE: celebration
+          GIFT_ROUND_REDUCED_MOTION: '1'
