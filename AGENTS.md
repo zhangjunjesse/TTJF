@@ -44,6 +44,7 @@
 
 - `npm test`：领域、旧服务、客户端、家庭日期回归，包含真实 Edge/Chrome 的客户端用例。
 - `npm run test:saas`：真实临时 SQLite 文件、账号/家庭/业务/生命周期/清理及备份恢复。
+- SaaS 主入口按上海日期自动备份 SQLite，保留最近 7 个成功日期。日程和恢复回归见 `test/backup-schedule.test.cjs`、`test/daily-backup.test.cjs` 和 `test/saas-startup.test.cjs`。目录、重试与恢复步骤见 `docs/saas-operations.md`。
 - `test/saas-package.test.cjs` 已纳入 `test:saas`：验证 Docker 显式 COPY 和默认拒绝清单包含 HTML 资源，并通过真实 SaaS HTTP 检查临时打包静态根；不等于实际镜像构建。
 - `npm run test:browser`、`npm run test:browser:full`：真实 SaaS 浏览器消费链；需要 Edge/Chrome，可通过 `BROWSER_PATH` 指定。
 - `npm run test:parent-device:browser` 使用独立的 SaaS 和 SQLite 验证本机日常免验证。用 `PARENT_DEVICE_CASE=pin|math|award|redeem|gift|management|scope|stale` 选择开启方式、加分、兑换、编辑礼品、常用行为与提醒管理、会话隔离或撤销后仍打开的确认页。`management` 还覆盖已打开的页面收到当前登录的新设置。
