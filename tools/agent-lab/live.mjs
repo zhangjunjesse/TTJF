@@ -12,6 +12,8 @@ const prompts={
   'item-award':'今天主动帮我整理印章，给孩子加四分。',
   'item-pair':'先帮我申请五枚印章，接着把“晾被子”加到明天清单。',
   'item-short':'够六枚印章才算，够的话直接换，不够报一下。',
+  'item-direct':'够五枚印章才算，够的话直接换，不够报一下。',
+  'item-spend':'五枚印章要是能换就现在扣，不能就算算总价。',
   'balance-stages':'先看一下现在的余额，再给阅读加4分、运动加6分，等两笔都记完再帮我查一次余额。',
   'short-composite':'积分够才帮我申请两个足球，申请不了就不用提醒。能申请的话明天下午三点提醒我去拿。',
   composite:'我想兑换两个足球，够的话帮我申请，同时提醒我明天下午三点去拿。',
@@ -100,6 +102,10 @@ await Q.execute(async()=>{
         assert.doesNotMatch(words,/妈妈\s*[\/／]\s*爸爸|爸爸\s*[\/／]\s*妈妈|这两周|过去两周/);
       }
       await page.waitForFunction(s=>document.querySelector('.assistant-message:not(.assistant-message-user)')?.innerText.includes(s),{timeout:4000},words.slice(0,6));
+    }else if(scenario==='item-direct'||scenario==='item-spend'){
+      assert.equal(rows.length,1);
+      assert.deepEqual(actions[0]?.action,{type:'reward.redeem',payload:{rewardId:'stamp',quantity:5,expectedPoints:20}});
+      await page.waitForFunction(()=>document.querySelector('.assistant-message-current .assistant-draft-pending')?.innerText.includes('确认直接兑换'),{timeout:4000});
     }else if(scenario==='item-short'){
       assert.equal(draft,undefined);
       assert.equal(actions.length,0);
