@@ -121,8 +121,9 @@ function choicesFor(rows,args) {
 function deviceNotificationNote(status) {
   return {enabled:'此设备已开启通知，到时按设置提醒。',disabled:'此设备尚未开启通知，可前往「设置」手动开启。',unavailable:'当前无法使用本机系统通知。'}[status] || '可前往「设置」查看本机通知状态。';
 }
-function editDescription(base,fields,actual) {
-  const captions={date:'调整日期',time:actual.time?'调整时间':'清除具体时刻',title:'标题设为「'+actual.title+'」',
+function editDescription(base,fields,actual,original) {
+  const captions={date:actual.date===original.date?'沿用原日期':'调整日期',
+    time:actual.time===original.time?'沿用原时间':actual.time?'调整时间':'清除具体时刻',title:'标题设为「'+actual.title+'」',
     note:actual.note?'备注设为「'+actual.note+'」':'清空备注',type:actual.type==='event'?'设为重要事件':'设为待办',
     remindDays:'提前 '+actual.remindDays+' 天提醒'};
   return (base==='pending'?'接着上份草稿修改':'以已保存的日程为准')+'，'+fields.map(key=>captions[key]).join('、')+'。';
@@ -139,7 +140,7 @@ function proposal(task,state,options,normalize,now,change) {
     if (change) {
       result.calendarEditBase=change.base;
       result.calendarEditFields=editableFields.filter(key=>Object.hasOwn(change.edit,key));
-      editSummary=editDescription(change.base,result.calendarEditFields,actual);
+      editSummary=editDescription(change.base,result.calendarEditFields,actual,original);
     }
     const moved=original && (original.date!==actual.date || original.time!==actual.time);
     const description=moved ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
