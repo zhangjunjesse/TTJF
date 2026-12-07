@@ -20,7 +20,7 @@ async function saveFixture(command) {
 }
 
 async function trust(enabled) {
-  const result = await env.api(page, '/api/parent/device', 'POST', enabled ? {enabled, credential:Q.PIN} : {enabled});
+  const result = await env.api(page, '/api/parent/device', 'POST', enabled ? {enabled, scopeVersion:2, credential:Q.PIN} : {enabled});
   assert.equal(result.status, 200, JSON.stringify(result.body));
 }
 
