@@ -54,18 +54,20 @@ function taskFields(task) {
 function reminderEdit(args,state,options,normalize,now) {
   const selected=options.context?.form==='task' && options.context.targetId===args.id;
   if (!selected && priorTask(state,options)?.id!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
-  const result=proposal(args,state,options,normalize,now);
-  if (!options.draftStatus?.stale || result.kind!=='action') return result;
+  if (!options.draftStatus?.stale) return proposal(args,state,options,normalize,now);
 
   const snapshots=rowsOf(options.draft).filter(row=>row?.action?.type==='task.save')
     .map(row=>row.action.payload.task).filter(task=>task.id===args.id);
-  if (!snapshots.length) return result;
+  if (!snapshots.length) return proposal(args,state,options,normalize,now);
 
   const fields=Object.keys(args).filter(key=>key!=='id');
   const conflict=()=>clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。');
   if (fields.length>1 && !fields.every(key=>key==='date' || key==='time')) return conflict();
 
-  const current=state.tasks.find(task=>task.id===args.id);
+  const current=state.tasks.find(task=>!task.deleted && task.id===args.id);
+  if (!current) return clarify('目标已不存在，请从当前家庭重新选择。');
+  const result=proposal({...taskFields(current),...args},state,options,normalize,now);
+  if (result.kind!=='action') return result;
   const proposed=result.action.payload.task;
   for (const task of snapshots) {
     // Older drafts may contain raw model input. Compare both edits as task.save would store them.
@@ -95,7 +97,7 @@ function proposal(task,state,options,normalize,now) {
   if (result.kind==='action') {
     result.calendarProposal=true;
     const original=state.tasks.find(t=>t.id===task.id);
-    const actual=result.action.payload.task;
+    const actual={...original,...result.action.payload.task};
     const change=original && (original.date!==actual.date || original.time!==actual.time);
     const description=change ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
     result.summary=description+'。'+(actual.time
@@ -160,4 +162,4 @@ function calendarChange(args,state,now,options,normalize) {
   return proposal(updated,state,options,normalize,now);
 }
 
-module.exports={taskFields,calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
