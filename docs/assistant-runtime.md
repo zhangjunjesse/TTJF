@@ -48,7 +48,7 @@ flowchart TD
 
 - 只看统计时，应用直接展示查询卡。需要基于事实作答时，模型用 `load_skill` 选择 `analysis` 和 `synthesis=parent` 或 `synthesis=child_message`。可先核对分类、常用行为，再同批读取统计。流水仅回传合计，分类对比回传分类数值。收到统计后，`conclusion.md` 约束回答，工具只剩回答和澄清。家长同时看到原始查询卡和文字结论。只有辅助合计的查询可仅返回文字。
 - 普通聊天不发送面板后面的导航页名。已打开的业务表单保留表单上下文。模型加载积分或礼品技能时可用 `subject` 提供名称。应用只返回本家礼品和常用行为中是否有同名项。即使两边都命中，仍由模型判断要办理哪件事。限定积分表单不提供跨目录核对。
-- 模型可以用 `giftPurpose` 声明只核价、提交申请或直接兑换。单项计划尚无名称时，模型可先用 `inspect_gift_name` 核对一个候选名称。工具只报告该名称的匹配数、结算单位和当前计划，未提供名称时向家长追问。报价必须保留计划用途和已明确的名称，冲突时整轮可重试。换名需要发起新一轮。
+- 模型可以用 `giftPurpose` 声明只核价、提交申请或直接兑换。资格校验适用于所有方式。提交审批用 `submit_for_approval`，直接兑换用 `direct`。普通聊天只提供目录查询入口和结算单位，不提前发送礼品清单。单项计划尚无名称时，模型须先用 `inspect_gift_name` 核对一个候选名称。工具只报告该名称的匹配数、结算单位和当前计划，未提供名称时向家长追问。报价必须保留计划用途和已明确的名称，冲突时整轮可重试。换名需要发起新一轮。
 - 礼品计划同时加载日历表示要新增提醒。此时无需查看已有日程。报价后只能准备对应的确认卡和一条新增提醒，或者追问。遗漏、重复或夹带其他操作都不能发布草稿。模型没有声明计划时，仍可独立查询和加载其他技能。
 - 申请和新增提醒可在报价时或确认报价后同批准备。模型用 `withReminder` 声明关联提醒。报价通过后若漏掉已声明的提醒，本轮失败，可重试。报价未通过或需要追问时，界面说明提醒未创建。报价流程只允许附带新增提醒或独立加分，旧兑换工具同样不得附带修改或删除日程。成功时保留原顺序，分别确认。
 - 模型选择 `balance=before_and_after` 后，积分技能只提供核对分类、查模板、加分和追问。应用标明加分前的余额，等全部加分确认后再查。其他组合按草稿下标保留不同的查询依赖。已查出的余额保留当时的数值，重放同一笔确认不会重复计入。
@@ -81,6 +81,6 @@ $env:POINT_CATEGORY_CASE='live-chinese'
 node test/point-categories-browser.cjs ../../.env.saas.local
 ```
 
-语音故障可选 disabled、missing、timeout、invalid。真实浏览器单轮可选 gift、short、ask、reminder、future、invalid、unit、conflict、composite、short-composite、balance-stages。用 item-request、item-award、item-pair、item-short 分别检查同一物品相关的申请、行为加分、申请加提醒和差额查询。多轮可选 approve、edit、direct。使用 `TEST_ARTIFACT_DIR` 隔离报告和截图。`product` 走正式服务，历史选型原型的成绩不能用作产品验收结果。模拟语音只证明识别定稿后的行为。
+语音故障可选 disabled、missing、timeout、invalid。真实浏览器单轮可选 gift、short、ask、reminder、future、invalid、unit、conflict、composite、short-composite、balance-stages。用 item-request、item-award、item-pair、item-short 分别检查同一物品相关的申请、行为加分、申请加提醒和差额查询。用 item-direct、item-spend 检查积分足够时直接兑换的确认卡，和 item-short 对照检查资格变化。多轮可选 approve、edit、direct。使用 `TEST_ARTIFACT_DIR` 隔离报告和截图。`product` 走正式服务，历史选型原型的成绩不能用作产品验收结果。模拟语音只证明识别定稿后的行为。
 
 [陌生表达评测](../tools/agent-lab/holdout.md)分开记录首轮、澄清、错误草稿和中断恢复。评测不确认草稿。用 `node test/agent-composite.test.cjs --live` 单独核对真实模型、隔离家庭的申请和提醒回执，以及重放后的账本。
