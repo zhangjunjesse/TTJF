@@ -107,16 +107,19 @@ await Q.execute(async()=>{
     await Q.check('A bare number answers the question about points per occurrence',async()=>{
       const question=await turn('新建一个阅读的常用行为');
       assert.match(question.question??question.answer??'',/分/);
+      const previous=(await read()).messages.at(-1);
+      assert.ok(previous.text.includes(question.question??question.answer));
       await checkPoint('question');
       const answer=await turn('1');
       await checkPoint('answer');
-      assert.equal(current.history.at(-1).text,question.question??question.answer);
+      assert.deepEqual(current.history.at(-1),{role:'assistant',text:previous.text});
       assert.equal(answer.action?.type,'pointItem.save');
       const {item}=answer.action.payload;
       assert.deepEqual([item.name,item.points,item.id],['阅读',1,undefined]);
       assert.equal((await page.$$(apply)).length,1);
       assert.deepEqual(await ledger(),initial);
     });
+    assert.deepEqual(Q.report.pageErrors,[]);
     return;
   }
   if(scenario==='direct'){

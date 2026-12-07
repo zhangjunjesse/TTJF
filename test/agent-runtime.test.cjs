@@ -322,6 +322,20 @@ test('a named gift plan distinguishes a price check, an application and immediat
     assert.equal(wrong.requests.length,1);
   }
 });
+test('the latest clarification is a question being answered, not an actionable saved draft',async()=>{
+  const question='这个行为每次奖励多少分？';
+  const draft={kind:'clarify',question};
+  const messages=[{role:'user',text:'新建整理书桌的常用行为'},{role:'assistant',text:question,result:draft}];
+  const {service,requests}=replay([load('points')],[['draft_rule',{name:'整理书桌',points:7}]]);
+  const result=await service.chat('7',records(4,7),now,{messages,draft,draftStatus:{actions:[]}});
+  const input=JSON.parse(requests[0].messages.find(m=>m.role==='user').content);
+  assert.equal(input.replyTo,question);
+  assert.equal(input.instruction,'7');
+  assert.equal(input.draft,null);
+  assert.equal(input.draftStatus,null);
+  assert.equal(result.action.type,'pointItem.save');
+  assert.equal(result.action.payload.item.points,7);
+});
 test('general chat is independent of the page behind it, while selected forms retain their context',async()=>{
   const sent=async context=>{
     const {service,requests}=replay([['read_balance',{}]]);
