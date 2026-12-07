@@ -97,7 +97,7 @@ function existingProposal(original,patch,base,state,options,normalize,now,move=f
     for (const key of editableFields) if (original[key]!==undefined) task[key]=original[key];
   }
   Object.assign(task,edit);
-  const result=proposal(task,state,options,normalize,now,{original,base:base??'saved',edit});
+  const result=proposal(task,state,options,normalize,now,{original,base:base??'saved',edit,patch});
   if (!stale.length || result.kind!=='action') return result;
   return staleEditConflict(original,patch,result.action.payload.task,stale,normalize,state,now)
     ?clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。'):result;
@@ -140,6 +140,7 @@ function proposal(task,state,options,normalize,now,change) {
     if (change) {
       result.calendarEditBase=change.base;
       result.calendarEditFields=editableFields.filter(key=>Object.hasOwn(change.edit,key));
+      result.calendarTurnFields=editableFields.filter(key=>Object.hasOwn(change.patch,key));
       editSummary=editDescription(change.base,result.calendarEditFields,actual,original);
     }
     const moved=original && (original.date!==actual.date || original.time!==actual.time);

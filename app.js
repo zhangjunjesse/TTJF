@@ -1422,8 +1422,22 @@
     else return false;
     return true;
   }
-  function presentAssistantDraft(result) {
+  function presentAssistantDraft(result, binding) {
     var action = result.action, p = action && action.payload;
+    if (state && p && p.task && action.type === 'task.save' && ui.form && ui.form.originalTask &&
+        ui.form.data.id === p.task.id && !staleTaskEditor()) {
+      var review = calendarCardFields(ui.form, result, p.task, binding, true);
+      var snapshot = Object.assign({}, ui.form.originalTask, p.task);
+      var labels = {type:'类型', title:'事项', date:'日期', time:'时间', note:'备注', remindDays:'提前天数'};
+      var kept = Object.keys(labels).filter(function (key) {
+        return (key !== 'remindDays' || review.data.type === 'event') && String(review.data[key]) !== String(snapshot[key]);
+      }).map(function (key) {
+        var value = review.data[key];
+        if (key === 'type') value = value === 'event' ? '重要事件' : '普通待办';
+        return labels[key] + '「' + (value === '' ? '空' : value) + '」';
+      });
+      if (kept.length) return Object.assign({}, result, {formPreview:'填入表单时会保留你手填的' + kept.join('、') + '。'});
+    }
     if (!state || !p || action.type !== 'points.add') return result;
     if (p.categoryId) {
       var selected = find(M.pointCategories(state), p.categoryId);
@@ -1444,22 +1458,30 @@
     var target = name || category ? awardCategoryName(p.categoryId, name, true) + '并加 ' : '按未分类加 ';
     return { category: true, confirm: target + points + ' 分' };
   }
-  function applyCalendarCard(form, result, patch, reuseEditor) {
+  function calendarCardFields(form, result, patch, binding, reuseEditor) {
     var original = form.originalTask;
     var changed = result.calendarEditFields || Object.keys(patch).filter(function (key) { return patch[key] !== original[key]; });
-    var previous = form.assistantDraft && form.assistantDraft.appliedCalendarFields;
-    // Remove the prior card's contribution while keeping fields the parent edited by hand.
-    if (reuseEditor && result.calendarEditBase && previous) Object.keys(previous).forEach(function (key) {
-      var field = previous[key];
-      if (String(form.data[key]) === String(field.applied)) form.data[key] = field.before;
+    var data = Object.assign({}, reuseEditor ? form.data : original), applied = {};
+    var last = reuseEditor && form.assistantDraft;
+    var previous = last && last.appliedCalendarFields || {};
+    var sameCard = last && binding && last.actionId === binding.actionId;
+    var explicit = result.calendarTurnFields || changed;
+    if (result.calendarEditBase) Object.keys(previous).forEach(function (key) {
+      if (changed.indexOf(key) < 0 && String(data[key]) === String(previous[key].applied)) data[key] = previous[key].before;
     });
-    var before = reuseEditor ? form.data : original, applied = {};
     changed.forEach(function (key) {
       if (patch[key] === undefined) return;
-      applied[key] = { before:before[key], applied:patch[key] };
-      form.data[key] = patch[key];
+      var field = previous[key];
+      if (field && String(field.applied) === String(patch[key]) &&
+          (sameCard || (result.calendarEditBase === 'pending' && explicit.indexOf(key) < 0))) {
+        applied[key] = field;
+        return;
+      }
+      var before = field && String(data[key]) === String(field.applied) ? field.before : data[key];
+      applied[key] = {before:before, applied:patch[key]};
+      data[key] = patch[key];
     });
-    return applied;
+    return {data:data, applied:applied};
   }
   function applyAssistantCard(result, meta) {
     if (!assistantAvailable() || !result) return false;
@@ -1469,7 +1491,7 @@
     if (!binding || draft.sourceRevision !== revision || draft.familyDay !== today()) {
       toast('家庭记录已变化，请在助手中重新核对'); sync(); return false;
     }
-    result = presentAssistantDraft(result);
+    if (binding.type === 'points.add') result = presentAssistantDraft(result);
     var editor = assistantEditor(result);
     if (!editor) { toast('无法办理这项操作，请在助手中重新选择'); return false; }
     var mode = meta.mode, controls = mode && assistantCardControls(result);
@@ -1495,7 +1517,11 @@
     }
     if (result.kind === 'form' && (result.missing || []).indexOf('points') >= 0 && !ui.form.data.templatePointsChosen && Number(ui.form.data.points) === 5) ui.form.data.points = '';
     var bindingData = { generation:draft.generation, turnId:draft.turnId, sourceRevision:draft.sourceRevision, familyDay:draft.familyDay, type:binding.type, actionId:binding.actionId };
-    if (editor.kind === 'task' && ui.form.originalTask) bindingData.appliedCalendarFields = applyCalendarCard(ui.form, result, editor.patch, reuseEditor);
+    if (editor.kind === 'task' && ui.form.originalTask) {
+      var calendar = calendarCardFields(ui.form, result, editor.patch, binding, reuseEditor);
+      ui.form.data = calendar.data;
+      bindingData.appliedCalendarFields = calendar.applied;
+    }
     ui.form.assistantDraft = bindingData;
     if (mode === 'category') ui.form.assistantDraft.categoryReview = true;
     if (mode === 'confirm' && ui.form.data.categorySource === 'unresolved') choosePointCategory(ui.form, '@new');

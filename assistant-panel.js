@@ -98,7 +98,7 @@
     var label = committed || action && action.status === 'committed' ? '已办理' : isCurrent ? '待核对' : '历史草稿';
     var actions = '';
     if (pending) {
-      if (config.presentDraft) result = config.presentDraft(result);
+      if (config.presentDraft) result = config.presentDraft(result, action);
       var attrs = ' data-step-index="' + index + '" data-turn-id="' + esc(draft.turnId) + '" data-generation="' + esc(generation) + '"' + (busy() ? ' disabled' : '');
       var controls = config.cardControls && config.cardControls(result);
       if (controls) {
@@ -108,7 +108,8 @@
           button('apply', controls.category ? '修改详情' : '修改名称', 'assistant-draft-link', attrs) + '</div>';
       } else actions = button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs);
     }
-    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' + actions + '</article>';
+    var preview = pending && result.formPreview ? '<p>' + esc(result.formPreview) + '</p>' : '';
+    return '<article class="assistant-draft-card' + (pending ? ' assistant-draft-pending' : '') + '" data-assistant-draft-index="' + index + '"><div class="assistant-draft-heading">' + (pending ? '' : '<span>' + esc(label) + '</span>') + '<h3>' + esc(resultTitle(result)) + '</h3></div><p>' + esc(resultSummary(result)) + '</p>' + preview + actions + '</article>';
   }
   function normalized(value) { return String(value || '').replace(/[\s\u200b，,。.!！?？：:；;·“”「」‘’'"+＋、()（）\-—]/g, ''); }
   function calendarLinks(part, selectable) {
