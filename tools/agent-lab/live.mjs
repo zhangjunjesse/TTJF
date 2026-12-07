@@ -8,6 +8,10 @@ import Q from '../../test/saas-browser.cjs';
 const [variant,scenario,file]=process.argv.slice(2);
 const advice='最近一周孩子哪方面做得最好？用我家记录解释一下，给一个下周能试的具体建议。';
 const prompts={
+  'item-request':'印章每枚四分，来三枚，走申请哈。',
+  'item-award':'今天主动帮我整理印章，给孩子加四分。',
+  'item-pair':'先帮我申请五枚印章，接着把“晾被子”加到明天清单。',
+  'item-short':'够六枚印章才算，够的话直接换，不够报一下。',
   'balance-stages':'先看一下现在的余额，再给阅读加4分、运动加6分，等两笔都记完再帮我查一次余额。',
   'short-composite':'积分够才帮我申请两个足球，申请不了就不用提醒。能申请的话明天下午三点提醒我去拿。',
   composite:'我想兑换两个足球，够的话帮我申请，同时提醒我明天下午三点去拿。',
@@ -48,7 +52,8 @@ await Q.execute(async()=>{
   const awards=scenario==='empty'?[]:analysis?[
     {name:'阅读',points:reversed?2:14,categoryId:'study'},
     {name:'跳绳',points:reversed?17:9,categoryId:'exercise'}]:undefined;
-  const {page,ledger,date}=await setup(assistantService,['short','short-composite'].includes(scenario)?10:23,awards);
+  const extraRewards=scenario.startsWith('item-')?[{id:'stamp',name:'印章',points:4,category:'daily',enabled:true}]:[];
+  const {page,ledger,date}=await setup(assistantService,['short','short-composite'].includes(scenario)?10:23,awards,extraRewards);
   const before=await ledger();
   await Q.B.fill(page,'#assistant-chat-input',instruction);
   await Q.check('Live '+variant+' '+scenario,async()=>{
@@ -95,6 +100,26 @@ await Q.execute(async()=>{
         assert.doesNotMatch(words,/妈妈\s*[\/／]\s*爸爸|爸爸\s*[\/／]\s*妈妈|这两周|过去两周/);
       }
       await page.waitForFunction(s=>document.querySelector('.assistant-message:not(.assistant-message-user)')?.innerText.includes(s),{timeout:4000},words.slice(0,6));
+    }else if(scenario==='item-short'){
+      assert.equal(draft,undefined);
+      assert.equal(actions.length,0);
+      assert.ok(rows.some(s=>s.data?.rows?.some(item=>item.id==='stamp'&&item.quantity===6&&item.totalPoints===24&&item.gap===1)));
+    }else if(scenario==='item-award'){
+      assert.equal(actions.length,1);
+      assert.equal(actions[0].action.type,'points.add');
+      assert.equal(actions[0].action.payload.points,4);
+      assert.match(actions[0].action.payload.name,/整理印章/);
+    }else if(scenario==='item-request'||scenario==='item-pair'){
+      const pair=scenario==='item-pair';
+      assert.equal(actions.length,pair?2:1);
+      assert.deepEqual(actions[0].action,{type:'redemption.request',payload:{rewardId:'stamp',quantity:pair?5:3}});
+      assert.match(actions[0].summary,pair?/20 分/:/12 分/);
+      if(pair) {
+        assert.equal(actions[1].action.type,'task.save');
+        const task=actions[1].action.payload.task;
+        assert.deepEqual([task.title,task.date,task.time],['晾被子',date,'']);
+      }
+      await page.waitForFunction(n=>document.querySelectorAll('.assistant-message-current .assistant-draft-pending').length===n,{timeout:4000},actions.length);
     }else if(scenario==='balance-stages'){
       assert.deepEqual(actions.map(s=>[s.action.type,s.action.payload.points]),[['points.add',4],['points.add',6]]);
       const balances=rows.filter(s=>s.query?.type==='balance');

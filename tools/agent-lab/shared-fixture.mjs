@@ -10,7 +10,7 @@ export function settings(file) {
   return {apiKey,baseURL,model};
 }
 
-export async function setup(assistantService,credit=23,awards=[{name:'已有积分',points:credit}]) {
+export async function setup(assistantService,credit=23,awards=[{name:'已有积分',points:credit}],extraRewards=[]) {
   const env=await Q.initialize({assistantService:{
     interpret:async()=>{throw Error('Legacy forms are outside this isolated chat test');},
     ...assistantService
@@ -28,6 +28,7 @@ export async function setup(assistantService,credit=23,awards=[{name:'已有积�
   for(const action of [
     ...awards.map((award,i)=>({id:'credit'+i,type:'points.add',...award})),
     {id:'football',type:'reward.save',reward:{id:'ball',name:'足球',points:8,category:'daily',enabled:true}},
+    ...extraRewards.map(reward=>({id:'seed-'+reward.id,type:'reward.save',reward})),
     {id:'sub',type:'task.save',task:{type:'task',title:'订阅',date,time:'09:00'}}
   ]){
     const {challengeId}=await send('/api/parent/challenge',{action,revision});

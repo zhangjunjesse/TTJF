@@ -215,6 +215,21 @@ test('equivalent balance dependencies in different orders only produce one snaps
 const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
+test('general chat is independent of the page behind it, while selected forms retain their context',async()=>{
+  const sent=async context=>{
+    const {service,requests}=replay([['read_balance',{}]]);
+    await service.chat('帮我提一单',giftFamily(23),now,{context});
+    return JSON.parse(requests[0].messages.find(m=>m.role==='user').content).context;
+  };
+  for(const form of ['', 'assistant']) {
+    assert.deepEqual(await sent({form,view:'points'}),await sent({form,view:'rewards'}));
+  }
+  const selected=await sent({view:'reminders',form:'task',targetId:'task-swim',selectedDate:'2026-12-05'});
+  assert.equal(selected.tasks[0].id,'task-swim');
+  assert.equal(selected.selectedDate,'2026-12-05');
+  assert.equal(selected.form,'task');
+  assert.equal((await sent({view:'points',form:'points'})).form,'points');
+});
 test('a model-selected subject can be checked across catalogs without disclosing unrelated family data',async()=>{
   const state=giftFamily(23);
   state.rewards.push({...state.rewards[0],id:'hide',name:'PRIVATE_REWARD'});
