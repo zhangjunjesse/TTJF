@@ -85,6 +85,19 @@ test('calendar chat uses only the structured date and time on the second turn',a
   assert.equal(state.tasks[1].deleted,false);
 });
 
+test('calendar cards distinguish explicitly supplied fields from the review snapshot',()=>{
+  const state=family(),id='task-first',context={form:'task',targetId:id};
+  const move=change(state,{operation:'move',title:'郊游',sourceTime:'09:00',time:'11:00'},{context});
+  assert.equal(move.action.payload.task.note,'带水杯');
+  assert.deepEqual(move.calendarEditFields,['time']);
+  const edit=(patch,extra={})=>T.executeTool('draft_reminder',{id,...patch},state,now,{context,...extra});
+  assert.deepEqual(edit({note:'带水杯'}).calendarEditFields,['note']);
+  assert.deepEqual(edit({note:''}).calendarEditFields,['note']);
+  const stale=edit({note:'带水杯'},{draft:move,draftStatus:{stale:true}});
+  assert.equal(stale.action.payload.task.time,'09:00');
+  assert.deepEqual(stale.calendarEditFields,['note']);
+});
+
 test('a time edit on the current form does not send a replacement for unsaved note fields',()=>{
   const state=family(),id='task-first';
   const context={form:'task',targetId:id};

@@ -4,9 +4,10 @@ const Q = require('./saas-browser.cjs');
 const {createAssistantService} = require('./assistant-fixture.cjs');
 
 Q.execute(async () => {
+  let response;
   const assistantService = createAssistantService({apiKey:'fixture',chatEnabled:true,fetch:async()=>{
-    const args={operation:'move',reference:'last',time:'16:15'};
-    const tool={type:'function',function:{name:'draft_calendar_change',arguments:JSON.stringify(args)}};
+    const {name,args}=response;
+    const tool={type:'function',function:{name,arguments:JSON.stringify(args)}};
     return Response.json({choices:[{message:{tool_calls:[tool]}}]});
   }});
   const env = await Q.initialize({assistantService});
@@ -73,16 +74,31 @@ Q.execute(async () => {
     await click('task-edit', taskId);
     assert.equal(await page.$eval('[name="time"]', e => e.value), '16:00');
   });
-  await Q.check('Changing only the time through the assistant preserves the unsaved note through confirmation',async()=>{
-    await Q.B.fillForm(page,{note:'带家长通知单'});
+  async function applyEdit(prompt,name,args) {
+    response={name,args};
     await Q.click(page,'.sheet .assistant-sheet-entry');
     await page.waitForFunction(()=>window.FamilyAssistantPanel?.getState().loaded);
-    await Q.B.fill(page,'#assistant-chat-input','只改到下午四点一刻');
+    await Q.B.fill(page,'#assistant-chat-input',prompt);
     await Q.click(page,'#assistant-chat-send');
     const apply='[data-assistant-action="apply"]';
     await page.waitForSelector(apply,{visible:true,timeout:5000});
     await Q.click(page,apply);
-    const form=await page.$eval('#editor-form',el=>Object.fromEntries(new FormData(el)));
+    return page.$eval('#editor-form',el=>Object.fromEntries(new FormData(el)));
+  }
+  await Q.check('An explicit note can restore the saved value while retaining an unsaved time',async()=>{
+    await Q.B.fillForm(page,{note:'带家长通知单',time:'16:05'});
+    const form=await applyEdit('把备注改回带笔','draft_reminder',{id:taskId,note:'带笔'});
+    assert.deepEqual([form.note,form.time],['带笔','16:05']);
+    assert.equal((await persisted())[0].time,'16:00');
+    await Q.click(page,Q.save);
+    await verify();
+    const [saved]=await persisted();
+    assert.deepEqual([saved.note,saved.time],['带笔','16:05']);
+    await click('task-edit',taskId);
+  });
+  await Q.check('Changing only the time through the assistant preserves the unsaved note through confirmation',async()=>{
+    await Q.B.fillForm(page,{note:'带家长通知单'});
+    const form=await applyEdit('只改到下午四点一刻','draft_calendar_change',{operation:'move',reference:'last',time:'16:15'});
     assert.equal(form.time,'16:15');
     assert.equal(form.note,'带家长通知单');
     assert.equal((await persisted())[0].note,'带笔');
