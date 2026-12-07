@@ -166,6 +166,7 @@ if (!live) for (const order of [[0,1],[1,0]]) {
     assert.equal(turn.status,200);
     const snapshots=async()=>{
       const steps=(await read()).messages.at(-1).result.steps;
+      assert.match(steps.find(s=>s.query?.type==='balance' && !s.after).answer,/办理前/);
       return steps.filter(s=>s.query?.type==='balance').map(s=>[s.after??[],s.data?.available]);
     };
     assert.deepEqual(await snapshots(),[[[0],undefined],[[0,1],undefined],[[],23]]);
