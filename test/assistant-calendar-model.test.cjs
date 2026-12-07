@@ -109,6 +109,32 @@ test('a time edit on the current form does not send a replacement for unsaved no
   assert.match(edit.summary,/郊游.*09:00.*11:00/);
 });
 
+test('follow-up edits compose the pending fields of the same task across tool paths',()=>{
+  const state=family(),id='task-first',context={form:'task',targetId:id};
+  const next=(card,status='pending')=>({context,draft:{kind:'steps',steps:[{kind:'answer'},card]},
+    draftStatus:{actions:[{index:1,type:'task.save',status,savedTaskId:id}]}});
+  const move=(args,options)=>change(state,{operation:'move',reference:'last',...args},options);
+  const first=move({date:'2026-12-05'},{context});
+  const second=move({time:'17:00'},next(first));
+  assert.deepEqual(second.calendarEditFields,['date','time']);
+  assert.deepEqual([second.action.payload.task.date,second.action.payload.task.time],['2026-12-05','17:00']);
+  assert.match(second.summary,/2026-12-05 17:00/);
+  const third=T.executeTool('draft_reminder',{id,note:'带水杯'},state,now,next(second));
+  const last=move({date},next(third));
+  assert.deepEqual(last.calendarEditFields,['date','time','note']);
+  assert.deepEqual([last.action.payload.task.date,last.action.payload.task.time,last.action.payload.task.note],[date,'17:00','带水杯']);
+  const legacy={...first};delete legacy.calendarEditFields;
+  assert.deepEqual(move({time:'17:00'},next(legacy)).calendarEditFields,['date','time']);
+  for(const opts of [next(first,'committed'),{...next(first),draftStatus:{...next(first).draftStatus,stale:true}}]) {
+    const fresh=move({time:'18:00'},opts);
+    assert.deepEqual(fresh.calendarEditFields,['time']);
+    assert.equal(fresh.action.payload.task.date,date);
+  }
+  const other=move({time:'18:00'},{...next(first),context:{form:'task',targetId:'task-second'}});
+  assert.equal(other.action.payload.task.date,date);
+  assert.deepEqual(other.calendarEditFields,['time']);
+});
+
 test('stale reminder edits compare persisted fields even for a legacy untrimmed draft',()=>{
   const state=family(),id='task-first';
   const context={form:'task',targetId:id};
