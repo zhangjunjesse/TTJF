@@ -66,7 +66,7 @@ function reminderEdit(args,state,options,normalize,now) {
 
   const current=state.tasks.find(task=>!task.deleted && task.id===args.id);
   if (!current) return clarify('目标已不存在，请从当前家庭重新选择。');
-  const result=proposal({...taskFields(current),...args},state,options,normalize,now);
+  const result=proposal({...taskFields(current),...args},state,options,normalize,now,args);
   if (result.kind!=='action') return result;
   const proposed=result.action.payload.task;
   for (const task of snapshots) {
@@ -90,13 +90,14 @@ function choicesFor(rows,args) {
 function deviceNotificationNote(status) {
   return {enabled:'此设备已开启通知，到时按设置提醒。',disabled:'此设备尚未开启通知，可前往「设置」手动开启。',unavailable:'当前无法使用本机系统通知。'}[status] || '可前往「设置」查看本机通知状态。';
 }
-function proposal(task,state,options,normalize,now) {
+function proposal(task,state,options,normalize,now,edit=task) {
   if (!task.id) task={type:'task',time:'',...task};
   const duplicate = !task.id && state.tasks.find(t=>!t.deleted && t.title===task.title && t.date===task.date && t.time===(task.time||''));
   if (duplicate) return clarify(details(duplicate)+' 已在日历中。请核对已有事项。');
   const result=normalize({type:'task.save',payload:{task}},state,now);
   if (result.kind==='action') {
     result.calendarProposal=true;
+    if (task.id) result.calendarEditFields=editableFields.filter(key=>key!=='id' && Object.hasOwn(edit,key));
     const original=state.tasks.find(t=>t.id===task.id);
     const actual={...original,...result.action.payload.task};
     const change=original && (original.date!==actual.date || original.time!==actual.time);
@@ -158,9 +159,8 @@ function calendarChange(args,state,now,options,normalize) {
   const task=matches[0];
   if (args.operation==='cancel') return task.id?normalize({type:'task.delete',payload:{taskId:task.id}},state,now):clarify('这条日程仍是草稿，可以取消草稿。');
   if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
-  const updated={...taskFields(task),
-    ...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
-  return proposal(updated,state,options,normalize,now);
+  const edit={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
+  return proposal({...taskFields(task),...edit},state,options,normalize,now,edit);
 }
 
 module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
