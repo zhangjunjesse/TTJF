@@ -897,7 +897,7 @@ async function run() {
   });
   if (setup) assert.equal(setup.status, 200);
   if (redemptionCase) {
-    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,credential:Q.PIN});
+    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2,credential:Q.PIN});
     assert.equal(enabled.status, 200);
     const points = device === 'redeem-football' ? 20 : 5;
     const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points}});

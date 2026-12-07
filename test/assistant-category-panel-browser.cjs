@@ -73,7 +73,7 @@ async function setup() {
     action:{id:'category-test-pin',type:'parent.setup',method:'pin',pin:Q.PIN,confirmPin:Q.PIN}});
   assert.equal(setup.status, 200);
   if (scenario !== 'new-pin') {
-    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,credential:Q.PIN});
+    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2,credential:Q.PIN});
     assert.equal(enabled.status, 200);
   }
   if (scenario === 'archived') {

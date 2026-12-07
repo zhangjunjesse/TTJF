@@ -17,10 +17,19 @@
     { id: 'chores', name: '家务', archived: false, words: /家务|扫地|拖地|打扫卫生|打扫房间|洗碗|刷碗|洗衣|晾衣|叠衣|叠被|倒垃圾|擦桌|收拾房间|整理房间|浇花/ },
     { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
   ];
-  var PARENT_DEVICE_ACTIONS = ['points.add', 'points.categorize', 'pointCategory.save', 'pointItem.save', 'pointItem.delete',
-    'reward.save', 'reward.redeem', 'redemption.approve', 'task.save', 'task.delete', 'task.restore', 'pet.buy'];
+  var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
+  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'pointCategory.save', 'pointItem.save',
+    'pointItem.delete', 'reward.save', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
 
-  function allowsParentDevice(type) { return PARENT_DEVICE_ACTIONS.indexOf(type) >= 0; }
+  function allowsParentDevice(action, scopeVersion) {
+    if (scopeVersion === 1) {
+      // These newer forms can create a category or a gift as part of the same write.
+      if (action.type === 'points.add' && own.call(action, 'newCategoryName')) return false;
+      if (action.type === 'reward.redeem' && own.call(action, 'rewardName')) return false;
+      return LEGACY_DEVICE_ACTIONS.indexOf(action.type) >= 0;
+    }
+    return scopeVersion === 2 && DAILY_DEVICE_ACTIONS.indexOf(action.type) >= 0;
+  }
 
   var GROWTH_THRESHOLDS = [0, 30, 100, 250, 500];
   var STAGE_NAMES = {

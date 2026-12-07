@@ -58,7 +58,7 @@ async function device(target = page) {
   return response.body;
 }
 async function setDevice(enabled, target = page) {
-  const response = await env.api(target, '/api/parent/device', 'POST', enabled ? { enabled: true, credential: PIN } : { enabled: false });
+  const response = await env.api(target, '/api/parent/device', 'POST', enabled ? { enabled: true, scopeVersion: 2, credential: PIN } : { enabled: false });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.enabled, enabled);
 }
@@ -138,6 +138,7 @@ async function pin() {
     await page.waitForFunction(() => { const error = document.querySelector('#form-error'); return error && !error.hidden; });
     assert.equal((await device()).enabled, false); assert.deepEqual(await stored(), before);
     await Q.type(page, CREDENTIAL, PIN); await click(page, save); await enabledInSettings(true);
+    assert.equal((await device()).scopeVersion, 2);
     assert.deepEqual(await stored(), before, 'Device authorization does not change family state or revision');
     await Q.shot(page, 'pin-enabled'); progress('Wrong/cancelled PIN rejected and correct PIN enabled the current session');
   });
@@ -154,6 +155,7 @@ async function math() {
     await page.waitForFunction(() => { const error = document.querySelector('#form-error'); return error && !error.hidden; });
     assert.equal((await device()).enabled, false); assert.deepEqual(await stored(), before);
     await Q.type(page, CREDENTIAL, PASSWORD); await click(page, save); await enabledInSettings(true);
+    assert.equal((await device()).scopeVersion, 2);
     assert.deepEqual(recent(marker, '/api/parent/challenge'), []); assert.deepEqual(await stored(), before);
     await Q.shot(page, 'math-password-enabled'); progress('Arithmetic mode accepted account password, rejected a numeric answer');
   });

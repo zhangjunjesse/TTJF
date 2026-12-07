@@ -162,7 +162,7 @@ test('first PIN only continues its assistant award with the matching server resu
 test('device bypass retry from a reopened editor retains its assistant action and falls back to PIN after revocation', () => {
   const h = harness(); h.login();
   const scope = { familyId: 'family-a', userId: USER.id };
-  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true, scopeVersion: 2 });
   h.api.open('points', { name: '重试阅读', points: 7, reason: '' });
   const binding = { generation: 'device-retry-generation', turnId: 'device-retry-turn', actionId: 'device-retry-award',
     type: 'points.add', sourceRevision: 1, familyDay: '2026-11-16' };
@@ -338,7 +338,7 @@ function selectPointCategory(h, formId, value) {
 test('a later family refresh confirms an award sent before two visibility changes without submitting it again', () => {
   const h = harness(); h.login();
   const scope = { familyId: 'family-a', userId: USER.id };
-  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true, scopeVersion: 2 });
   const award = { type: 'points.add', name: '独立订正两道题', points: 7, reason: '' };
   const before = snapshot('family-a', 2);
   before.state = M.apply(before.state, { ...award, id: 'similar-earlier-award' }, NOW, 'Asia/Shanghai');
@@ -428,7 +428,7 @@ test('editing template scores preserves missing, uncategorized and archived choi
 
 test('a new category can match earlier unidentified awards and templates when the parent leaves matching automatic', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   const before = snapshot('family-a');
   h.api.open('points', { name: '观星', points: 3, saveAsTemplate: true });
   const award = h.api.get().ui.form;
@@ -460,7 +460,7 @@ test('a new category can match earlier unidentified awards and templates when th
 
 test('a delayed automatic award receipt preserves a later explicit unclassified draft', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   const before = snapshot('family-a');
   h.api.open('points', { name: '观星', points: 3 });
   const editor = h.api.get().ui.form;
@@ -480,7 +480,7 @@ test('a delayed automatic award receipt preserves a later explicit unclassified 
 test('a late award receipt keeps the original classification and the newly edited category draft', () => {
   const h = harness(); h.login();
   const before = snapshot('family-a');
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   function review() {
     const f = h.api.get().ui.form;
     h.api.action(h.api.makeAction(f, f.data));
@@ -508,7 +508,7 @@ test('a late award receipt keeps the original classification and the newly edite
 
 test('returning the next day shows the committed award with its original date and time', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   h.api.open('points', { name: '课后阅读', points: 3, recordDate: '2026-11-16', recordTime: '15:30' });
   const form = h.api.get().ui.form;
   h.api.action(h.api.makeAction(form, form.data), '已保存'); h.api.parent({});
@@ -525,7 +525,7 @@ test('returning the next day shows the committed award with its original date an
 test('a late original receipt shows the recorded time even after the parent has corrected it for today', () => {
   const h = harness(); h.login();
   function trustDevice() {
-    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   }
   function confirmForm() {
     const form = h.api.get().ui.form;
@@ -564,7 +564,7 @@ test('a second interrupted award gets its own receipt after the first draft was 
   const h = harness(); h.login();
   const before = snapshot('family-a');
   function sendAward(name, points) {
-    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true });
+    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
     h.api.open('points', { name, points });
     const form = h.api.get().ui.form;
     h.api.action(h.api.makeAction(form, form.data)); h.api.parent({});

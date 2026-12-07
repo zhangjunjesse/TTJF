@@ -393,7 +393,7 @@ test('申请 refreshes a pending redemption against the current ledger after ano
   const f = await H.fixture(t, { assistantService: scriptedModel(t, newGift('书',2,2), newGift('书',2,2)) });
   const owner = await H.family(f, await H.register(f, 'refresh-redemption@example.test'));
   await H.setup(f, owner);
-  const enabled = await H.request(f.server, 'POST', '/api/parent/device', {enabled:true,credential:H.PIN}, owner);
+  const enabled = await H.request(f.server, 'POST', '/api/parent/device', {enabled:true,scopeVersion:2,credential:H.PIN}, owner);
   assert.equal(enabled.status, 200);
   const fund = (revision, id) => H.request(f.server, 'POST', '/api/action', {revision,action:H.credit(id, 3)}, owner);
   const start = await fund(2, 'fund-books');
@@ -504,7 +504,7 @@ test('seven consecutive gift instructions keep the same family, active cards and
   const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'gift-conversation@example.test'));
   const setup=await H.setup(f,owner);
-  const device=await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner);
+  const device=await H.request(f.server,'POST','/api/parent/device',{enabled:true,scopeVersion:2,credential:H.PIN},owner);
   assert.equal(device.status,200);
   const credit=await H.request(f.server,'POST','/api/action',{revision:setup.body.revision,action:H.credit('initial-gift-credit',30)},owner);
   assert.equal(credit.status,200);
@@ -1315,7 +1315,7 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
     const f = await H.fixture(t,{assistantService:scriptedModel(t,...redemptionReplies(scenario))});
     const owner = await H.family(f,await H.register(f,scenario+'@example.test'));
     let revision = (await H.setup(f,owner)).body.revision;
-    assert.equal((await H.request(f.server,'POST','/api/parent/device',{enabled:true,credential:H.PIN},owner)).status,200);
+    assert.equal((await H.request(f.server,'POST','/api/parent/device',{enabled:true,scopeVersion:2,credential:H.PIN},owner)).status,200);
     async function apply(action, body = {revision,action}) {
       const res = await H.request(f.server,'POST','/api/action',body,owner);
       assert.equal(res.status,200,JSON.stringify(res.body));

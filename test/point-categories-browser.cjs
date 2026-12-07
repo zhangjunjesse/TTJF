@@ -72,14 +72,14 @@ async function setup() {
   await Q.registerAndVerify(page, email);
   family = await Q.createFamily(page, '分类测试家庭', '小禾');
   await fixtureAction({id:'setup-pin', type:'parent.setup', method:'pin', pin:Q.PIN, confirmPin:Q.PIN});
-  const trust = await env.api(page, '/api/parent/device', 'POST', {enabled:true, credential:Q.PIN});
+  const trust = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2, credential:Q.PIN});
   assert.equal(trust.status, 200);
   if (scenario === 'history') {
     await fixtureAction({id:'prior', type:'points.add', name:'听写', points:2, categoryId:'study'});
     await Q.logout(page);
     env.clock(now);
     await Q.login(page, email, Q.PASSWORD, family);
-    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true, credential:Q.PIN});
+    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2, credential:Q.PIN});
     assert.equal(enabled.status, 200);
     await fixtureAction({id:'legacy', type:'points.add', name:'读了一篇短文', points:5});
   }

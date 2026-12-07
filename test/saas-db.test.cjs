@@ -111,7 +111,7 @@ test('version 3 backups restore through a private upgraded copy without modifyin
   assert.deepEqual(fs.readFileSync(source), original, 'only the staging copy was migrated');
   const restored = await createStore({ databasePath: output, migrate: false });
   try {
-    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual((await restored.database.query('SELECT * FROM saas_families')).rows, families);
     assert.deepEqual((await restored.database.query('SELECT * FROM saas_action_receipts ORDER BY action_id')).rows, receipts);
     for (const table of ['saas_sessions', 'saas_parent_devices', 'saas_parent_challenges', 'saas_parent_grants']) assert.equal(await count(restored.database, table), 0);
@@ -166,7 +166,7 @@ test('version 4 parent-device backup restores its ledger to the current schema a
   assert.deepEqual(fs.readFileSync(source), original);
   const restored = await createStore({ databasePath: output, migrate: false });
   try {
-    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual((await restored.database.query('SELECT state FROM saas_families WHERE id=$1', [familyId])).rows[0].state, state);
     for (const table of ['saas_sessions', 'saas_parent_devices', 'saas_parent_grants', 'saas_parent_challenges', 'saas_award_photos', 'saas_award_photo_discards']) {
       assert.equal(await count(restored.database, table), 0, table + ' must start empty after restoring v4');
@@ -297,7 +297,7 @@ test('restore never removes an existing staging directory entry when exclusive c
 test('init creates private real SMTP settings and bootstrap provisions SQLite with the configured account', async t => {
   const f = await H.fixture(t), directory = path.join(path.dirname(f.databasePath), 'isolated-project');
   const project = path.resolve(__dirname, '..');
-  for (const file of ['tools/saas-local.cjs', 'saas/initial-account.cjs', 'saas/sqlite.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/migrations/001-initial.sql', 'saas/migrations/002-lifecycle.sql', 'saas/migrations/003-assistant-chat.sql', 'saas/migrations/004-parent-devices.sql', 'saas/migrations/005-award-photos.sql', 'saas/migrations/006-partner-game-settings.sql', 'saas/migrations/007-web-push.sql']) {
+  for (const file of ['tools/saas-local.cjs', 'saas/initial-account.cjs', 'saas/sqlite.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/migrations/001-initial.sql', 'saas/migrations/002-lifecycle.sql', 'saas/migrations/003-assistant-chat.sql', 'saas/migrations/004-parent-devices.sql', 'saas/migrations/005-award-photos.sql', 'saas/migrations/006-partner-game-settings.sql', 'saas/migrations/007-web-push.sql', 'saas/migrations/008-parent-device-scope.sql']) {
     fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
     fs.copyFileSync(path.join(project, file), path.join(directory, file));
   }
@@ -331,7 +331,7 @@ test('init creates private real SMTP settings and bootstrap provisions SQLite wi
   assert.equal(result.databasePath, path.join(directory, 'data', 'ttjf.sqlite'));
   const raw = new DatabaseSync(result.databasePath, { readOnly: true });
   try {
-    assert.deepEqual(raw.prepare('SELECT version FROM saas_schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(raw.prepare('SELECT version FROM saas_schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     const account = raw.prepare('SELECT email,verified_at FROM saas_users').get();
     assert.equal(account.email, '391504704@qq.com');
     assert.ok(account.verified_at);

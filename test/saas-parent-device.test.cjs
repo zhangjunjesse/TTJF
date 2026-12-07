@@ -9,9 +9,9 @@ const URL = '/api/parent/device';
 const state = async (f, user) => (await H.request(f.server, 'GET', '/api/state', undefined, user)).body;
 const setting = (f, user, body, server = f.server) => H.request(server, body === undefined ? 'GET' : 'POST', URL, body, user);
 async function enable(f, user, credential = H.PIN, server = f.server) {
-  const response = await setting(f, user, { enabled: true, credential }, server);
+  const response = await setting(f, user, { enabled: true, scopeVersion: 2, credential }, server);
   assert.equal(response.status, 200, response.body.code);
-  assert.deepEqual(response.body, { enabled: true, familyId: user.familyId, userId: user.userId });
+  assert.deepEqual(response.body, { enabled: true, scopeVersion: 2, familyId: user.familyId, userId: user.userId });
 }
 async function protectedAction(f, user, action, revision) {
   const grant = await H.grant(f, user, action, revision);
@@ -42,7 +42,7 @@ test('parent device defaults, credentials and API boundary preserve private fami
   assert.deepEqual(await state(f, owner), before, 'preference changes do not change the ledger, version or parent projection');
   const meta = await H.request(f.server, 'GET', '/api/meta', undefined, owner);
   assert.deepEqual(meta.body.parent, { configured: true, method: 'pin' });
-  assert.deepEqual((await setting(f, owner)).body, { enabled: true, familyId: owner.familyId, userId: owner.userId });
+  assert.deepEqual((await setting(f, owner)).body, { enabled: true, scopeVersion: 2, familyId: owner.familyId, userId: owner.userId });
   for (const options of [{ noCsrf: true }, { noOrigin: true }, { headers: { Origin: 'https://other.example.test' } }]) {
     const denied = await H.request(f.server, 'POST', URL, { enabled: false }, owner, options);
     assert.equal(denied.status, 403);
@@ -65,7 +65,7 @@ test('parent device defaults, credentials and API boundary preserve private fami
   assert.equal((await setting(f, owner, { enabled: false })).body.code, 'EMAIL_UNVERIFIED');
   await f.database.query('UPDATE saas_users SET verified_at=$2 WHERE id=$1', [owner.userId, new Date(f.clock.value)]);
   const stored = (await f.database.query('SELECT * FROM saas_parent_devices')).rows[0];
-  assert.deepEqual(Object.keys(stored).sort(), ['created_at', 'family_id', 'session_hash', 'user_id']);
+  assert.deepEqual(Object.keys(stored).sort(), ['created_at', 'family_id', 'scope_version', 'session_hash', 'user_id']);
   assert.equal(stored.session_hash, S.digest(owner.cookie.split('=')[1]));
   assert.ok(!JSON.stringify(stored).includes(H.PIN));
   assert.ok(!JSON.stringify(stored).includes(H.PASSWORD));
@@ -128,6 +128,53 @@ test('parent device whitelist preserves action validation, receipts, versions an
   const grant = await H.grant(f, owner, authorized, revision);
   assert.equal((await H.request(second, 'POST', '/api/action', { revision, action: authorized, grant }, owner)).status, 200);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE token_hash=$1', [S.digest(grant)])).rows[0].n, 0);
+});
+
+test('legacy parent device cannot manage gifts or reminders until explicitly upgraded and verified', async t => {
+  const f = await H.fixture(t), owner = await H.family(f, await H.register(f, 'device-upgrade@example.test'));
+  await H.setup(f, owner);
+  await protectedAction(f, owner, { id: 'make-gift', type: 'reward.save', reward: { id: 'gift', name: '积木', points: 2, category: 'daily' } }, 2);
+  await protectedAction(f, owner, { id: 'make-task', type: 'task.save', task: { id: 'task', title: '喝水', date: M.dateKey(new Date(f.clock.value), 'Asia/Shanghai') } }, 3);
+  // Reopen the pre-upgrade schema with the original login, ledger and device row intact.
+  await f.server.closeSaas();
+  await f.database.exec('ALTER TABLE saas_parent_devices DROP COLUMN scope_version; DELETE FROM saas_schema_migrations WHERE version=8;');
+  await f.database.query('INSERT INTO saas_parent_devices(session_hash,family_id,user_id,created_at) VALUES($1,$2,$3,$4)',
+    [S.digest(owner.cookie.split('=')[1]), owner.familyId, owner.userId, new Date(f.clock.value)]);
+  f.server = await f.start();
+  const submit = async action => H.request(f.server, 'POST', '/api/action', { revision: (await state(f, owner)).revision, action }, owner);
+  const edit = { id: 'edit-gift', type: 'reward.save', reward: { id: 'gift', points: 1 } };
+  const remove = { id: 'delete-task', type: 'task.delete', taskId: 'task' };
+  const before = await state(f, owner);
+  const attempts = [await submit(edit), await submit(remove)];
+  assert.deepEqual(attempts.map(r => r.status), [403, 403]);
+  assert.deepEqual(attempts.map(r => r.body.code), ['PARENT_REQUIRED', 'PARENT_REQUIRED']);
+  assert.deepEqual(await state(f, owner), before);
+  assert.equal((await setting(f, owner)).body.scopeVersion, 1);
+  assert.equal((await submit(H.credit('old-award', 10))).status, 200);
+  assert.equal((await submit({ id: 'old-redeem', type: 'reward.redeem', rewardId: 'gift', expectedPoints: 2 })).status, 200);
+  const request = await submit({ id: 'old-request', type: 'redemption.request', rewardId: 'gift' });
+  assert.equal((await submit({ id: 'old-approve', type: 'redemption.approve', requestId: request.body.state.requests[0].id, expectedPoints: 2 })).status, 200);
+  const ledger = await state(f, owner);
+  const composite = [
+    { ...H.credit('old-new-category'), newCategoryName: '新分类' },
+    { id: 'old-new-gift', type: 'reward.redeem', rewardName: '新礼品', quantity: 1, expectedPoints: 2 }
+  ];
+  const denied = [];
+  for (const action of composite) denied.push((await submit(action)).status);
+  assert.deepEqual(denied, [403, 403]);
+  assert.deepEqual(await state(f, owner), ledger);
+  assert.equal((await setting(f, owner, { enabled: true, credential: H.PIN })).body.scopeVersion, 1);
+  assert.equal((await setting(f, owner, { enabled: true, scopeVersion: 2, credential: '000000' })).body.code, 'VERIFICATION_FAILED');
+  assert.equal((await setting(f, owner, { enabled: true, scopeVersion: 3, credential: H.PIN })).body.code, 'VALIDATION_ERROR');
+  assert.equal((await submit(edit)).body.code, 'PARENT_REQUIRED');
+  await enable(f, owner);
+  assert.equal((await setting(f, owner)).body.scopeVersion, 2);
+  assert.equal((await submit(edit)).status, 200);
+  assert.equal((await submit(remove)).status, 200);
+  for (const action of composite) assert.equal((await submit(action)).status, 200);
+  assert.equal((await setting(f, owner, { enabled: false })).body.enabled, false);
+  assert.equal((await submit(H.credit('revoked-award'))).body.code, 'PARENT_REQUIRED');
+  assert.equal((await submit({ id: 'revoked-restore', type: 'task.restore', taskId: 'task' })).body.code, 'PARENT_REQUIRED');
 });
 
 test('daily gift, template, reminder and supply changes require a grant unless this login enabled the device', async t => {

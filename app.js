@@ -572,6 +572,7 @@
     request('GET', '/api/parent/device', null, function (status, result) {
       if (parentDevice !== device || sequence !== device.sequence) return;
       device.loading = false;
+      device.scopeVersion = result && result.scopeVersion;
       device.enabled = status === 200 && typeof result.enabled === 'boolean' ? result.enabled : null;
       if (device.enabled && ui.form && ui.form.kind === 'parentDevice') { ui.form = ui.stack.pop() || null; render(false); }
       else if (ui.form && ui.form.kind === 'parentConfig') {
@@ -585,13 +586,13 @@
   function saveParentDevice(enabled, credential) {
     if (!saas || !scopeReady() || parentDevice.busy || meta.parent.configured !== true) return;
     var device = parentDevice, f = ui.form, body = { enabled: enabled };
-    if (enabled) body.credential = credential;
+    if (enabled) { body.credential = credential; body.scopeVersion = 2; }
     device.sequence++; device.loading = false; device.busy = true; render(false);
     request('POST', '/api/parent/device', body, function (status, result) {
       if (parentDevice !== device) return;
       device.busy = false;
       if (status === 200 && typeof result.enabled === 'boolean') {
-        device.enabled = result.enabled;
+        device.enabled = result.enabled; device.scopeVersion = result.scopeVersion;
         if (ui.form === f && f.kind === 'parentDevice' && result.enabled) ui.form = ui.stack.pop() || null;
         render(false); toast(result.enabled ? '本机日常免验证已开启' : '本机日常验证已恢复');
       } else {
@@ -605,7 +606,7 @@
   }
   function isCategoryAction(type) { return type === 'pointCategory.save' || type === 'points.categorize'; }
   function canSkipParent(action) {
-    return saas && meta.parent.configured === true && parentDevice.enabled === true && M.allowsParentDevice(action.type);
+    return saas && meta.parent.configured === true && parentDevice.enabled === true && M.allowsParentDevice(action, parentDevice.scopeVersion);
   }
   function errorText(result) {
     var codes = { RATE_LIMITED: '操作频繁', CHALLENGE_EXPIRED: '验证已过期', VERIFICATION_FAILED: '验证未通过', PASSWORD_INVALID: '账号密码不正确', INVALID_CREDENTIALS: '验证未通过', PARENT_REQUIRED: '待家长验证', PARENT_SETUP_REQUIRED: '家长验证未设置', PARENT_ALREADY_CONFIGURED: '家长验证已设置', GRANT_EXPIRED: '验证已过期', GRANT_INVALID: '验证已失效', ACTION_ID_REUSED: '操作已提交', BODY_TOO_LARGE: '内容超出限制', SAVE_FAILED: '保存失败', INTERNAL_ERROR: '服务暂不可用', ASSISTANT_UNAVAILABLE: '指令服务不可用' };
@@ -777,7 +778,7 @@
     if (ui.auth.phase === 'loading') checkBeforeChallenge(ui.auth, false); else render(false);
   }
   function checkBeforeChallenge(auth, reviewed) {
-    if (!saas || meta.parent.configured !== true || !M.allowsParentDevice(auth.tx.action.type)) { issueChallenge(auth); return; }
+    if (!saas || meta.parent.configured !== true || !M.allowsParentDevice(auth.tx.action, 2)) { issueChallenge(auth); return; }
     auth.phase = 'loading'; auth.busy = true; render(false);
     loadParentDevice(function () {
       if (auth !== ui.auth) return;
@@ -1984,7 +1985,8 @@
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;
-    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' : '日常操作核对后即可保存';
+    var note = !configured ? '先设置家长验证' : busy ? '正在确认本机设置' : parentDevice.enabled == null ? '状态待确认，点此重试' :
+      parentDevice.enabled && parentDevice.scopeVersion === 1 ? '仅加分和兑换，关闭后可重新验证开启更多操作' : '日常操作核对后即可保存';
     var row = menuRow('parent-device-toggle', '本机日常免验证', note, 'lock', { checked: parentDevice.enabled === true, busy: busy, label: '本机日常免验证，' + note });
     return row.replace('<button ', '<button' + (busy || !configured ? ' disabled' : '') + ' ');
   }
@@ -2288,7 +2290,7 @@
     } else if (f.kind === 'parentDevice') {
       var pinCredential = meta.parent.method === 'pin';
       title = '开启本机日常免验证'; submit = '验证并开启';
-      body = '<p class="status-line">仅对当前登录和家庭生效。加分、兑换、修改积分分类、管理礼品、常用行为和提醒等日常操作，核对后即可保存。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
+      body = '<p class="status-line">仅对当前登录和家庭生效。加分、兑换、修改积分分类、管理礼品、常用行为、增删提醒和购买伙伴用品，核对后即可保存。</p>' + field(pinCredential ? '当前家长PIN' : '账号密码', 'credential', '', 'required maxlength="' + (pinCredential ? '12' : '128') + '" autocomplete="' + (pinCredential ? 'off' : 'current-password') + '"' + (pinCredential ? ' inputmode="numeric" minlength="6" pattern="[0-9]{6,12}"' : ''), 'password');
     } else if (f.kind === 'assistantReview') {
       title = d.title; submit = '确认办理'; body = assistantReviewBody(d.command);
     } else if (f.kind === 'voice') {
