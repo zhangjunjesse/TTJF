@@ -54,17 +54,27 @@ function taskFields(task) {
 function reminderEdit(args,state,options,normalize,now) {
   const selected=options.context?.form==='task' && options.context.targetId===args.id;
   if (!selected && priorTask(state,options)?.id!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
-  if (!options.draftStatus?.stale) return proposal(args,state,options,normalize,now);
+  const result=proposal(args,state,options,normalize,now);
+  if (!options.draftStatus?.stale || result.kind!=='action') return result;
 
-  // A selected ID identifies the task, but does not refresh an echoed draft.
-  const current=state.tasks.find(task=>!task.deleted && task.id===args.id);
-  if (!current) return clarify('目标已不存在，请从当前家庭重新选择。');
   const snapshots=rowsOf(options.draft).filter(row=>row?.action?.type==='task.save')
     .map(row=>row.action.payload.task).filter(task=>task.id===args.id);
-  if (Object.entries(args).some(([key,value])=>current[key]!==value && snapshots.some(task=>task[key]===value))) {
-    return clarify('这条日程已更新，旧草稿与当前记录不一致。请重新打开日程，核对后只说要修改的内容。');
+  if (!snapshots.length) return result;
+
+  const fields=Object.keys(args).filter(key=>key!=='id');
+  const conflict=()=>clarify('这条日程已更新，请重新打开核对，或只说要改的一个字段或新日期和时间。');
+  if (fields.length>1 && !fields.every(key=>key==='date' || key==='time')) return conflict();
+
+  const current=state.tasks.find(task=>task.id===args.id);
+  const proposed=result.action.payload.task;
+  for (const task of snapshots) {
+    // Older drafts may contain raw model input. Compare both edits as task.save would store them.
+    const previous=normalize({type:'task.save',payload:{task}},state,now);
+    if (previous.kind!=='action') return conflict();
+    const old=previous.action.payload.task;
+    if (editableFields.some(key=>current[key]!==proposed[key] && old[key]===proposed[key])) return conflict();
   }
-  return proposal({...taskFields(current),...args},state,options,normalize,now);
+  return result;
 }
 function choicesFor(rows,args) {
   const options=rows.slice(0,8).map((task,i)=>{
@@ -85,7 +95,7 @@ function proposal(task,state,options,normalize,now) {
   if (result.kind==='action') {
     result.calendarProposal=true;
     const original=state.tasks.find(t=>t.id===task.id);
-    const actual={...original,...task};
+    const actual=result.action.payload.task;
     const change=original && (original.date!==actual.date || original.time!==actual.time);
     const description=change ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
     result.summary=description+'。'+(actual.time
@@ -150,4 +160,4 @@ function calendarChange(args,state,now,options,normalize) {
   return proposal(updated,state,options,normalize,now);
 }
 
-module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={taskFields,calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
