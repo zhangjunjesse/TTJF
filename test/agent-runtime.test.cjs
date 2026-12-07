@@ -236,6 +236,9 @@ test('an uncertain gift name can be checked without reading a directory or chang
   const {service,requests}=replay([plan],[inspect],[quote]);
   const result=await service.chat('够两个足球就换，不够报差额',state,now);
   assert.equal(result.data.rows[0].gap,6);
+  const lookup=JSON.parse(requests[1].messages.find(m=>m.role==='user').content);
+  assert.equal(lookup.instruction,'够两个足球就换，不够报差额');
+  assert.equal(lookup.context,undefined);
   const found=JSON.parse(requests[2].messages.at(-1).content);
   assert.deepEqual(found,{name:'足球',matches:1,currency:'积分',order:{purpose:'direct',calendar:false,next:'quote'}});
   assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_OTHER/);
