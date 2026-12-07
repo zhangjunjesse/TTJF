@@ -78,9 +78,12 @@ function matchingTasks(tasks,args) {
   return tasks.filter(t=>!t.deleted && (!args.title || t.title.includes(args.title)) &&
     (!args.sourceDate || t.date===args.sourceDate) && (args.sourceTime===undefined || t.time===args.sourceTime));
 }
-function calendarChoices(tasks,messages) {
+function pendingChoice(messages) {
   const previous=messages?.findLast(message=>message.role==='assistant')?.result;
-  const choice=rowsOf(previous).findLast(row=>row?.kind==='clarify' && row.calendarChange && row.choiceIds);
+  return rowsOf(previous).findLast(row=>row?.kind==='clarify' && row.calendarChange && Array.isArray(row.choiceIds));
+}
+function calendarChoices(tasks,messages) {
+  const choice=pendingChoice(messages);
   if (!choice) return;
   const current=matchingTasks(tasks,choice.calendarChange).slice(0,8).map(summary);
   const unchanged=choice.choiceIds.length===current.length && current.every((task,i)=>
@@ -124,4 +127,4 @@ function calendarChange(args,state,now,options,normalize) {
   return proposal(updated,state,options,normalize,now);
 }
 
-module.exports={calendarRead,calendarChange,calendarChoices,changeError,proposal,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};

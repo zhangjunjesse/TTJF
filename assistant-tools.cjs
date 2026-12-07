@@ -391,6 +391,10 @@ function executeTool(name,args,state,now,options={}) {
   if (name==='ask_clarification') {
     return args.question.trim()?clarify(args.question):clarify('请补充要处理的事项或明确目标。');
   }
+  const editingId=name==='draft_reminder'?args.id:name==='draft_reminder_status'?args.taskId:undefined;
+  if(editingId && Calendar.pendingChoice(options.messages)?.choiceIds.includes(editingId)) {
+    return clarify('上次的日程还在核对中。请重新确认要对哪条日程做什么。');
+  }
   if (name==='draft_calendar_change' || name==='draft_reminder') {
     if (name==='draft_calendar_change') return Calendar.calendarChange(args,state,now,options,normalizeAction);
     if (args.id) {
