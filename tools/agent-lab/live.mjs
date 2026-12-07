@@ -8,6 +8,7 @@ import Q from '../../test/saas-browser.cjs';
 const [variant,scenario,file]=process.argv.slice(2);
 const advice='最近一周孩子哪方面做得最好？用我家记录解释一下，给一个下周能试的具体建议。';
 const prompts={
+  'short-composite':'积分够才帮我申请两个足球，申请不了就不用提醒。能申请的话明天下午三点提醒我去拿。',
   composite:'我想兑换两个足球，够的话帮我申请，同时提醒我明天下午三点去拿。',
   encourage:'最近七天学习和运动两个分类分别拿了几分？再帮我写一句可以直接对孩子说的鼓励话。',
   advice,reverse:advice,empty:advice,
@@ -46,7 +47,7 @@ await Q.execute(async()=>{
   const awards=scenario==='empty'?[]:analysis?[
     {name:'阅读',points:reversed?2:14,categoryId:'study'},
     {name:'跳绳',points:reversed?17:9,categoryId:'exercise'}]:undefined;
-  const {page,ledger,date}=await setup(assistantService,scenario==='short'?10:23,awards);
+  const {page,ledger,date}=await setup(assistantService,['short','short-composite'].includes(scenario)?10:23,awards);
   const before=await ledger();
   await Q.B.fill(page,'#assistant-chat-input',instruction);
   await Q.check('Live '+variant+' '+scenario,async()=>{
@@ -93,6 +94,14 @@ await Q.execute(async()=>{
         assert.doesNotMatch(words,/妈妈\s*[\/／]\s*爸爸|爸爸\s*[\/／]\s*妈妈|这两周|过去两周/);
       }
       await page.waitForFunction(s=>document.querySelector('.assistant-message:not(.assistant-message-user)')?.innerText.includes(s),{timeout:4000},words.slice(0,6));
+    }else if(scenario==='short-composite'){
+      assert.equal(draft,undefined);
+      assert.equal(actions.length,0);
+      const shortage=rows.find(s=>s.data?.rows?.some(item=>item.id==='ball'&&item.totalPoints===16&&item.gap===6));
+      assert.ok(shortage);
+      evidence.words=shortage.answer;
+      assert.match(shortage.answer,/提醒.*未创建/);
+      await page.waitForFunction(()=>document.querySelector('.assistant-message:not(.assistant-message-user)')?.innerText.includes('未创建'),{timeout:4000});
     }else if(scenario==='composite'){
       assert.ok(draft);assert.equal(actions.length,2);
       const request=actions.find(s=>s.action.type==='redemption.request');

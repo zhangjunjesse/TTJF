@@ -196,3 +196,56 @@ test('a different configured model cannot send a request',async()=>{
   await assert.rejects(service.chat('查余额',M.createSeed(now),now),/ASSISTANT_UNAVAILABLE/);
   assert.equal(calls,0);
 });
+
+function giftFamily(credit) {
+  const state=records(credit,0);
+  state.settings.preferredReward='ball';
+  state.rewards=[{id:'ball',name:'足球',points:8,enabled:true,category:'daily',icon:'pencil'}];
+  return M.apply(state,{id:'swim',type:'task.save',task:{title:'游泳',date:'2026-12-05',time:'09:00'}},now,'Asia/Shanghai');
+}
+
+const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
+const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
+const applyGift=['prepare_request',{}];
+test('a declared reminder must be accounted for even when the model quotes first',async()=>{
+  const quote=['quote',{...football[1],withReminder:true}];
+  const chat=(credit,...final)=>replay([load('gifts','calendar')],[quote],final).service
+    .chat('够分才申请两个足球并提醒我取',giftFamily(credit),now);
+  const shortage=await chat(10);
+  assert.match(shortage.answer,/还差 6 分.*提醒.*未创建/);
+  await assert.rejects(chat(23,applyGift),/ASSISTANT_UNAVAILABLE/);
+  const ready=await chat(23,applyGift,pickup);
+  assert.deepEqual(ready.steps.map(s=>s.action.type),['redemption.request','task.save']);
+  const plain=await replay([load('gifts')],[football]).service.chat('申请两个足球',giftFamily(10),now);
+  assert.doesNotMatch(plain.answer,/提醒/);
+});
+
+for(const stage of ['quote','prepare']) {
+  test(stage+' cannot bundle a calendar deletion or overwrite with a gift',async()=>{
+    const state=giftFamily(23),before=structuredClone(state);
+    for(const change of [
+      ['draft_calendar_change',{operation:'cancel',title:'游泳',sourceDate:'2026-12-05'}],
+      ['draft_reminder',{...pickup[1],id:'task-swim'}]
+    ]) {
+      const steps=stage==='quote'?[[football,change],[applyGift]]:[[football],[applyGift,change]];
+      const {service}=replay([load('gifts','calendar')],...steps);
+      await assert.rejects(service.chat('申请两个足球，明天三点提醒我去拿',state,now,
+        {context:{form:'task',targetId:'task-swim'}}),/ASSISTANT_UNAVAILABLE/);
+      assert.deepEqual(state,before);
+    }
+  });
+}
+
+test('a withheld reminder is visible alongside the shortage, price conflict or follow-up question',async()=>{
+  for(const [credit,quote,expected] of [[10,football,/还差 6 分/],[23,['quote',{...football[1],unitPoints:5}],/单价/],
+    [23,football,/请核对/]]) {
+    const state=giftFamily(credit),before=structuredClone(state);
+    const {service}=replay([load('gifts','calendar')],[pickup,quote],[['ask_clarification',{question:'请核对取件地点。'}]]);
+    const result=await service.chat('够换才申请两个足球并提醒我去拿',state,now);
+    assert.ok(['answer','clarify'].includes(result.kind));
+    const message=result.answer??result.question;
+    assert.match(message,expected);
+    assert.match(message,/提醒.*未创建/);
+    assert.deepEqual(state,before);
+  }
+});
