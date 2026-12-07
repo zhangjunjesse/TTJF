@@ -47,6 +47,25 @@ function priorTask(state,options) {
   if (entry.status==='committed') return state.tasks.find(t=>!t.deleted && t.id===entry.savedTaskId) || null;
   return rowsOf(options.draft)[entry.index]?.action?.payload?.task || null;
 }
+const editableFields=['id','type','title','date','time','note','remindDays'];
+function taskFields(task) {
+  return Object.fromEntries(editableFields.filter(key=>task[key]!==undefined).map(key=>[key,task[key]]));
+}
+function reminderEdit(args,state,options,normalize,now) {
+  const selected=options.context?.form==='task' && options.context.targetId===args.id;
+  if (!selected && priorTask(state,options)?.id!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
+  if (!options.draftStatus?.stale) return proposal(args,state,options,normalize,now);
+
+  // A selected ID identifies the task, but does not refresh an echoed draft.
+  const current=state.tasks.find(task=>!task.deleted && task.id===args.id);
+  if (!current) return clarify('目标已不存在，请从当前家庭重新选择。');
+  const snapshots=rowsOf(options.draft).filter(row=>row?.action?.type==='task.save')
+    .map(row=>row.action.payload.task).filter(task=>task.id===args.id);
+  if (Object.entries(args).some(([key,value])=>current[key]!==value && snapshots.some(task=>task[key]===value))) {
+    return clarify('这条日程已更新，旧草稿与当前记录不一致。请重新打开日程，核对后只说要修改的内容。');
+  }
+  return proposal({...taskFields(current),...args},state,options,normalize,now);
+}
 function choicesFor(rows,args) {
   const options=rows.slice(0,8).map((task,i)=>{
     const label=(i+1)+' · '+details(task);
@@ -126,9 +145,9 @@ function calendarChange(args,state,now,options,normalize) {
   const task=matches[0];
   if (args.operation==='cancel') return task.id?normalize({type:'task.delete',payload:{taskId:task.id}},state,now):clarify('这条日程仍是草稿，可以取消草稿。');
   if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
-  const updated={...Object.fromEntries(['id','type','title','date','time','note','remindDays'].filter(k=>task[k]!==undefined).map(k=>[k,task[k]])),
+  const updated={...taskFields(task),
     ...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};
   return proposal(updated,state,options,normalize,now);
 }
 
-module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};

@@ -67,10 +67,34 @@ Q.execute(async () => {
     await click('task-edit', taskId);
     assert.equal(await page.$eval('[name="time"]', e => e.value), '16:00');
   });
+  await Q.check('An old editor cannot overwrite a newer note even after repeated save attempts', async () => {
+    const {revision} = (await env.request('/api/state', { headers: apiHeaders })).body;
+    const action = {id:'update-note', type:'task.save', task:{id:taskId, note:'带新笔记本'}};
+    const post = (route,body) => env.request(route,{method:'POST',headers:apiHeaders,body});
+    const challenge = await post('/api/parent/challenge',{revision,action});
+    const verified = await post('/api/parent/verify',{challengeId:challenge.body.challengeId,answer:Q.PIN});
+    const changed = await post('/api/action',{revision,action,grant:verified.body.grant});
+    assert.equal(changed.status,200);
+    await page.waitForFunction(rev => window.FamilyDemo.getUI().revision === rev, {}, changed.body.revision);
+    await Q.B.fillForm(page,{time:'17:00'});
+    await Q.click(page,Q.save);
+    await Q.click(page,Q.save);
+    assert.equal(await page.$('#parent-form'),null);
+    assert.match(await page.$eval('#form-error',el=>el.textContent),/重新打开/);
+    await Q.B.closeSheet(page);
+    await click('task-edit',taskId);
+    assert.equal(await page.$eval('[name="note"]',el=>el.value),'带新笔记本');
+    await Q.B.fillForm(page,{time:'17:00'});
+    await Q.click(page,Q.save);
+    await verify();
+    const [saved] = await persisted();
+    assert.deepEqual([saved.note,saved.time],['带新笔记本','17:00']);
+    await click('task-edit',taskId);
+  });
   await Q.check('Backing out of cancellation retains the reminder, then confirming removes it', async () => {
     await click('task-delete', taskId);
     await page.waitForSelector('#parent-form [name="answer"]');
-    assert.match(await page.$eval('.authorization-summary', el => el.textContent), /家长会.*2027-02-12 16:00/);
+    assert.match(await page.$eval('.authorization-summary', el => el.textContent), /家长会.*2027-02-12 17:00/);
     await Q.shot(page, 'calendar-cancel-review');
     await click('parent-cancel');
     await Q.B.closeSheet(page);

@@ -642,6 +642,10 @@
   function showError(message) { var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error'); if (el) { el.textContent = message; el.hidden = false; } else toast(message); }
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
   function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
+  function staleTaskEditor() {
+    return ui.form && ui.form.kind === 'task' && ui.form.data.id && ui.form.openedRevision !== revision;
+  }
+  var reopenTask = '家庭记录已更新，请关闭并重新打开这条日程后再修改。';
   function conflict(tx, result) {
     if (submittedAwards[tx.action.id] && result.state) {
       setSnapshot(result); if (reconcileSubmittedAward(submittedAwards[tx.action.id])) return;
@@ -656,6 +660,7 @@
     clearParentSecrets(tx);
     tx.grant = null; tx.uncertain = false; tx.revision = revision; retryTx = tx.action.type === 'parent.configure' ? null : tx;
     ui.auth = null;
+    if (staleTaskEditor()) { retryTx = null; render(false); showError(reopenTask); return; }
     if (ui.form) ui.form.openedRevision = revision;
     render(false);
     showError(tx.action.type === 'pet.care' ? '资源已更新' : '记录已更新 · 待确认');
@@ -739,6 +744,7 @@
     if (binding && (binding.type !== action.type || binding.familyDay !== today() || binding.sourceRevision !== revision)) {
       showError('助手草稿已变化，请打开助手重新核对'); return;
     }
+    if (staleTaskEditor()) { showError(reopenTask); return; }
     if (ui.form && ui.form.openedRevision !== revision) {
       ui.form.openedRevision = revision; render(false); showError('记录已更新 · 待确认'); return;
     }
@@ -1447,6 +1453,7 @@
       return (ui.form.data[field] || '') === (editor.data[field] || '');
     });
     if (sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview') {
+      if (staleTaskEditor()) { toast(reopenTask); return false; }
       // A partially filled form can contain a reason or time the parent didn't ask to replace.
       applyAssistantFields(ui.form, editor.patch);
       ui.form.openedRevision = revision;

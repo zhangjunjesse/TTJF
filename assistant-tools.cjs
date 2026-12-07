@@ -397,10 +397,7 @@ function executeTool(name,args,state,now,options={}) {
   }
   if (name==='draft_calendar_change' || name==='draft_reminder') {
     if (name==='draft_calendar_change') return Calendar.calendarChange(args,state,now,options,normalizeAction);
-    if (args.id) {
-      const prior=Calendar.priorTask(state,options);
-      if (prior?.id!==args.id && options.context?.targetId!==args.id) return clarify('请指定原事项的日期和名称，再准备修改。');
-    }
+    if (args.id) return Calendar.reminderEdit(args,state,options,normalizeAction,now);
     return Calendar.proposal(args,state,options,normalizeAction,now);
   }
   const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};

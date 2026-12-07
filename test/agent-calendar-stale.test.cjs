@@ -6,7 +6,7 @@ const {randomUUID}=require('node:crypto');
 const H=require('../saas/testing.cjs');
 const {createAssistantService}=require('./assistant-fixture.cjs');
 
-test('a stale calendar draft cannot overwrite a second parent’s schedule or note',async t=>{
+async function concurrentCalendar(t) {
   let call;
   const assistantService=createAssistantService({chatEnabled:true,apiKey:'fixture',fetch:async()=>{
     const [name,args]=call;
@@ -26,10 +26,10 @@ test('a stale calendar draft cannot overwrite a second parent’s schedule or no
   }
   const read=async()=>(await H.request(f.server,'POST','/api/assistant/chat/read',{},owner)).body;
   const {generation}=await read();
-  async function ask(text,args,name='draft_calendar_change') {
+  async function ask(text,args,name='draft_calendar_change',context={form:'assistant',view:'points'}) {
     call=[name,args];
     const response=await H.request(f.server,'POST','/api/assistant/chat/turn',
-      {generation,text,turnId:randomUUID(),context:{form:'assistant',view:'points'}},owner);
+      {generation,text,turnId:randomUUID(),context},owner);
     assert.equal(response.status,200,response.body.code);
     assert.equal(response.body.messages.at(-1).result.source,'model');
     return response.body;
@@ -44,6 +44,11 @@ test('a stale calendar draft cannot overwrite a second parent’s schedule or no
   await save({...original,id,time:'15:00',note:'带新泳衣'});
   const before=await ledger();
   assert.equal((await read()).draft.stale,true);
+  return {f,owner,original,id,move,pending,ask,ledger,before};
+}
+
+test('a stale calendar draft cannot overwrite a second parent’s schedule or note',async t=>{
+  const {original,id,move,pending,ask,ledger,before}=await concurrentCalendar(t);
   for(const [text,args,name] of [
     ['再改到周四',{...move,date:'2026-11-19'}],
     ['刚才的游泳改到周四',{...move,title:'游泳',date:'2026-11-19'}],
@@ -60,4 +65,39 @@ test('a stale calendar draft cannot overwrite a second parent’s schedule or no
   const task=fresh.draft.result.action.payload.task;
   assert.deepEqual([task.id,task.time,task.note],[id,'15:00','带新泳衣']);
   assert.deepEqual(await ledger(),before);
+});
+
+test('an open task form cannot promote stale fields into a newly confirmed reminder',async t=>{
+  const {f,owner,id,pending,ask,ledger,before}=await concurrentCalendar(t);
+  const context={view:'reminders',form:'task',targetId:id};
+  const args={id,time:'11:00',note:'带泳镜'};
+  const conflict=await ask('把这条游泳改到上午十一点',args,'draft_reminder',context);
+  assert.equal(conflict.messages.at(-1).result.kind,'clarify');
+  assert.equal(conflict.draft.turnId,pending.draft.turnId);
+  assert.equal(conflict.draft.stale,true);
+  assert.deepEqual(await ledger(),before);
+  const {draft}=await ask('只改时间到十一点',{id,time:'11:00'},'draft_reminder',context);
+  assert.deepEqual(await ledger(),before);
+  const task=draft.result.action.payload.task;
+  const action={id:draft.actions[0].actionId,type:'task.save',task};
+  const body={action,revision:draft.sourceRevision,assistantDraft:{generation:draft.generation,turnId:draft.turnId}};
+  const challenge=await H.request(f.server,'POST','/api/parent/challenge',body,owner);
+  assert.equal(challenge.status,200,challenge.body.code);
+  const [a,b]=challenge.body.question.match(/\d+/g);
+  const checked=await H.request(f.server,'POST','/api/parent/verify',
+    {challengeId:challenge.body.challengeId,answer:String(+a + +b)},owner);
+  assert.equal(checked.status,200,checked.body.code);
+  const saved=await H.request(f.server,'POST','/api/action',{...body,grant:checked.body.grant},owner);
+  assert.equal(saved.status,200,saved.body.code);
+  const actual=(await ledger()).state.tasks.find(row=>row.id===id);
+  assert.deepEqual([actual.note,actual.date,actual.time],['带新泳衣','2026-11-17','11:00']);
+});
+
+test('a fresh edit from the selected task can supply a new note after another parent’s change',async t=>{
+  const {id,ask,ledger,before}=await concurrentCalendar(t);
+  const context={view:'reminders',form:'task',targetId:id};
+  const {draft}=await ask('备注换成带浴巾',{id,note:'带浴巾'},'draft_reminder',context);
+  assert.deepEqual(await ledger(),before);
+  const task=draft.result.action.payload.task;
+  assert.deepEqual([task.id,task.note,task.time],[id,'带浴巾','15:00']);
 });
