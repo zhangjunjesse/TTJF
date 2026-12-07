@@ -20,6 +20,10 @@ function family() {
 }
 
 async function chat(state,messages,text,...calls) {
+  return chatInContext(state,messages,text,{},...calls);
+}
+
+async function chatInContext(state,messages,text,context,...calls) {
   const steps=[['load_skill',{skills:['calendar']}],...calls];
   const service=createAssistantService({chatEnabled:true,apiKey:'fixture',baseUrl:'https://fixture.test/v1',
     fetch:async(_url,init)=>{
@@ -29,7 +33,7 @@ async function chat(state,messages,text,...calls) {
         choices:[{index:0,finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[call]}}]});
     }});
   const before=structuredClone(state);
-  const result=await service.chat(text,state,now,{messages});
+  const result=await service.chat(text,state,now,{messages,context});
   assert.equal(result.source,'model');
   assert.deepEqual(state,before);
   return result;
@@ -74,6 +78,23 @@ test('a removed alternative invalidates the original choice even if one match re
   const result=await chat(changed,messages,'第一场',['draft_calendar_change',{...source,operation:'cancel'}]);
   assert.equal(result.kind,'clarify');
   assert.equal(result.action,undefined);
+});
+
+test('a selected task cannot bypass pending calendar choices through an edit or a status tool',async()=>{
+  const state=family();
+  const messages=await choose(state,{operation:'cancel'});
+  const context={form:'task',targetId:taskId};
+  for(const call of [
+    ['draft_reminder',{id:taskId,title:'游泳',date,time:'16:00'}],
+    ['draft_reminder_status',{taskId,operation:'done'}]
+  ]) {
+    const result=await chatInContext(state,messages,'下午那场改一下',context,call);
+    assert.equal(result.kind,'clarify');
+    assert.equal(result.action,undefined);
+  }
+  const other=await chatInContext(state,messages,'另外记一个买菜',context,['draft_reminder',{date,title:'买菜'}]);
+  assert.equal(other.action.type,'task.save');
+  assert.equal(other.action.payload.task.id,undefined);
 });
 
 test('a valid selection prepares only the selected move for parent confirmation',async()=>{
