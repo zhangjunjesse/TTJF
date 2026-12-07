@@ -67,15 +67,27 @@ Q.execute(async () => {
     await click('task-edit', taskId);
     assert.equal(await page.$eval('[name="time"]', e => e.value), '16:00');
   });
-  await Q.check('An old editor cannot overwrite a newer note even after repeated save attempts', async () => {
+  async function concurrentWrite(action) {
     const {revision} = (await env.request('/api/state', { headers: apiHeaders })).body;
-    const action = {id:'update-note', type:'task.save', task:{id:taskId, note:'带新笔记本'}};
     const post = (route,body) => env.request(route,{method:'POST',headers:apiHeaders,body});
     const challenge = await post('/api/parent/challenge',{revision,action});
     const verified = await post('/api/parent/verify',{challengeId:challenge.body.challengeId,answer:Q.PIN});
     const changed = await post('/api/action',{revision,action,grant:verified.body.grant});
     assert.equal(changed.status,200);
     await page.waitForFunction(rev => window.FamilyDemo.getUI().revision === rev, {}, changed.body.revision);
+  }
+  await Q.check('An unrelated award does not force the parent to abandon a calendar edit', async () => {
+    await Q.B.fillForm(page,{time:'16:30'});
+    await concurrentWrite({id:'other-award',type:'points.add',name:'阅读',points:1});
+    await Q.click(page,Q.save);
+    await Q.click(page,Q.save);
+    assert.ok(await page.$('#parent-form'));
+    await verify();
+    assert.equal((await persisted())[0].time,'16:30');
+    await click('task-edit',taskId);
+  });
+  await Q.check('An old editor cannot overwrite a newer note even after repeated save attempts', async () => {
+    await concurrentWrite({id:'update-note', type:'task.save', task:{id:taskId, note:'带新笔记本'}});
     await Q.B.fillForm(page,{time:'17:00'});
     await Q.click(page,Q.save);
     await Q.click(page,Q.save);

@@ -214,7 +214,7 @@
     Object.keys(value).forEach(function (key) { if (!/^(password|currentPassword|confirmPassword|credential|pin|confirmPin|setupPin|setupConfirm|answer|grant|challenge|challengeId|autoPin|tx|action|actionId|signature|token|csrfToken)$/i.test(key)) out[key] = ordinary(value[key]); });
     return out;
   }
-  function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), reminderDraftKey: f.reminderDraftKey, openedRevision: f.openedRevision, ledgerAward: !!f.ledgerAward, homeAwardKey: f.homeAwardKey, awardSearch: f.awardSearch, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
+  function savedForm(f) { return f ? { kind: f.kind, data: ordinary(f.data), assistantDraft: f.assistantDraft && clone(f.assistantDraft), reminderDraftKey: f.reminderDraftKey, openedRevision: f.openedRevision, originalTask: f.originalTask, ledgerAward: !!f.ledgerAward, homeAwardKey: f.homeAwardKey, awardSearch: f.awardSearch, aiOpen: !!f.aiOpen, pickerState: ordinary(f.pickerState || null), focusKey: ordinary(f.focusKey || null), weekView: ordinary(f.weekView || null), scrollTop: f.scrollTop || 0 } : null; }
   function copyAwardAction(action) {
     var saved = {};
     ['id', 'type', 'itemId', 'name', 'points', 'reason', 'categoryId', 'newCategoryName', 'at', 'saveAsTemplate', 'photoIds'].forEach(function (key) {
@@ -643,7 +643,12 @@
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
   function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
   function staleTaskEditor() {
-    return ui.form && ui.form.kind === 'task' && ui.form.data.id && ui.form.openedRevision !== revision;
+    var form = ui.form;
+    if (!form || form.kind !== 'task' || !form.data.id) return false;
+    var current = find(state.tasks, form.data.id), original = form.originalTask;
+    return !current || !original || current.deleted || Object.keys(original).some(function (key) {
+      return original[key] !== current[key];
+    });
   }
   var reopenTask = '家庭记录已更新，请关闭并重新打开这条日程后再修改。';
   function conflict(tx, result) {
@@ -1029,6 +1034,10 @@
     if (replace) discardAwardPhotos(ui.form);
     if (ui.form && !replace) ui.stack.push(ui.form);
     var f = { kind: kind, data: clone(data || {}), openedRevision: revision };
+    if (kind === 'task' && f.data.id) {
+      var task = find(state.tasks, f.data.id);
+      if (task) f.originalTask = clone(task);
+    }
     if (kind === 'points') f.ledgerAward = ui.view === 'points' && ui.homeMode === 'points';
     if (kind === 'parentConfig') f.parentConfigured = meta.parent.configured;
     if (kind === 'task' && !f.data.id && restore) {
