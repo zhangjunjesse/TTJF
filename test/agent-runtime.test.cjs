@@ -216,6 +216,21 @@ const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
 const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+test('a gift with a new reminder never needs existing calendar details or instructions to edit them',async()=>{
+  const {service,requests}=replay([orderPlan],[['ask_clarification',{question:'要申请几件？'}]]);
+  const result=await service.chat('申请足球，顺便提醒我取',giftFamily(23),now,
+    {context:{form:'task',targetId:'task-swim'}});
+  assert.equal(result.kind,'clarify');
+  assert.match(result.question,/提醒.*未创建/);
+  const observation=JSON.parse(requests[1].messages.at(-1).content);
+  const calendar=observation.find(s=>s.skill==='calendar');
+  assert.doesNotMatch(JSON.stringify(calendar),/游泳|task-swim|read_tasks|draft_calendar_change/);
+});
+test('a calendar companion is accounted for even when an ineligible quote stops the plan',async()=>{
+  const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible'}];
+  const result=await replay([plan],[football]).service.chat('申请两个足球并提醒',giftFamily(10),now);
+  assert.match(result.answer,/还差 6 分.*提醒.*未创建/);
+});
 test('a calendar companion can be specified at quote or confirmation without letting the gift finish alone',async()=>{
   const plan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible'}];
   for(const quote of [football,['quote',{...football[1],withReminder:true}]]) {
