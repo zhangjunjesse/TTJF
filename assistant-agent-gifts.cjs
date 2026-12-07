@@ -136,14 +136,10 @@ function createGifts({state,now,options={}}) {
       return result(card);
     }
     const reward=state.rewards.find(row=>row.id===request.rewardId);
-    if (!reward || reward.name!==request.name) return clarify('礼品已变化，请重新核对申请。');
+    if (!M.sameRequestedGift(request,reward)) return clarify('礼品已变化，请取消原申请或重新申请。');
     const total=reward.points*quantity;
     if (!Number.isSafeInteger(total)) return clarify('请核对礼品数量和分值。');
-    function approval() {
-      const card=run('draft_redemption_approval',{requestId});
-      if (card.kind==='action') card.summary=label+'，申请时共 '+original+' 分，本次批准将扣 '+total+' 分。尚未扣分。';
-      return card;
-    }
+    const approval=()=>run('draft_redemption_approval',{requestId});
     return explicitId?result(approval()):checked('prepare_approval',{name:request.name,quantity,original,total,status:request.status},approval);
   }
   // Legacy calls can share a batch with independent operations. Never arm the

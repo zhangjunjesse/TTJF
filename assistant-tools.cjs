@@ -355,6 +355,10 @@ function normalizeAction(action,state,now,options) {
     summary=name+' × '+(p.quantity || 1)+' · 共扣 '+p.expectedPoints+' 分';
   }
   else if (p.rewardId) summary=entity(state.rewards,p.rewardId).name+(p.quantity>1?' × '+p.quantity:'')+' · '+entity(state.rewards,p.rewardId).points*(p.quantity || 1)+' 分，尚未扣分';
+  else if (type==='redemption.approve') {
+    const request=entity(state.requests,p.requestId);
+    summary=request.name+' × '+(request.quantity || 1)+'，申请时共 '+request.points+' 分，本次批准将扣 '+p.expectedPoints+' 分。尚未扣分。';
+  }
   else if (p.requestId) summary=entity(state.requests,p.requestId).name+' · 需在确认界面办理';
   else if (p.taskId) { const row=entity(state.tasks,p.taskId); summary=row.date+' '+(row.time || '全天')+' · '+row.title; }
   else if (p.itemId) summary=entity(state.pointItems,p.itemId).name+' · 历史积分保留';

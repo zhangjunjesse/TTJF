@@ -1706,7 +1706,7 @@
   }
   function pendingGiftRequestId(rewardId) {
     var request = activeRequest();
-    return request && request.rewardId === rewardId ? request.id : '';
+    return M.sameRequestedGift(request, find(state.rewards, rewardId)) ? request.id : '';
   }
   function giftRedeemButton(reward, requestId, label, className, disabled, price) {
     return '<button type="button" data-action="gift-redeem-now" data-id="' + esc(reward.id) + '" data-points="' + price + '" data-request-id="' + esc(requestId || '') +
@@ -1767,7 +1767,8 @@
     var rewards = state.rewards.filter(function (r) { return r.enabled && (ui.filter === 'all' || ui.filter === r.category); });
     var ready = [], later = [];
     rewards.forEach(function (r) {
-      var quantity = req && req.rewardId === r.id ? req.quantity || 1 : 1, price = r.points * quantity;
+      var matching = M.sameRequestedGift(req, r);
+      var quantity = matching ? req.quantity || 1 : 1, price = r.points * quantity;
       var permission = M.availability(state, r.id, now, zone, quantity), rule = ledger ? giftAvailability(permission, r, balance) : availabilityLabel(permission);
       var redeemed = ui.form.recentGift && ui.form.recentGift.id === r.id, justRedeemed = redeemed && ui.form.recentGift.justRedeemed;
       var hasButton = permission.allowed || justRedeemed;
@@ -1777,7 +1778,7 @@
       var info = '<span class="reward-info"><strong>' + esc(r.name) + '</strong>' + (ledger ? (permission.allowed ? '' : hint) : (hasButton ? '' : cost) + hint) + '</span>';
       var card = button('redeem', symbol + info + (ledger && !hasButton ? cost : '') + icon('chevron'), 'reward-card', r.id, '查看' + r.name + '详情，' + r.points + ' 分，' + rule);
       if (hasButton) {
-        var quick = giftRedeemButton(r, req && req.rewardId === r.id ? req.id : '', justRedeemed ? '已兑换' : (quantity > 1 ? '兑 ' + quantity + ' 件 · ' : redeemed ? '再兑 · ' : '兑 · ') + price + ' 分', 'gift-quick-redeem', justRedeemed || pending, price);
+        var quick = giftRedeemButton(r, matching ? req.id : '', justRedeemed ? '已兑换' : (quantity > 1 ? '兑 ' + quantity + ' 件 · ' : redeemed ? '再兑 · ' : '兑 · ') + price + ' 分', 'gift-quick-redeem', justRedeemed || pending, price);
         card = '<div class="gift-choice-row">' + card + quick + '</div>';
       }
       if (ledger && !permission.allowed && !justRedeemed) later.push(card); else ready.push(card);
@@ -1815,10 +1816,18 @@
     if (pending || ui.careBusy || ui.petReaction === 'celebrate' || ui.petReaction === 'unlock') { var scene = document.querySelector('.companion-scene'); if (scene) { scene.classList.add('pet-touched'); setTimeout(function () { if (scopeCurrent(scope)) scene.classList.remove('pet-touched'); }, 450); } return; }
     reactPet('pet');
   }
+  function giftPriceChange(req, price) {
+    return req && req.points !== price ? '申请时共 ' + req.points + ' 分，本次将扣 ' + price + ' 分' : '';
+  }
   function requestStrip(req, ledger) {
-    var reward = find(state.rewards, req.rewardId), price = reward ? reward.points * (req.quantity || 1) : req.points;
-    if (ledger) return '<div class="request-strip" data-request-id="' + esc(req.id) + '"><div class="request-copy"><span class="status-label">等家长确认</span><strong>' + esc(reward ? reward.name : req.name) + (req.quantity > 1 ? ' × ' + req.quantity : '') + '<em>' + price + ' 分</em></strong><small>尚未扣分</small></div><div class="request-actions">' + button('redemption-approve', '家长确认', 'btn primary', req.id) + button('redemption-cancel', '取消申请', 'btn outline', req.id) + '</div></div>';
-    return '<div class="request-strip" data-request-id="' + esc(req.id) + '"><div class="request-copy"><span class="status-label">待审批</span><strong>' + esc(reward ? reward.name : req.name) + (req.quantity > 1 ? ' × ' + req.quantity : '') + '<em>' + price + ' 分</em></strong><small>已扣分 0</small></div><div class="request-actions">' + button('redemption-approve', '家长确认', 'btn primary', req.id) + button('redemption-cancel', '取消申请', 'btn danger', req.id) + '</div></div>';
+    var reward = find(state.rewards, req.rewardId), matching = M.sameRequestedGift(req, reward);
+    var price = matching ? reward.points * (req.quantity || 1) : req.points;
+    var status = matching ? (ledger ? '等家长确认' : '待审批') : '礼品已变化';
+    var note = matching ? giftPriceChange(req, price) || (ledger ? '尚未扣分' : '已扣分 0') : '尚未扣分，请取消原申请或重新申请';
+    var approve = matching ? button('redemption-approve', '家长确认', 'btn primary', req.id) : '';
+    return '<div class="request-strip" data-request-id="' + esc(req.id) + '"><div class="request-copy"><span class="status-label">' + status + '</span><strong>' +
+      esc(req.name) + (req.quantity > 1 ? ' × ' + req.quantity : '') + '<em>' + price + ' 分</em></strong><small>' + note + '</small></div><div class="request-actions">' +
+      approve + button('redemption-cancel', '取消申请', ledger ? 'btn outline' : 'btn danger', req.id) + '</div></div>';
   }
   function taskRow(t) {
     var status = t.done ? '已完成' : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
@@ -2252,7 +2261,7 @@
       var req = selectedRequestId && find(state.requests, selectedRequestId);
       r = find(state.rewards, req ? req.rewardId : d.rewardId);
       title = f.kind === 'approve' ? '确认兑换' : chooseGift ? '兑换礼品' : '申请兑换'; submit = f.kind === 'approve' ? '确认兑换' : '提交申请';
-      if (!r || ((f.kind === 'approve' || selectedRequestId) && (!req || req.status !== 'pending'))) { body = empty('申请已更新，请返回礼品列表查看'); submit = ''; }
+      if (!r || ((f.kind === 'approve' || selectedRequestId) && (!M.sameRequestedGift(req, r) || req.status !== 'pending'))) { body = empty('申请已更新，请返回礼品列表查看'); submit = ''; }
       else {
         var giftQuantity = req && req.quantity || d.quantity || 1, giftCost = r.points * giftQuantity;
         permission = M.availability(state, r.id, appClock(), calendarZone(), giftQuantity);
@@ -2262,9 +2271,11 @@
         } else {
           body = '<div class="redeem-preview"><span class="reward-symbol ' + r.category + '">' + icon(r.icon) + '</span><h3>' + esc(r.name) + (giftQuantity > 1 ? ' × ' + giftQuantity : '') + '</h3><strong>' + giftCost + '<small> 分</small></strong></div><div class="redemption-math"><div><span>可用</span><b>' + total.available + '</b></div><span>−</span><div><span>兑换扣分</span><b>' + giftCost + '</b></div><span>=</span><div><span>兑换后</span><b>' + (total.available - giftCost) + '</b></div></div>';
         }
+        var priceChange = giftPriceChange(req, giftCost);
+        if (priceChange) body += '<p class="gift-request-note">' + priceChange + '</p>';
         if (f.kind === 'request') {
           var existing = activeRequest();
-          alreadyRequested = !!existing && existing.rewardId === r.id;
+          alreadyRequested = M.matchesRedemptionRequest(existing, r, giftQuantity);
           if (chooseGift) submit = alreadyRequested ? '已提交申请' : '提交申请，稍后由家长确认';
           else if (permission.allowed) body += '<p class="gift-request-note">家长确认后才扣分。</p>';
           if (permission.allowed && existing && !alreadyRequested) body += '<p class="gift-request-note">提交申请会替换待审的「' + esc(existing.name) + '」。</p>';
@@ -2585,7 +2596,7 @@
     }
     if (f.kind === 'petBuy') { var status = playStatus(), supply = status && find(status.catalog, f.data.itemId), quantity = Number(v.quantity); if (!supply || !isFinite(quantity) || quantity < 1 || quantity > 10 || quantity !== Math.floor(quantity)) throw new Error('数量无效'); return { type: 'pet.buy', itemId: supply.id, quantity: quantity, expectedPoints: quantity * supply.points }; }
     if (f.kind === 'request') return { type: 'redemption.request', rewardId: f.data.rewardId, ...(f.data.quantity > 1 ? {quantity:f.data.quantity} : {}) };
-    if (f.kind === 'approve') { var req = find(state.requests, f.data.requestId), reward = req && find(state.rewards, req.rewardId); if (!reward || req.status !== 'pending') throw new Error('申请已更新'); return { type: 'redemption.approve', requestId: req.id, expectedPoints: reward.points * (req.quantity || 1), note: (v.note || '').trim() }; }
+    if (f.kind === 'approve') { var req = find(state.requests, f.data.requestId), reward = req && find(state.rewards, req.rewardId); if (!M.sameRequestedGift(req, reward) || req.status !== 'pending') throw new Error('申请已更新'); return { type: 'redemption.approve', requestId: req.id, expectedPoints: reward.points * (req.quantity || 1), note: (v.note || '').trim() }; }
     if (f.kind === 'taskAction') return { type: f.data.type, taskId: f.data.taskId, minutes: f.data.type === 'task.snooze' ? 10 : undefined };
     if (f.kind === 'task') return { type: 'task.save', task: { id: f.data.id, type: v.type, title: v.title.trim(), date: v.date, time: v.time, note: (v.note || '').trim(), remindDays: Number(v.remindDays || 0) } };
     if (f.kind === 'reward') return { type: 'reward.save', reward: { id: f.data.id, name: v.name.trim(), points: Number(v.points), category: v.category, enabled: v.enabled === 'true', icon: { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[v.category] } };
@@ -2769,7 +2780,10 @@
     else if (action === 'rewards-history') { ui.history = 'redemptions'; openForm('records', { source: 'rewards' }); }
     else if (action === 'reward-filter') { ui.filter = id; render(false); }
     else if (action === 'history') { ui.history = id; render(false); }
-    else if (action === 'redeem') openForm('request', { rewardId: id, pendingGiftRequestId: pendingGiftRequestId(id) });
+    else if (action === 'redeem') {
+      var giftRequestId = pendingGiftRequestId(id), giftRequest = giftRequestId && find(state.requests, giftRequestId);
+      openForm('request', { rewardId: id, pendingGiftRequestId: giftRequestId, quantity: giftRequest && giftRequest.quantity || 1 });
+    }
     else if (action === 'gift-redeem-now') redeemSelectedGift(id, element);
     else if (action === 'redemption-approve') openForm('approve', { requestId: id, note: '' });
     else if (action === 'redemption-cancel') beginAction({ type: 'redemption.cancel', requestId: id }, '申请已取消');

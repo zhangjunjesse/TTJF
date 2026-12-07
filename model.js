@@ -962,9 +962,12 @@
       previousAt: previousAt, nextAt: nextAt, remaining: nextAt - xp,
       progress: (xp - previousAt) / (nextAt - previousAt), stars: stars };
   }
+  function sameRequestedGift(request, reward) {
+    return !!request && !!reward && request.rewardId === reward.id && request.name === reward.name;
+  }
   function matchesRedemptionRequest(request, reward, quantity) {
-    return request.status === 'pending' && request.rewardId === reward.id && (request.quantity || 1) === quantity &&
-      request.name === reward.name && request.points === reward.points * quantity;
+    return sameRequestedGift(request, reward) && request.status === 'pending' && (request.quantity || 1) === quantity &&
+      request.points === reward.points * quantity;
   }
   function availability(state, rewardId, now, zone, quantity) {
     var reward = find(state.rewards, rewardId);
@@ -1029,6 +1032,7 @@
       if (!request || request.status !== 'pending') { fail('兑换申请不存在或已经处理'); }
       quantity = request.quantity || 1;
       reward = find(state.rewards, request.rewardId);
+      if (!sameRequestedGift(request, reward)) { fail('礼品已变化，请取消原申请或重新申请'); }
     } else if (byName) {
       reward = namedRedemptionReward(state, action, quantity, expectedPoints);
     } else {
@@ -1371,7 +1375,7 @@
   }
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
-    matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
+    sameRequestedGift: sameRequestedGift, matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
     pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));
