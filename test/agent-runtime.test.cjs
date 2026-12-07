@@ -280,14 +280,15 @@ test('a declared reminder must be accounted for even when the model quotes first
   assert.doesNotMatch(plain.answer,/提醒/);
 });
 
-for(const stage of ['quote','prepare']) {
+for(const stage of ['quote','prepare','legacy']) {
   test(stage+' cannot bundle a calendar deletion or overwrite with a gift',async()=>{
     const state=giftFamily(23),before=structuredClone(state);
     for(const change of [
       ['draft_calendar_change',{operation:'cancel',title:'游泳',sourceDate:'2026-12-05'}],
       ['draft_reminder',{...pickup[1],id:'task-swim'}]
     ]) {
-      const steps=stage==='quote'?[[football,change],[applyGift]]:[[football],[applyGift,change]];
+      const steps=stage==='legacy'?[[['draft_redemption_request',{rewardId:'ball',quantity:2}],change]]:
+        stage==='quote'?[[football,change],[applyGift]]:[[football],[applyGift,change]];
       const {service}=replay([load('gifts','calendar')],...steps);
       await assert.rejects(service.chat('申请两个足球，明天三点提醒我去拿',state,now,
         {context:{form:'task',targetId:'task-swim'}}),/ASSISTANT_UNAVAILABLE/);
@@ -295,6 +296,15 @@ for(const stage of ['quote','prepare']) {
     }
   });
 }
+
+test('a legacy gift and a new reminder are released together only after eligibility checks',async()=>{
+  const request=['draft_redemption_request',{rewardId:'ball',quantity:2}];
+  const ask=credit=>replay([load('gifts','calendar')],[pickup,request]).service.chat('够换才申请并安排取件',giftFamily(credit),now);
+  const shortage=await ask(10);
+  assert.equal(shortage.kind,'answer');
+  assert.match(shortage.answer,/还差 6 分.*提醒.*未创建/);
+  assert.deepEqual((await ask(23)).steps.map(s=>s.action.type),['task.save','redemption.request']);
+});
 
 test('a withheld reminder is visible alongside the shortage, price conflict or follow-up question',async()=>{
   for(const [credit,quote,expected] of [[10,football,/还差 6 分/],[23,['quote',{...football[1],unitPoints:5}],/单价/],
