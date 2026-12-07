@@ -218,6 +218,20 @@ test('a calendar move compares the requested fields to the same pending edit in 
     assert.equal((await calendarMove(state,options,task.id,{date:task.date},task.title)).kind,'clarify');
   }
 });
+test('a pending calendar edit can be replaced or withdrawn after loading the calendar skill',async()=>{
+  const state=calendarFamily(), task=state.tasks[0];
+  const draft=await calendarMove(state,{},task.id,{date:'2026-12-06'},task.title);
+  const options={draft,draftStatus:{actions:[{type:'task.save',index:0,status:'pending'}]},context:{form:'task',targetId:task.id}};
+  const cancel=['cancel_draft',{}];
+  const premature=replay([cancel]);
+  await assert.rejects(premature.service.chat('放弃改期，只给已保存日程改备注',state,now,options),/ASSISTANT_UNAVAILABLE/);
+  const withdraw=replay([load('calendar')],[cancel]);
+  assert.equal((await withdraw.service.chat('撤回上一张日历草稿',state,now,options)).cancelDraft,true);
+  const replace=replay([load('calendar')],[['draft_reminder',{id:task.id,base:'saved',note:'带水'}]]);
+  const card=await replace.service.chat('放弃改期，只给已保存日程改备注',state,now,options);
+  assert.deepEqual(card.calendarEditFields,['note']);
+  assert.deepEqual([card.action.payload.task.id,card.action.payload.task.note],[task.id,'带水']);
+});
 test('an estimate or a value inconsistent with a template never becomes a ledger candidate',async()=>{
   const state=M.createSeed(now);
   for(const args of [{amountSource:'uncertain',name:'阅读',points:2},
