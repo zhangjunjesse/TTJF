@@ -182,6 +182,24 @@ if (!live) {
     assert.equal(rows[1].data,undefined);
     assert.equal(rows[2].data.available,23);
   });
+  test('a generic rule rewrite cannot replace a pending form when filling one missing value',async t=>{
+    const points=['load_skill',{skills:['points']}];
+    const scenario=[[points],[['draft_rule',{name:'阅读',categoryId:'study'}]],
+      [points],[['draft_rule',{name:'跑步',points:1,categoryId:''}]],
+      [['complete_point_rule',{points:1}]]];
+    const {turn,read,post,ledger,before}=await fixture(t,scenario,'新建一个阅读的常用行为');
+    assert.equal(turn.status,200);
+    const {generation,draft}=await read();
+    const input={generation,text:'1',turnId:randomUUID()};
+    const response=await post('assistant/chat/turn',input);
+    assert.equal(response.status,503);
+    const failed=await read();
+    assert.deepEqual(failed.draft,draft);
+    assert.equal(failed.retryTurn.turnId,input.turnId);
+    assert.equal((await post('assistant/chat/turn',input)).status,200);
+    assert.deepEqual((await read()).draft.result.action.payload.item,{name:'阅读',categoryId:'study',points:1});
+    assert.deepEqual(await ledger(),before);
+  });
   test('a rule form followed by prose can be completed from its stored action index',async t=>{
     const scenario=[
       [['load_skill',{skills:['points']}]],

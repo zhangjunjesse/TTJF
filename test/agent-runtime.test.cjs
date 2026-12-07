@@ -341,6 +341,23 @@ test('the model can fill just the missing field of a live rule without changing 
   }
   await assert.rejects(replay([['complete_point_rule',{points:1,name:'别的行为'}]]).service.chat('1',state,now,{draft,draftStatus}),/ASSISTANT_UNAVAILABLE/);
 });
+test('filling a rule and intentionally revising it have different tool access',async()=>{
+  const draft={kind:'form',form:'pointItem',fields:{name:'阅读',categoryId:'study',reason:'晚间'},missing:['points']};
+  const draftStatus={actions:[{index:0,type:'pointItem.save',status:'pending'}]};
+  const state=records(4,7);
+  const chat=(calls,text)=>calls.service.chat(text,state,now,{draft,draftStatus});
+  const fill=replay([load('points')],[['complete_point_rule',{points:1}]]);
+  const result=await chat(fill,'1');
+  assert.deepEqual(result.action.payload.item,{...draft.fields,points:1});
+  assert.ok(!names(fill.requests[1]).includes('draft_rule'));
+  const revise=['load_skill',{skills:['points'],ruleOperation:'revise_pending'}];
+  const corrected=await chat(replay([revise],[['draft_rule',{name:'画画',points:2}]]),'改成画画，每次两分');
+  assert.deepEqual(corrected.action.payload.item,{...draft.fields,name:'画画',points:2});
+  await assert.rejects(chat(replay([revise],[['draft_rule',{id:'other',points:1}]]),'改分'),/ASSISTANT_UNAVAILABLE/);
+  const separate=['load_skill',{skills:['points'],ruleOperation:'separate_rule'}];
+  const other=await chat(replay([separate],[['draft_rule',{name:'跑步',points:3}]]),'另外新建跑步，每次三分');
+  assert.deepEqual(other.action.payload.item,{name:'跑步',points:3});
+});
 test('a single pending rule may follow a read-only card but must match the stored index',async()=>{
   const draft={kind:'steps',steps:[{kind:'answer',answer:'说明'},{kind:'form',form:'pointItem',fields:{name:'阅读'},missing:['points']}]};
   const entry={type:'pointItem.save',index:1,status:'pending'};
