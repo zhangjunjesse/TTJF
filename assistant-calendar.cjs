@@ -39,17 +39,30 @@ function calendarRead(tasks,args) {
     data:{date,endDate:end,rows,total:scheduled.length,hasMore:scheduled.length>limit,limit,preparation:prepRows,preparationTotal:prep.length}};
 }
 
-function priorTask(state,options) {
+function priorTaskEntry(options) {
   if (options.draftStatus?.stale) return null;
   const entries=options.draftStatus?.actions;
-  if (!entries || entries.length!==1 || entries[0].type!=='task.save') return null;
-  const entry=entries[0];
+  return entries?.length===1 && entries[0].type==='task.save'?entries[0]:null;
+}
+function priorTask(state,options) {
+  const entry=priorTaskEntry(options);
+  if (!entry) return null;
   if (entry.status==='committed') return state.tasks.find(t=>!t.deleted && t.id===entry.savedTaskId) || null;
   return rowsOf(options.draft)[entry.index]?.action?.payload?.task || null;
 }
 const editableFields=['id','type','title','date','time','note','remindDays'];
 function taskFields(task) {
   return Object.fromEntries(editableFields.filter(key=>task[key]!==undefined).map(key=>[key,task[key]]));
+}
+function pendingTaskEdit(original,options) {
+  const entry=priorTaskEntry(options);
+  if (!original || entry?.status!=='pending') return {};
+  const card=rowsOf(options.draft)[entry.index];
+  const task=card?.action?.payload?.task;
+  if (card?.action?.type!=='task.save' || task?.id!==original.id) return {};
+  // Cards created before edit fields were recorded only identify changes relative to the saved task.
+  const keys=card.calendarEditFields ?? editableFields.filter(key=>task[key]!==original[key]);
+  return Object.fromEntries(keys.filter(key=>key!=='id' && Object.hasOwn(task,key)).map(key=>[key,task[key]]));
 }
 function reminderEdit(args,state,options,normalize,now) {
   const selected=options.context?.form==='task' && options.context.targetId===args.id;
@@ -91,6 +104,11 @@ function deviceNotificationNote(status) {
   return {enabled:'此设备已开启通知，到时按设置提醒。',disabled:'此设备尚未开启通知，可前往「设置」手动开启。',unavailable:'当前无法使用本机系统通知。'}[status] || '可前往「设置」查看本机通知状态。';
 }
 function proposal(task,state,options,normalize,now,edit=task) {
+  const original=task.id && state.tasks.find(t=>t.id===task.id);
+  if (original) {
+    edit={...pendingTaskEdit(original,options),...edit};
+    task={...task,...edit};
+  }
   if (!task.id) task={type:'task',time:'',...task};
   const duplicate = !task.id && state.tasks.find(t=>!t.deleted && t.title===task.title && t.date===task.date && t.time===(task.time||''));
   if (duplicate) return clarify(details(duplicate)+' 已在日历中。请核对已有事项。');
@@ -98,7 +116,6 @@ function proposal(task,state,options,normalize,now,edit=task) {
   if (result.kind==='action') {
     result.calendarProposal=true;
     if (task.id) result.calendarEditFields=editableFields.filter(key=>key!=='id' && Object.hasOwn(edit,key));
-    const original=state.tasks.find(t=>t.id===task.id);
     const actual={...original,...result.action.payload.task};
     const change=original && (original.date!==actual.date || original.time!==actual.time);
     const description=change ? actual.title+' · '+original.date+' '+(original.time || '当天清单')+' → '+actual.date+' '+(actual.time || '当天清单') : details(actual);
@@ -163,4 +180,4 @@ function calendarChange(args,state,now,options,normalize) {
   return proposal({...taskFields(task),...edit},state,options,normalize,now,edit);
 }
 
-module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
+module.exports={calendarRead,calendarChange,calendarChoices,pendingChoice,changeError,proposal,reminderEdit,priorTask,pendingTaskEdit,singleOnly,deviceNotificationNote,matchingTasks,summary,validDate};
