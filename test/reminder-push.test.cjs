@@ -192,6 +192,31 @@ test('a slow push cannot age other devices out of the catch-up window', async t 
   assert.equal(sent.length, 12);
 });
 
+test('a ninth device keeps its place in the recovery window when all senders time out', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 9; i++) await f.addDevice('device-' + i);
+  await f.setTasks([task]);
+  f.clock.value += 61 * 60_000 - 1000;
+  const sent = [];
+  const release = Promise.withResolvers();
+  const worker = f.service(async device => {
+    sent.push(device.endpoint);
+    if (sent.length <= 8) {
+      if (sent.length === 8) {
+        f.clock.value += 5000;
+        release.resolve();
+      }
+      await release.promise;
+      throw new Error('timeout');
+    }
+  });
+  await worker.tick();
+  assert.equal(new Set(sent).size, 9);
+  assert.equal((await f.db.query('SELECT 1 FROM saas_push_deliveries WHERE retry_at IS NULL')).rowCount, 1);
+  await worker.tick();
+  assert.equal(sent.length, 9);
+});
+
 test('push concurrency is bounded and queued devices are reauthorized before sending', async t => {
   const f = await fixture(t);
   for (let i = 0; i < 12; i++) await f.addDevice('device-' + i);
