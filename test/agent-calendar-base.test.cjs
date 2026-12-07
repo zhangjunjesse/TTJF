@@ -100,6 +100,14 @@ test('clearing a note is visible in the card before opening the form',()=>{
   assert.match(card.summary,/清空备注/);
 });
 
+test('a card distinguishes an explicit saved schedule from an actual reschedule',()=>{
+  const state=family(), options=pending(state,swim);
+  const card=call('draft_reminder',{id:swim,base:'saved',date,time:'16:00',note:'带毛巾'},state,options);
+  assert.deepEqual(card.calendarEditFields,['date','time','note']);
+  assert.match(card.summary,/带毛巾/);
+  assert.doesNotMatch(card.summary,/调整日期|调整时间/);
+});
+
 test('a located task cannot switch the selected edit base during confirmation',()=>{
   const state=family(),options=pending(state);
   const {tools}=calendar(state,options);
