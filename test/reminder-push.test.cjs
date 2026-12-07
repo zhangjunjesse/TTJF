@@ -217,6 +217,55 @@ test('a ninth device keeps its place in the recovery window when all senders tim
   assert.equal(sent.length, 9);
 });
 
+test('a queued ninth device survives an unrelated family edit at the catch-up cutoff', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 9; i++) await f.addDevice('device-' + i);
+  await f.setTasks([task]);
+  f.clock.value += 61 * 60_000 - 1000;
+  const sent = [];
+  const busy = Promise.withResolvers(), release = Promise.withResolvers();
+  const worker = f.service(async device => {
+    sent.push(device.endpoint);
+    if (sent.length === 8) busy.resolve();
+    await release.promise;
+  });
+  const tick = worker.tick();
+  try {
+    await busy.promise;
+    await f.db.query("UPDATE saas_families SET revision=revision+1,state=json_set(state,'$.childName','新名字') WHERE id=$1",
+      [f.owner.familyId]);
+    f.clock.value += 5000;
+  } finally {
+    release.resolve();
+    await tick;
+  }
+  assert.equal(new Set(sent).size, 9);
+  await worker.tick();
+  assert.equal(sent.length, 9);
+});
+
+test('waiting reminders use the current title and skip moved or cancelled occurrences', async t => {
+  const f = await fixture(t);
+  await f.addDevice('phone');
+  const tasks = ['first', 'renamed', 'moved', 'cancelled'].map(id => ({ ...task, id }));
+  await f.setTasks(tasks);
+  f.clock.value += 60_000;
+  const sent = [];
+  const worker = f.service(async (_, payload) => {
+    sent.push([payload.taskId, payload.title]);
+    if (payload.taskId === 'first') {
+      await f.setTasks([tasks[0], { ...tasks[1], title: '新标题' }, { ...tasks[2], time: '22:35' }, { ...tasks[3], deleted: true }]);
+    }
+  });
+  await worker.tick();
+  assert.deepEqual(sent, [['first', task.title], ['renamed', '新标题']]);
+  await worker.tick();
+  assert.equal(sent.length, 2);
+  f.clock.value += 4 * 60_000;
+  await worker.tick();
+  assert.deepEqual(sent.slice(2), [['moved', task.title]]);
+});
+
 test('push concurrency is bounded and queued devices are reauthorized before sending', async t => {
   const f = await fixture(t);
   for (let i = 0; i < 12; i++) await f.addDevice('device-' + i);
