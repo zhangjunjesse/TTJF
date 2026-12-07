@@ -215,6 +215,45 @@ test('equivalent balance dependencies in different orders only produce one snaps
 const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
+const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+test('a planned order needs a matching quote and both drafts, even if the quote omits the reminder flag',async()=>{
+  const state=giftFamily(23),before=structuredClone(state);
+  const {service,requests}=replay([orderPlan],[football],[applyGift,pickup]);
+  const result=await service.chat('申请两个足球，明天三点提醒我去拿',state,now);
+  assert.deepEqual(result.steps.map(s=>s.action.type),['redemption.request','task.save']);
+  assert.deepEqual(names(requests[1]).sort(),['ask_clarification','quote']);
+  assert.deepEqual(names(requests[2]).sort(),['ask_clarification','draft_reminder','prepare_request']);
+  const short=await replay([orderPlan],[football]).service.chat('够分才办申请和提醒',giftFamily(10),now);
+  assert.match(short.answer,/还差 6 分.*提醒.*未创建/);
+  for(const steps of [
+    [[football],[applyGift]], [[football],[pickup]], [[football],[applyGift,pickup,pickup]],
+    [[['quote',{...football[1],purpose:'direct'}]],[['prepare_direct',{}],pickup]],
+    [[['read_rewards',{}]]], [[football,['read_tasks',{date:'2026-12-05'}]]],
+    [[['draft_redemption_request',{rewardId:'ball',quantity:2}],pickup]]
+  ]) {
+    const attempt=replay([orderPlan],...steps);
+    await assert.rejects(attempt.service.chat('申请两个足球并提醒',state,now),/ASSISTANT_UNAVAILABLE/);
+    assert.ok(attempt.requests.length>=2);
+  }
+  assert.deepEqual(state,before);
+});
+test('a named gift plan distinguishes a price check, an application and immediate spending',async()=>{
+  for(const [purpose,next,type] of [['quote_only',null,null],['request_if_eligible','prepare_request','redemption.request'],
+    ['direct','prepare_direct','reward.redeem']]) {
+    const plan=['load_skill',{skills:['gifts'],giftPurpose:purpose}];
+    const quote=['quote',{...football[1],purpose}];
+    const {service,requests}=replay([plan],[quote],...(next?[[[next,{}]]]:[]));
+    const result=await service.chat('两个足球',giftFamily(23),now);
+    if(type) assert.equal(result.action.type,type);
+    else assert.equal(result.data.rows[0].totalPoints,16);
+    assert.ok(requests.every(r=>!names(r).includes('draft_reminder')));
+  }
+  for(const skills of [['points'],['gifts'],['calendar']]) {
+    const wrong=replay([['load_skill',{...orderPlan[1],skills}]],[football],[applyGift,pickup]);
+    await assert.rejects(wrong.service.chat('申请并提醒',giftFamily(23),now),/ASSISTANT_UNAVAILABLE/);
+    assert.equal(wrong.requests.length,1);
+  }
+});
 test('general chat is independent of the page behind it, while selected forms retain their context',async()=>{
   const sent=async context=>{
     const {service,requests}=replay([['read_balance',{}]]);
