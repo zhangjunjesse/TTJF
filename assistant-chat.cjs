@@ -32,7 +32,8 @@ function modelContext(state,now,context,options) {
   if (context.scope==='pointItemCreate') return {scope:context.scope,pointCategories:T.modelPointCategories(state)};
   const monday=M.addDays(parts.date,-((parts.weekday+6)%7),T.ZONE);
   const reference=Calendar.priorTask(state,options);
-  return {scope:context.scope,lastCalendarTask:reference?T.copy(reference,['id','title','type','date','time']):undefined,familyDay:parts.date,weekStart:monday,nextWeekStart:M.addDays(monday,7,T.ZONE),selectedDate:context.selectedDate||undefined,notificationStatus:context.notificationStatus,localTime:parts.time,view:context.view || '',form:context.form || '',targetId:context.targetId || '',
+  const view=context.form && context.form!=='assistant'?context.view:'';
+  return {scope:context.scope,lastCalendarTask:reference?T.copy(reference,['id','title','type','date','time']):undefined,familyDay:parts.date,weekStart:monday,nextWeekStart:M.addDays(monday,7,T.ZONE),selectedDate:context.selectedDate||undefined,notificationStatus:context.notificationStatus,localTime:parts.time,view,form:context.form || '',targetId:context.targetId || '',
     pointCategories:context.form==='points' || context.form==='pointItem' || context.scope==='points' || context.scope==='pointItems' ? T.modelPointCategories(state) : [],
     pointItems:project(state.pointItems,['id','name','points','enabled','categoryId']),rewards:project(state.rewards,['id','name','points','category','enabled']),
     tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done']),
