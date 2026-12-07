@@ -27,7 +27,7 @@ function scripted(scenario) {
   const quote = ['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
   const prepare = ['prepare_request',{}];
   const earlyReminder = scenario==='parallelQuote' || scenario==='failedAfterQuote';
-  const replies = [
+  const replies = Array.isArray(scenario) ? scenario.slice() : [
     [['load_skill',{skills:['gifts','calendar']}]],
     earlyReminder ? [quote,reminder] : [quote],
     earlyReminder ? [prepare] : [prepare,reminder]
@@ -43,7 +43,7 @@ function scripted(scenario) {
   };
 }
 
-async function fixture(t,scenario) {
+async function fixture(t,scenario,instruction=text) {
   const requests = [];
   const settings = live ? liveSettings() : {apiKey:'fixture',baseUrl:'https://fixture.test',model:'deepseek-flash'};
   const send = live ? fetch : scripted(scenario);
@@ -79,13 +79,13 @@ async function fixture(t,scenario) {
   const {generation} = await read();
   const before = await ledger();
   assert.equal(M.totals(before.state).available,23);
-  const turn = await post('assistant/chat/turn',{generation,text,turnId:randomUUID(),context:{form:'assistant',view:'points'}});
+  const turn = await post('assistant/chat/turn',{generation,text:instruction,turnId:randomUUID(),context:{form:'assistant',view:'points'}});
   assert.deepEqual(await ledger(),before);
   if (live) {
     assert.ok(requests.length>0);
     t.diagnostic(JSON.stringify({text,unchanged:true,result:turn.body.messages?.at(-1)?.result}));
-  } else t.after(()=>assert.equal(requests.length,3));
-  for (const body of requests) assert.equal(JSON.parse(body.messages.find(m=>m.role==='user').content).instruction,text);
+  } else t.after(()=>assert.equal(requests.length,Array.isArray(scenario)?scenario.length:3));
+  for (const body of requests) assert.equal(JSON.parse(body.messages.find(m=>m.role==='user').content).instruction,instruction);
   return {turn,read,ok,post,ledger,before,f,user};
 }
 
@@ -153,4 +153,38 @@ async function verifyFailure(t,scenario) {
 
 if (!live) for (const scenario of ['invalidTime','invalidDate','failedAfterQuote']) {
   test(scenario+' leaves no actionable card from the failed turn',t=>verifyFailure(t,scenario));
+}
+
+if (!live) for (const order of [[0,1],[1,0]]) {
+  test('balance snapshots survive partial confirmation and replay in order '+order,async t=>{
+    const award=(name,points)=>['draft_award',{name,points,amountSource:'explicit',afterBalance:true}];
+    const scenario=[
+      [['load_skill',{skills:['points']}],['read_balance',{}]],
+      [award('阅读',4),award('运动',6),['read_balance',{after:[0]}]]
+    ];
+    const {turn,read,ok,ledger,f,user}=await fixture(t,scenario,'先查余额，阅读加4分后查一下，运动加6分，两笔都记完再查一下。');
+    assert.equal(turn.status,200);
+    const snapshots=async()=>{
+      const steps=(await read()).messages.at(-1).result.steps;
+      return steps.filter(s=>s.query?.type==='balance').map(s=>[s.after??[],s.data?.available]);
+    };
+    assert.deepEqual(await snapshots(),[[[0],undefined],[[0,1],undefined],[[],23]]);
+    for(const index of order) {
+      const {draft}=await read();
+      const item=draft.actions.find(row=>row.index===index);
+      const action={id:item.actionId,type:item.type,...draft.result.steps[index].action.payload};
+      const revision=draft.sourceRevision;
+      const body={revision,action,grant:await H.grant(f,user,action,revision),
+        assistantDraft:{generation:draft.generation,turnId:draft.turnId}};
+      await ok('action',body);
+      const saved=await ledger();
+      await ok('action',body);
+      assert.deepEqual(await ledger(),saved);
+      const first=order[0]===0?27:33;
+      const complete=index===order[1];
+      assert.equal(M.totals(saved.state).available,complete?33:index===0?27:29);
+      assert.deepEqual(await snapshots(),[[[0],complete||index===0?first:undefined],[[0,1],complete?33:undefined],[[],23]]);
+    }
+    assert.equal((await read()).draft,undefined);
+  });
 }

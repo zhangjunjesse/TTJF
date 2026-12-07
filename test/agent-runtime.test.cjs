@@ -204,6 +204,14 @@ function giftFamily(credit) {
   return M.apply(state,{id:'swim',type:'task.save',task:{title:'游泳',date:'2026-12-05',time:'09:00'}},now,'Asia/Shanghai');
 }
 
+test('equivalent balance dependencies in different orders only produce one snapshot',async()=>{
+  const award=name=>['draft_award',{name,points:3,amountSource:'explicit',afterBalance:true}];
+  const {service}=replay([load('points')],[award('阅读'),award('运动'),['read_balance',{after:[1,0]}]]);
+  const result=await service.chat('阅读和运动各加三分再查余额',records(4,7),now);
+  assert.equal(result.steps.filter(s=>s.query?.type==='balance').length,1);
+  assert.deepEqual(result.steps[2].after,[1,0]);
+});
+
 const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];

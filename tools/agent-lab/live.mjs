@@ -8,6 +8,7 @@ import Q from '../../test/saas-browser.cjs';
 const [variant,scenario,file]=process.argv.slice(2);
 const advice='最近一周孩子哪方面做得最好？用我家记录解释一下，给一个下周能试的具体建议。';
 const prompts={
+  'balance-stages':'先看一下现在的余额，再给阅读加4分、运动加6分，等两笔都记完再帮我查一次余额。',
   'short-composite':'积分够才帮我申请两个足球，申请不了就不用提醒。能申请的话明天下午三点提醒我去拿。',
   composite:'我想兑换两个足球，够的话帮我申请，同时提醒我明天下午三点去拿。',
   encourage:'最近七天学习和运动两个分类分别拿了几分？再帮我写一句可以直接对孩子说的鼓励话。',
@@ -94,6 +95,15 @@ await Q.execute(async()=>{
         assert.doesNotMatch(words,/妈妈\s*[\/／]\s*爸爸|爸爸\s*[\/／]\s*妈妈|这两周|过去两周/);
       }
       await page.waitForFunction(s=>document.querySelector('.assistant-message:not(.assistant-message-user)')?.innerText.includes(s),{timeout:4000},words.slice(0,6));
+    }else if(scenario==='balance-stages'){
+      assert.deepEqual(actions.map(s=>[s.action.type,s.action.payload.points]),[['points.add',4],['points.add',6]]);
+      const balances=rows.filter(s=>s.query?.type==='balance');
+      assert.equal(balances.length,2);
+      assert.ok(balances.some(s=>s.data?.available===23));
+      const pending=balances.find(s=>s.deferred);
+      assert.deepEqual(pending.after.slice().sort(),actions.map(s=>rows.indexOf(s)));
+      assert.equal(pending.data,undefined);
+      await page.waitForFunction(()=>document.querySelectorAll('.assistant-message-current .assistant-draft-pending').length===2,{timeout:4000});
     }else if(scenario==='short-composite'){
       assert.equal(draft,undefined);
       assert.equal(actions.length,0);
