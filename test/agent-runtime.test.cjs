@@ -216,6 +216,15 @@ const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
 const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+test('a missing gift can be left unspecified without fabricating a price or an item',async()=>{
+  const plan=['load_skill',{skills:['gifts'],giftPurpose:'request_if_eligible'}];
+  const {service,requests}=replay([plan],[['inspect_gift_name',{}]]);
+  const result=await service.chat('给我申请两件，名字我还没说',giftFamily(23),now);
+  assert.equal(result.kind,'clarify');
+  assert.match(result.question,/礼品.*名称/);
+  assert.equal(result.action,undefined);
+  assert.equal(requests.length,2);
+});
 test('an uncertain gift name can be checked without reading a directory or changing the purpose',async()=>{
   const state=giftFamily(10);
   state.rewards.push({...state.rewards[0],id:'hidden',name:'PRIVATE_OTHER'});
