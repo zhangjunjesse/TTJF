@@ -215,6 +215,34 @@ test('equivalent balance dependencies in different orders only produce one snaps
 const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}];
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
+test('the model can request both balance snapshots before preparing multiple awards',async()=>{
+  const plan=['load_skill',{skills:['points'],balance:'before_and_after'}];
+  const award=name=>['draft_award',{name,points:3,amountSource:'explicit'}];
+  const {service}=replay([plan],[award('阅读'),award('运动')]);
+  const result=await service.chat('给我看看记分前后的余额，阅读运动各加三分',records(4,7),now);
+  assert.deepEqual(result.steps.map(s=>s.action?.type??s.query.type),['points.add','points.add','balance','balance']);
+  assert.deepEqual(result.steps[2].after,[0,1]);
+  assert.equal(result.steps[2].data,undefined);
+  assert.equal(result.steps[3].data.available,11);
+  const wrong=replay([['load_skill',{skills:['calendar'],balance:'before_and_after'}]],[pickup]);
+  await assert.rejects(wrong.service.chat('提醒我',records(4,7),now),/ASSISTANT_UNAVAILABLE/);
+});
+
+test('a calendar change plan only exposes tools that can locate or confirm the requested change',async()=>{
+  const plan=['load_skill',{skills:['calendar'],calendarOperation:'cancel'}];
+  const find=['find_calendar_tasks',{title:'游泳',operation:'cancel'}];
+  const cancel=['draft_calendar_item',{taskId:'task-swim',operation:'cancel'}];
+  const {service,requests}=replay([plan],[find],[cancel]);
+  const result=await service.chat('取消游泳',giftFamily(23),now);
+  assert.equal(result.action.type,'task.delete');
+  assert.equal(result.action.payload.taskId,'task-swim');
+  assert.ok(!names(requests[1]).includes('read_tasks'));
+  for(const call of [pickup,['read_tasks',{date:'2026-12-05'}],
+    ['draft_calendar_change',{title:'游泳',operation:'move',time:'12:00'}]]) {
+    await assert.rejects(replay([plan],[call]).service.chat('取消游泳',giftFamily(23),now),/ASSISTANT_UNAVAILABLE/);
+  }
+});
+
 test('a declared reminder must be accounted for even when the model quotes first',async()=>{
   const quote=['quote',{...football[1],withReminder:true}];
   const chat=(credit,...final)=>replay([load('gifts','calendar')],[quote],final).service
