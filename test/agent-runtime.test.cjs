@@ -204,13 +204,13 @@ test('a calendar move compares the requested fields to the same pending edit in 
   assert.equal(draft.kind,'action',draft.question);
   const entry={type:'task.save',index:0,status:'pending'};
   const pending={draft,draftStatus:{actions:[entry]}};
-  const next=await calendarMove(state,pending,task.id,{time:'17:00'});
+  const next=await calendarMove(state,pending,task.id,{base:'pending',time:'17:00'});
   assert.deepEqual(next.calendarEditFields,['date','time']);
   assert.equal(next.action.payload.task.date,'2026-12-06');
-  const restore=await calendarMove(state,pending,task.id,{date:task.date});
+  const restore=await calendarMove(state,pending,task.id,{base:'pending',date:task.date});
   assert.deepEqual(restore.calendarEditFields,['date']);
   assert.equal(restore.action.payload.task.date,task.date);
-  assert.equal((await calendarMove(state,pending,task.id,{date:'2026-12-06'})).kind,'clarify');
+  assert.equal((await calendarMove(state,pending,task.id,{base:'pending',date:'2026-12-06'})).kind,'clarify');
   const otherEditor={...pending,context:{form:'task',targetId:task.id}};
   assert.equal((await calendarMove(state,otherEditor,other.id,{date:task.date},other.title)).kind,'clarify');
   for(const options of [{}, {...pending,draftStatus:{stale:true,actions:[entry]}},
