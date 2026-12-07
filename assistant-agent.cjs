@@ -26,7 +26,7 @@ const guides = Object.fromEntries(Object.keys(catalog).map(key=>[key,prompt(key)
 const common = ['open_view','ask_clarification','respond_conversation','cancel_draft','read_balance'];
 const definitions = T.toolDefinitions().map(t=>t.function);
 const configured=new Set(definitions.map(def=>def.name));
-const independentDraft=name=>configured.has(name) && name.startsWith('draft_') && !catalog.gifts.includes(name);
+const giftCompanions=['draft_reminder','draft_award'];
 const owners = new Map(Object.entries(catalog).flatMap(([skill,names])=>names.map(name=>[name,skill])));
 if (definitions.some(({name})=>!owners.has(name) && !common.includes(name))) throw Error('Unassigned assistant tool');
 const fail = () => { throw new Error('ASSISTANT_UNAVAILABLE'); };
@@ -84,8 +84,7 @@ function serviceTools(input) {
   },[]);
   function available() {
     const next=gifts.nextTool();
-    if(next) return [next,'ask_clarification',...Array.from(loaded).filter(k=>k!=='gifts')
-      .flatMap(k=>catalog[k].filter(n=>independentDraft(n) && (!all.get(n).enabled || all.get(n).enabled())))];
+    if(next) return [next,'ask_clarification',...giftCompanions.filter(name=>loaded.has(owners.get(name)))];
     if(synthesis) return [...analysisTools];
     if(calendar.awaitingSelection()) return ['draft_calendar_item','ask_clarification','read_balance','read_tasks'];
     return Array.from(all).filter(([name,def])=>{
@@ -118,12 +117,16 @@ async function runAgent(input) {
   let summaryRead=false;
   let active,terminal=false,failed=false,observeBalance=false;
   let balance,parallelQuote,confirming;
+  let reminderExpected=false;
   const outcomes=new Map(),seen=new Set();
   const tools=Object.fromEntries(Array.from(all,([name,def])=>[name,tool({
     description:def.description,inputSchema:jsonSchema(def.parameters),
     execute:async(args,{toolCallId})=>{
       if(!active.has(name)) fail();
       const outcome=await def.execute(args);
+      if(name==='quote' && outcome.observation && reminderExpected && !parallelQuote) {
+        outcome.observation.next=[outcome.observation.next,'draft_reminder'];
+      }
       outcomes.set(toolCallId,outcome);
       if(synthesizing() && name==='inspect_point_summary' && outcome.observation) summaryRead=true;
       if(parallelQuote && name!=='quote' && !confirming) {
@@ -171,12 +174,16 @@ async function runAgent(input) {
     const calls=msg.tool_calls??[];
     if(!Array.isArray(calls) || calls.length>MAX_CALLS || (!calls.length && !msg.content?.trim())) fail();
     const ids=new Set(),batch=new Set();
+    const next=nextGift(),names=calls.map(c=>c.function.name);
+    const quoting=names.includes('quote');
     for (const call of calls) {
       const name=call?.function?.name,raw=call?.function?.arguments;
       if(call?.type!=='function'|| !active.has(name) || typeof raw!=='string'||raw.length>10000 ||
         typeof call.id!=='string'|| !call.id || ids.has(call.id)) fail();
       ids.add(call.id);
       const args=JSON.parse(raw);
+      if((quoting || next) && name==='draft_reminder' && args?.id!==undefined) fail();
+      if(name==='quote') reminderExpected=args?.withReminder===true || names.includes('draft_reminder');
       if(!T.valid(all.get(name).parameters,args)) fail();
       const validate=all.get(name).validate;
       if(validate ? !validate(args) : configured.has(name) && !T.validateCall(name,args)) fail();
@@ -188,11 +195,13 @@ async function runAgent(input) {
     }
     observeBalance=calls.length===2 && calls.some(c=>c.function.name==='load_skill') &&
       calls.some(c=>c.function.name==='read_balance' && !JSON.parse(c.function.arguments).after);
-    const next=nextGift(),names=calls.map(c=>c.function.name);
     if(next) {
-      if(!(names.length===1 && names[0]==='ask_clarification') && names.filter(n=>n===next).length!==1) fail();
+      const asking=names.length===1 && names[0]==='ask_clarification';
+      if(!asking && names.filter(n=>n===next).length!==1) fail();
+      if(!asking && reminderExpected && !parallelQuote && !names.includes('draft_reminder')) fail();
     } else if(names.length>1 && names.filter(n=>n==='quote').length===1 &&
-      names.every(n=>n==='quote'||independentDraft(n))) {
+      names.every(n=>n==='quote'||giftCompanions.includes(n))) {
+      if(reminderExpected && !names.includes('draft_reminder')) fail();
       parallelQuote={calls,pending:new Map()};
     } else if(!observeBalance && calls.length>1 && names.some(n=>n==='load_skill'||all.get(n).exclusive)) fail();
     if(synthesizing() && !evidence.size && !summaryRead && !names.length) fail();
@@ -229,6 +238,13 @@ async function runAgent(input) {
   if(!last.toolCalls.length && last.finishReason!=='stop') fail();
   let completed=last.toolCalls.map(call=>outcomes.get(call.toolCallId));
   let toolNames=last.toolCalls.map(call=>call.toolName);
+  if(reminderExpected) {
+    const card=completed[toolNames.indexOf(confirming?'ask_clarification':'quote')]?.result;
+    if(card) {
+      const field=card.kind==='clarify'?'question':'answer';
+      return {...card,[field]:card[field]+'本次提醒未创建。'};
+    }
+  }
   if(parallelQuote) {
     if(!confirming) {
       const quote=completed[toolNames.indexOf('quote')]?.result;

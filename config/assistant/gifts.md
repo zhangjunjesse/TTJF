@@ -2,4 +2,6 @@
 
 普通兑换只匹配家庭中已有的礼品。查不到时请家长核对完整名称，或明确选择新增并兑换。只报价格、数量或总价都不能当作同意新增。仅当家长明确选择新增并兑换，且名称、数量和合计分数都已明确时，用 draft_new_gift_redemption 准备确认卡。只要上架用 draft_reward。
 
-改数量用 revise_quantity。撤回未提交草稿用 cancel_draft。批准或取消已提交申请用 inspect_request，区分会话回执与家庭已有申请。核对成功后调用返回的 next 工具，用户同时要求的独立提醒可在同一批提交。家长要求办完再查余额时在确认卡工具传 afterBalance。提交申请不扣分，审批或直接兑换确认后才扣分。
+同时要求新增提醒时，加载 calendar，报价时传 withReminder=true。核价通过后，在同一批调用返回的 next 和 draft_reminder。若提醒已随报价提交，按工具回执办理，不重复提交。核价未通过时不会创建提醒。
+
+改数量用 revise_quantity。撤回未提交草稿用 cancel_draft。批准或取消已提交申请用 inspect_request，区分会话回执与家庭已有申请。核对成功后调用返回的 next 工具。家长要求办完再查余额时在确认卡工具传 afterBalance。提交申请不扣分，审批或直接兑换确认后才扣分。

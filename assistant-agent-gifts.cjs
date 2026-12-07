@@ -174,6 +174,7 @@ function createGifts({state,now,options={}}) {
     },['rewardName','quantity','totalPoints'],createAndRedeem),
     quote:tool('按礼品全名和数量查本家报价、差额及兑换资格。申请和直接兑换也先报价。',{
       name:giftName,quantity:positive,statedTotal,
+      withReminder:{type:'boolean',description:'家长同时要求新增提醒时传 true，包括够分才提醒。核价通过后与确认卡一起准备提醒。'},
       unitPoints:{...positive,description:'仅用户指定了单价或已明确选中某一单价的同名礼品时填写。'},
       purpose:{type:'string',enum:['quote_only','request_if_eligible','direct'],description:'仅查询、申请、明确直接兑换。'}
     },['name','quantity','purpose'],quote),
