@@ -40,6 +40,7 @@ function calendarRead(tasks,args) {
 }
 
 function priorTask(state,options) {
+  if (options.draftStatus?.stale) return null;
   const entries=options.draftStatus?.actions;
   if (!entries || entries.length!==1 || entries[0].type!=='task.save') return null;
   const entry=entries[0];
@@ -108,9 +109,12 @@ function calendarChange(args,state,now,options,normalize) {
   }
   const refer=args.reference==='last' && !args.title && !args.sourceDate && args.sourceTime===undefined;
   let matches=matchingTasks(state.tasks,args);
+  const selected=refer && options.context?.form==='task' && matches.find(task=>task.id===options.context.targetId);
+  if (args.reference==='last' && options.draftStatus?.stale && !selected) {
+    return clarify('上次的日程草稿已过期，请重新核对当前日程的日期和名称。');
+  }
   if (refer) {
     const prior=priorTask(state,options);
-    const selected=options.context?.form==='task' && matches.find(task=>task.id===options.context.targetId);
     matches=selected?[selected]:prior?[prior]:[];
   }
   else if (!args.title && !args.sourceDate && !args.sourceTime) return clarify('想改哪条日程？请说原来的日期或事项名称。');
