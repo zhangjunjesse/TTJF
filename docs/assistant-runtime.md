@@ -47,7 +47,10 @@ flowchart TD
 ## 组合任务和事实依据
 
 - 只看统计时，应用直接展示查询卡。需要基于事实作答时，模型用 `load_skill` 选择 `analysis` 和 `synthesis=parent` 或 `synthesis=child_message`。可先核对分类、常用行为，再同批读取统计。流水仅回传合计，分类对比回传分类数值。收到统计后，`conclusion.md` 约束回答，工具只剩回答和澄清。家长同时看到原始查询卡和文字结论。只有辅助合计的查询可仅返回文字。
-- 申请和独立提醒可在报价时或确认报价后同批准备。报价阶段的独立草稿只留在本次请求内。报价未通过、需要追问或模型中断时，不发布这批草稿。成功时保留原顺序，分别确认。办完查余额的依赖按最终草稿位置计算。
+- 模型在加载积分或礼品技能时可用 `subject` 提供名称。应用只返回本家礼品和常用行为中是否有同名项。即使两边都命中，仍由模型判断要办理哪件事。限定积分表单不提供跨目录核对。
+- 申请和新增提醒可在报价时或确认报价后同批准备。模型用 `withReminder` 声明关联提醒。报价通过后若漏掉已声明的提醒，本轮失败，可重试。报价未通过或需要追问时，界面说明提醒未创建。报价流程只允许附带新增提醒或独立加分，旧兑换工具同样不得附带修改或删除日程。成功时保留原顺序，分别确认。
+- 模型选择 `balance=before_and_after` 后，积分技能只提供核对分类、查模板、加分和追问。应用标明加分前的余额，等全部加分确认后再查。其他组合按草稿下标保留不同的查询依赖。已查出的余额保留当时的数值，重放同一笔确认不会重复计入。
+- 模型单独办理日历改期或取消时可在加载技能时指定 `calendarOperation`。本轮只开放查找、选择和追问。上一轮仍待选择的日程不能通过编辑提醒或更新状态绕过核对。
 - 普通兑换查不到已有礼品就追问。只有模型明确选择 `draft_new_gift_redemption` 才可准备新增并兑换，仍须家长确认。日历跨轮选择还会核对原操作、目标时间和候选快照。
 
 场景与风险见[验收合同](assistant-tdd.md)。
@@ -68,10 +71,14 @@ node --test test/agent-*.test.cjs
 node --test test/saas-assistant-chat.test.cjs test/saas-package.test.cjs
 node test/assistant-voice-failure-browser.cjs timeout
 node test/agent-acceptance.test.cjs --live history-range
+node tools/agent-lab/live.mjs product short-composite ../../.env.saas.local
+node tools/agent-lab/live.mjs product balance-stages ../../.env.saas.local
 node tools/agent-lab/live.mjs product future ../../.env.saas.local
 node tools/agent-lab/flow.mjs product approve ../../.env.saas.local
 $env:POINT_CATEGORY_CASE='live-chinese'
 node test/point-categories-browser.cjs ../../.env.saas.local
 ```
 
-语音故障可选 disabled、missing、timeout、invalid。真实浏览器单轮可选 gift、short、ask、reminder、future、invalid、unit、conflict。多轮可选 approve、edit、direct。使用 `TEST_ARTIFACT_DIR` 隔离报告和截图。`product` 走正式服务，历史选型原型的成绩不能用作产品验收结果。模拟语音只证明识别定稿后的行为。
+语音故障可选 disabled、missing、timeout、invalid。真实浏览器单轮可选 gift、short、ask、reminder、future、invalid、unit、conflict、composite、short-composite、balance-stages。多轮可选 approve、edit、direct。使用 `TEST_ARTIFACT_DIR` 隔离报告和截图。`product` 走正式服务，历史选型原型的成绩不能用作产品验收结果。模拟语音只证明识别定稿后的行为。
+
+[陌生表达评测](../tools/agent-lab/holdout.md)分开记录首轮、澄清、错误草稿和中断恢复。评测不确认草稿。用 `node test/agent-composite.test.cjs --live` 单独核对真实模型、隔离家庭的申请和提醒回执，以及重放后的账本。
