@@ -216,6 +216,20 @@ const football=['quote',{name:'足球',quantity:2,purpose:'request_if_eligible'}
 const pickup=['draft_reminder',{title:'取足球',date:'2026-12-05',time:'15:00'}];
 const applyGift=['prepare_request',{}];
 const orderPlan=['load_skill',{skills:['gifts','calendar'],giftPurpose:'request_if_eligible',withReminder:true}];
+test('an uncertain gift name can be checked without reading a directory or changing the purpose',async()=>{
+  const state=giftFamily(10);
+  state.rewards.push({...state.rewards[0],id:'hidden',name:'PRIVATE_OTHER'});
+  const plan=['load_skill',{skills:['gifts'],giftPurpose:'direct'}];
+  const inspect=['inspect_gift_name',{name:'足球'}];
+  const quote=['quote',{...football[1],purpose:'direct'}];
+  const {service,requests}=replay([plan],[inspect],[quote]);
+  const result=await service.chat('够两个足球就换，不够报差额',state,now);
+  assert.equal(result.data.rows[0].gap,6);
+  const found=JSON.parse(requests[2].messages.at(-1).content);
+  assert.deepEqual(found,{name:'足球',matches:1,currency:'积分'});
+  assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_OTHER/);
+  await assert.rejects(replay([plan],[inspect],[football]).service.chat('兑换',state,now),/ASSISTANT_UNAVAILABLE/);
+});
 test('a gift with a new reminder never needs existing calendar details or instructions to edit them',async()=>{
   const {service,requests}=replay([orderPlan],[['ask_clarification',{question:'要申请几件？'}]]);
   const result=await service.chat('申请足球，顺便提醒我取',giftFamily(23),now,
