@@ -13,7 +13,7 @@ const selected = process.env.GIFT_ROUND_CASE || 'catalog';
 const useSnapshot = process.env.GIFT_ROUND_SNAPSHOT === '1';
 const reducedMotion = process.env.GIFT_ROUND_REDUCED_MOTION === '1';
 assert.ok(['baseline', 'final'].includes(stage));
-assert.ok(['catalog', 'cancel', 'flow', 'celebration', 'direct', 'direct-trusted', 'direct-pending', 'direct-race', 'direct-price', 'direct-double', 'direct-detail'].includes(selected));
+assert.ok(['catalog', 'cancel', 'flow', 'celebration', 'direct', 'direct-trusted', 'direct-pending', 'direct-race', 'direct-price', 'direct-renamed', 'direct-repriced', 'direct-double', 'direct-detail'].includes(selected));
 const STATIC_ROOT = path.join(ROOT, 'data', 'ui-home-visual', 'gift-round', 'final', 'static-root');
 const staticManifest = path.join(STATIC_ROOT, 'snapshot.json');
 if (useSnapshot && !fs.existsSync(staticManifest)) {
@@ -412,6 +412,51 @@ async function directRace() {
     assert.deepEqual(await sql(), committed); assert.equal(committed.state.redemptions.length, 1);
   });
 }
+async function changedRequest(name) {
+  await fixtureAction({ type: 'redemption.request', rewardId: pencilId }, false);
+  await fixtureAction({ type: 'reward.save', reward: { id: pencilId, name, points: 11 } });
+  await reloadHome(); await openCatalog();
+  return sql();
+}
+async function directRenamed() {
+  await Q.check('A renamed gift cannot inherit the old approval and can be requested again', async () => {
+    const before = await changedRequest('篮球');
+    const requestId = before.state.requests[0].id;
+    const strip = await page.$eval('.request-strip', node => node.innerText);
+    assert.match(strip, /彩色铅笔\s*8 分/);
+    assert.doesNotMatch(strip, /篮球/);
+    assert.equal(await page.$(a('redemption-approve', requestId)), null);
+    assert.equal(await page.$eval(quickPencil, node => node.dataset.requestId), '');
+    const challenge = await env.api(page, '/api/parent/challenge', 'POST', { revision: before.revision,
+      action: { id: 'stale-gift', type: 'redemption.approve', requestId, expectedPoints: 11 } });
+    assert.equal(challenge.status, 400);
+    assert.deepEqual(await sql(), before);
+    await click(page, a('redemption-cancel', requestId)); await Q.settled(page);
+    await click(page, a('redeem', pencilId)); await click(page, SAVE); await Q.settled(page);
+    const after = await sql();
+    assert.deepEqual(after.state.requests.map(row => [row.name, row.points, row.status]),
+      [['彩色铅笔', 8, 'cancelled'], ['篮球', 11, 'pending']]);
+    assert.deepEqual(M.totals(after.state), M.totals(before.state));
+  });
+}
+async function directRepriced() {
+  await Q.check('A price change shows both totals before approving the original gift', async () => {
+    const before = await changedRequest('彩色铅笔');
+    const requestId = before.state.requests[0].id;
+    for (const selector of ['.request-strip', '.sheet-body']) {
+      if (selector === '.sheet-body') await click(page, a('redemption-approve', requestId));
+      const text = await page.$eval(selector, node => node.innerText);
+      assert.match(text, /申请时.*8 分.*本次.*11 分/);
+    }
+    await click(page, SAVE);
+    await B.fill(page, '#parent-form [name="answer"]', PIN); await click(page, Q.parentSubmit); await Q.settled(page);
+    const {state} = await sql();
+    assert.equal(state.requests[0].points, 8);
+    assert.equal(state.requests[0].redemptionId, state.redemptions[0].id);
+    assert.equal(state.redemptions[0].name, '彩色铅笔');
+    assert.equal(M.totals(state).spent, 11);
+  });
+}
 async function directPrice() {
   await Q.check('The price shown in the row is the only price authorized by its click', async () => {
     await trustDevice(); await reloadHome(); await openCatalog(); await observeGiftFeedback();
@@ -567,7 +612,7 @@ async function flow() {
 }
 persist();
 Q.execute(async () => {
-  await setup(); await ({ catalog, cancel, flow, celebration: flow, direct, 'direct-trusted': direct, 'direct-pending': direct, 'direct-race': directRace, 'direct-price': directPrice, 'direct-double': directDouble, 'direct-detail': directDetail })[selected]();
+  await setup(); await ({ catalog, cancel, flow, celebration: flow, direct, 'direct-trusted': direct, 'direct-pending': direct, 'direct-race': directRace, 'direct-price': directPrice, 'direct-renamed': directRenamed, 'direct-repriced': directRepriced, 'direct-double': directDouble, 'direct-detail': directDetail })[selected]();
   assert.deepEqual(Q.report.pageErrors, []); report.checks.push('No uncaught browser errors');
   report.finalSourceHashes = hashes(); report.sourceStable = JSON.stringify(report.sourceHashes) === JSON.stringify(report.finalSourceHashes);
   report.finalLiveSourceHashes = hashes(ROOT);

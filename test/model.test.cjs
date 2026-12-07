@@ -428,11 +428,25 @@ test('cancelled and already approved requests cannot be approved again', () => {
   assert.throws(() => action(state, 'redemption.cancel', { requestId: 'missing' }), /不存在/);
 });
 
+test('renaming a requested gift blocks approval at any price but allows cancellation or replacement', () => {
+  const rewardId = 'reward-pencil';
+  const original = action(seed(), 'redemption.request', { rewardId, quantity: 2 });
+  const requestId = original.requests[0].id;
+  for (const points of [12, 19]) {
+    const state = action(original, 'reward.save', { reward: { id: rewardId, name: '篮球', points } });
+    assert.throws(() => action(freeze(state), 'redemption.approve', { requestId, expectedPoints: points * 2 }), /礼品已变化/);
+    assert.equal(action(state, 'redemption.cancel', { requestId }).requests[0].status, 'cancelled');
+    const next = action(state, 'redemption.request', { rewardId });
+    assert.deepEqual(next.requests.map(r => [r.name, r.status]), [['彩虹铅笔', 'cancelled'], ['篮球', 'pending']]);
+    assert.deepEqual(Model.totals(next), Model.totals(original));
+  }
+});
+
 test('approval requires explicit current price and preserves the original request snapshot', () => {
   let state = action(seed(), 'redemption.request', { rewardId: 'reward-pencil' });
   const requestId = state.requests[0].id;
   assert.throws(() => action(state, 'redemption.approve', { requestId }), /确认分值/);
-  state = action(state, 'reward.save', { reward: { id: 'reward-pencil', name: '新铅笔', points: 19 } });
+  state = action(state, 'reward.save', { reward: { id: 'reward-pencil', points: 19 } });
   const before = JSON.stringify(state);
   assert.throws(() => action(state, 'redemption.approve', { requestId, expectedPoints: 12 }), /价格已变化/);
   assert.equal(JSON.stringify(state), before);
@@ -440,7 +454,7 @@ test('approval requires explicit current price and preserves the original reques
   assert.equal(state.requests[0].points, 12);
   assert.equal(state.requests[0].name, '彩虹铅笔');
   assert.equal(state.redemptions[state.redemptions.length - 1].points, 19);
-  assert.equal(state.redemptions[state.redemptions.length - 1].name, '新铅笔');
+  assert.equal(state.redemptions[state.redemptions.length - 1].name, '彩虹铅笔');
   assert.equal(Model.totals(state).earned, 128);
   assert.throws(() => action(state, 'reward.redeem', { rewardId: 'reward-pencil', expectedPoints: 12 }), /价格已变化/);
 });

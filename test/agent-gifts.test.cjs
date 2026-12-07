@@ -77,7 +77,26 @@ test('approval quotes original and current total, direct debit rejects a stale p
   call('inspect_request',{name:'足球'});
   const card=call('prepare_approval').result;
   assert.match(card.summary,/申请时共 16 分.*扣 18 分/);
+  assert.equal(T.normalizeAction(card.action,saved,now).summary,card.summary);
   assert.equal(M.totals(commit(saved,card,'approval')).available,5);
+});
+
+test('renamed gifts cannot be approved by agent, legacy tool or restored action, but can be cancelled',()=>{
+  const state=family();
+  const saved=commit(state,proposal(state,'submit_for_approval'),'request');
+  const requestId=saved.requests[0].id;
+  saved.rewards[0].name='篮球';
+  const call=turn(saved);
+  for (const result of [
+    call('inspect_request',{name:'足球'}).result,
+    createGifts({state:saved,now}).guardLegacy('draft_redemption_approval',{requestId}).result,
+    T.normalizeAction({type:'redemption.approve',payload:{requestId,expectedPoints:16}},saved,now)
+  ]) {
+    assert.equal(result.kind,'clarify');
+    assert.match(result.question,/礼品已变化/);
+  }
+  const cancel=call('inspect_request',{name:'足球',operation:'cancel'}).result;
+  assert.equal(commit(saved,cancel,'cancel').requests[0].status,'cancelled');
 });
 
 test('replacement warns before confirmation, cancellation targets the actual pending record',()=>{
