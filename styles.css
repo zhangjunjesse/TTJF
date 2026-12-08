@@ -3,6 +3,15 @@
 :root { --action-primary: #326c51; --action-on-primary: #fff; --action-secondary: #eaf0e7; --action-secondary-ink: #36533e; --action-tool: #5d705f; --action-danger: #a33b37; --action-danger-soft: #fbece8; --action-disabled: #e2e7df; --action-disabled-ink: #5a685b; --action-focus: #9a7023; }
 * { box-sizing: border-box; }
 :root { --app-paper: #fdfdfb; }
+/* Sunlit botanical surfaces: white cards lifted off the paper by a hairline and a soft, low shadow. */
+:root {
+  --sb-card: #ffffff; --sb-tint: #f2f7ef; --sb-tint-strong: #e4efde; --sb-line: #e1e9dd; --sb-ink: #1b3427; --sb-muted: #52645a;
+  --sb-forest: #285a3e; --sb-forest-deep: #1d4630;
+  --sb-shadow: 0 1px 2px rgba(23, 46, 34, .05), 0 14px 34px -20px rgba(23, 46, 34, .32);
+  --sb-shadow-soft: 0 1px 2px rgba(23, 46, 34, .04), 0 8px 22px -16px rgba(23, 46, 34, .3);
+  --sb-shadow-pop: 0 2px 6px rgba(16, 38, 28, .08), 0 30px 70px -24px rgba(16, 38, 28, .5);
+  --sb-ring: 0 0 0 4px rgba(55, 107, 80, .14);
+}
 html { width: 100%; height: 100%; overflow: hidden; -webkit-text-size-adjust: 100%; }
 body { position: fixed; inset: 0; margin: 0; overflow: hidden; background: #f6f7f3; color: #263b32; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
 /* Keep the installed app's canvas the same color as its launch theme across views. */

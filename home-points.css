@@ -32,30 +32,30 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
     to { box-shadow: inset 0 0 0 var(--sheet-edge-height) transparent; }
   }
 }
-.app-shell:has(.points-home) {
+.app-shell:has(.points-home, .partner-game-page) {
   --ledger-page: var(--app-paper); --ledger-ink: #20382c; --ledger-muted: #52645a; --ledger-line: #dee6dd;
   --home-column-gap: 12px; --home-leading: 44px;
   --home-section-gap: clamp(24px,3.4vh,32px);
   background: var(--ledger-page);
 }
-.app-shell:has(.points-home) .home-header, .app-shell:has(.points-home) .bottom-nav {
+.app-shell:has(.points-home, .partner-game-page) .home-header, .app-shell:has(.points-home, .partner-game-page) .bottom-nav {
   color: var(--ledger-ink); background: var(--ledger-page); border-color: var(--ledger-line); box-shadow: none;
 }
-.app-shell:has(.points-home) .home-header {
+.app-shell:has(.points-home, .partner-game-page) .home-header {
   border-bottom: 1px solid var(--ledger-line);
 }
-.app-shell:has(.points-home) .child-avatar { overflow: visible; border-radius: 50%; border-color: #d4dfcc; box-shadow: none; }
-.app-shell:has(.points-home) .avatar-initial { color: #254839; background: #e7efdf; }
-.app-shell:has(.points-home) .avatar-camera-badge { right: -3px; bottom: -2px; width: 19px; height: 19px; border: 2px solid var(--ledger-page); border-radius: 50%; background: #285342; color: white; }
-.app-shell:has(.points-home) .avatar-camera-badge .icon { width: 12px; height: 12px; }
-.app-shell:has(.points-home) .header-tools .icon-button { color: var(--ledger-ink); border-color: transparent; background: none; box-shadow: none; }
-.app-shell:has(.points-home) .home-inbox-button { position: relative; justify-content: center; gap: 2px; color: #4b614e; border: 0; background: transparent; box-shadow: none; }
-.app-shell:has(.points-home) .home-inbox-button b { color: #67461c; }
-.app-shell:has(.points-home) .nav-item { flex-direction: column; gap: 2px; padding: 3px 8px; border: 0; color: var(--ledger-muted); background: transparent; font-size: 12px; font-weight: 500; line-height: 15px; }
-.app-shell:has(.points-home) .nav-item .icon { width: 21px; height: 21px; margin: 0; }
-.app-shell:has(.points-home) .nav-item.active { color: #23553b; background: transparent; font-weight: 700; box-shadow: none; }
-.app-shell:has(.points-home) .nav-item.active .icon { fill: #deeadb; stroke-width: 2.25; }
-.app-shell:has(.points-home) .assistant-launcher { filter: saturate(.76); box-shadow: 0 1px 2px #29443824; }
+.app-shell:has(.points-home, .partner-game-page) .child-avatar { overflow: visible; border-radius: 50%; border-color: #d4dfcc; box-shadow: none; }
+.app-shell:has(.points-home, .partner-game-page) .avatar-initial { color: #254839; background: #e7efdf; }
+.app-shell:has(.points-home, .partner-game-page) .avatar-camera-badge { right: -3px; bottom: -2px; width: 19px; height: 19px; border: 2px solid var(--ledger-page); border-radius: 50%; background: #285342; color: white; }
+.app-shell:has(.points-home, .partner-game-page) .avatar-camera-badge .icon { width: 12px; height: 12px; }
+.app-shell:has(.points-home, .partner-game-page) .header-tools .icon-button { color: var(--ledger-ink); border-color: transparent; background: none; box-shadow: none; }
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button { position: relative; justify-content: center; gap: 2px; color: #4b614e; border: 0; background: transparent; box-shadow: none; }
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button b { color: #67461c; }
+.app-shell:has(.points-home, .partner-game-page) .nav-item { flex-direction: column; gap: 2px; padding: 3px 8px; border: 0; color: var(--ledger-muted); background: transparent; font-size: 12px; font-weight: 500; line-height: 15px; }
+.app-shell:has(.points-home, .partner-game-page) .nav-item .icon { width: 21px; height: 21px; margin: 0; }
+.app-shell:has(.points-home, .partner-game-page) .nav-item.active { color: #23553b; background: transparent; font-weight: 700; box-shadow: none; }
+.app-shell:has(.points-home, .partner-game-page) .nav-item.active .icon { fill: #deeadb; stroke-width: 2.25; }
+.app-shell:has(.points-home, .partner-game-page) .assistant-launcher { filter: saturate(.76); box-shadow: 0 1px 2px #29443824; }
 body:has(.points-home) #toast { overflow-wrap: anywhere; }
 body:has(.points-home) #toast.points-receipt {
   top: auto; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: min(32rem, calc(100% - 32px));
@@ -916,4 +916,259 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   .parent-device-settings .preferences-switch > span { background: ButtonText; }
   .parent-device-settings [aria-checked="true"] .preferences-switch { border-color: Highlight; background: Highlight; }
   .parent-device-settings [aria-checked="true"] .preferences-switch > span { background: HighlightText; }
+}
+
+/* Sunlit botanical layer. The page, header and theme color stay on --app-paper;
+   depth comes from white cards, hairlines and one soft shadow scale. */
+.points-home .points-wallet {
+  gap: 12px; padding: 16px 16px 14px; border: 1px solid var(--sb-line); border-radius: 26px;
+  background: linear-gradient(160deg, #edf6e8, #ffffff); box-shadow: var(--sb-shadow);
+}
+.points-home .points-wallet-values::after {
+  width: min(100%, 170px);
+  -webkit-mask-image: radial-gradient(closest-side, #000 58%, transparent); mask-image: radial-gradient(closest-side, #000 58%, transparent);
+  -webkit-mask-composite: source-over; mask-composite: add;
+}
+.points-home .points-today { padding-block: 4px 8px; }
+.points-home .points-today-label { color: #2f5a3f; letter-spacing: .01em; }
+.points-home .points-today-score { color: var(--sb-ink); }
+.points-home .points-score-sign { color: #3c7552; }
+.points-home .points-today-count {
+  display: inline-flex; align-items: center; min-height: 22px; margin-top: 6px; padding: 1px 10px;
+  border-radius: 999px; color: #2c5a3d; background: var(--sb-tint-strong); font-size: 12px; font-weight: 600; line-height: 20px;
+}
+.points-home .points-balance-entry {
+  margin-top: 12px; padding: 9px 14px; border: 1px solid #e2ebde; border-radius: 16px;
+  background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .04);
+}
+.points-home .points-balance-row + .points-balance-row { padding-left: var(--home-column-gap); border-left: 1px solid #e2ebde; }
+.points-home .points-balance-row strong { color: var(--sb-ink); }
+.points-home .points-balance-entry:focus-visible { outline: 2px solid #376b50; outline-offset: 2px; }
+.points-home .points-main-actions .btn { border-radius: 16px; font-weight: 650; }
+.points-home .points-main-actions .points-add {
+  border-color: var(--sb-forest-deep); background: linear-gradient(180deg, #2f6547, #1f4a33);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 8px 18px -10px rgba(31, 74, 51, .75);
+}
+.points-home .points-main-actions .points-redeem {
+  color: #24492f; border-color: #dbe6d6; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05);
+}
+@media (hover: hover) {
+  .points-home .points-main-actions .points-redeem:hover { background: #f4f9f1; }
+  .points-home .points-balance-entry:hover { background: #f7faf5; }
+}
+.points-home .points-trend {
+  --trend-paper: #ffffff;
+  padding: 16px clamp(14px, 4vw, 22px) 8px; border-color: var(--sb-line); border-radius: 26px; background: #ffffff; box-shadow: var(--sb-shadow);
+}
+.points-home .trend-week-stats { gap: 8px; margin: 12px 0 18px; padding: 0; border-block: 0; }
+.points-home .trend-week-stats > div { padding: 10px clamp(8px, 2.6vw, 12px); border-radius: 16px; background: var(--sb-tint); }
+.points-home .trend-week-stats > div + div { border-left: 0; }
+.points-home .trend-week-stats strong { color: var(--sb-ink); }
+.points-home .points-recent .points-section-heading { padding-inline: 2px; }
+.points-home .points-record-days, .points-home .points-records-empty {
+  padding: 4px 16px 6px; border: 1px solid var(--sb-line); border-radius: 24px; background: #ffffff; box-shadow: var(--sb-shadow-soft);
+}
+.points-home .points-record-day { padding-block: 10px; }
+.points-home .points-record-day + .points-record-day { border-top-color: #e6ede3; }
+.points-home .points-record-amount:not(.is-spent) { color: #276040; }
+@media (min-width: 700px) {
+  .points-home .points-wallet { padding: 20px 22px 18px; }
+  .points-home .points-wallet-values::after { width: min(100%, 196px); }
+}
+@media (max-width: 360px) {
+  .points-home .trend-week-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .points-home .trend-week-stats > div { padding: 9px 6px; }
+  .points-home .trend-week-stats span { font-size: 10.5px; line-height: 15px; letter-spacing: -.01em; }
+  .points-home .trend-week-stats strong { font-size: 20px; }
+}
+@media (max-width: 350px) {
+  .points-home .points-wallet { padding-inline: 13px; border-radius: 22px; }
+  .points-home .points-balance-entry { padding-inline: 11px; }
+  .points-home .trend-week-stats { gap: 6px; }
+  .points-home .points-record-days { padding-inline: 12px; }
+}
+
+/* Companion tab shares the ledger paper. */
+.partner-game-page .partner-game-stage { border-color: var(--sb-line); border-radius: 24px; background: #f4f8f1; box-shadow: var(--sb-shadow-soft); }
+.partner-game-page .partner-game-status { gap: 14px; color: #3d5848; background: linear-gradient(180deg, #f8fbf5, #edf4e9); font-size: 15px; }
+.partner-game-page .partner-game-status::before {
+  content: ""; flex: none; width: 64px; height: 64px; border-radius: 22px;
+  background: #e1eedb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23396a4b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13c0-4 2.6-6.6 7-7 0 4.4-2.6 7-7 7Z'/%3E%3Cpath d='M12 15c0-3.3-2.2-5.5-6-5.8 0 3.6 2.2 5.8 6 5.8Z'/%3E%3C/svg%3E") center / 32px no-repeat;
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 24px -14px rgba(31, 74, 51, .55);
+}
+
+/* Reminders: a calendar card with roomy cells and agenda cards below it. */
+.reminders-screen .reminder-toolbar { padding-bottom: 4px; border-bottom: 0; }
+.reminders-screen .reminder-heading .text-button {
+  padding: 8px 14px; border: 1px solid #d5e2d0; border-radius: 14px; color: var(--sb-forest-deep);
+  background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05);
+}
+.reminders-screen .day-tabs { padding: 3px; border-radius: 15px; background: var(--sb-tint); }
+.reminders-screen .day-tab.active { color: var(--sb-forest-deep); background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .08), 0 4px 10px -6px rgba(23, 46, 34, .3); }
+.reminders-screen .calendar-day { border-radius: 14px; }
+.reminders-screen .calendar-day[aria-current="date"]:not([aria-pressed="true"]) { color: var(--sb-forest-deep); background: var(--sb-tint-strong); box-shadow: none; }
+.reminders-screen .calendar-day[aria-pressed="true"] { background: linear-gradient(180deg, #2f6547, #1f4a33); box-shadow: 0 6px 14px -7px rgba(31, 74, 51, .7); }
+.reminders-screen .calendar-day.has-tasks { padding-bottom: 7px; }
+.reminders-screen .calendar-day.has-tasks::after { bottom: 6px; }
+.reminders-screen .calendar-day.has-tasks:not([aria-pressed="true"])::after { background: #3d8558; }
+.reminders-screen .calendar-agenda-heading { margin: 22px 2px 10px; }
+.reminders-screen .task-row {
+  margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--sb-line); border-radius: 20px; background: #ffffff; box-shadow: var(--sb-shadow-soft);
+}
+.reminders-screen .task-row.is-done { background: #f6f9f3; box-shadow: none; }
+.reminders-screen .task-complete { border-color: #c9d8c6; background: var(--sb-tint); }
+@media (min-width: 380px) {
+  .reminders-screen .reminder-calendar {
+    margin-top: 12px; padding: 14px 12px 10px; border: 1px solid var(--sb-line); border-radius: 24px; background: #ffffff; box-shadow: var(--sb-shadow);
+  }
+  .reminders-screen .calendar-month { padding-inline: 4px; }
+}
+
+/* Forms, dialogs, login, rewards & preferences sheets in the same Sunlit Botanical craft. */
+.sheet.ledger-sheet[data-form-kind], .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
+  --paper: #f8faf5;
+  border-color: #dbe4d7; border-radius: 26px; background: var(--paper); box-shadow: var(--sb-shadow-pop);
+}
+.sheet.ledger-sheet[data-form-kind] > .sheet-header {
+  border-bottom-color: #e4ebe0; background: rgba(248, 250, 245, .94);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.sheet.ledger-sheet[data-form-kind] .sheet-footer {
+  border-top-color: #e4ebe0; background: rgba(250, 251, 248, .96);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+@media (max-width: 699px) {
+  body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet),
+  body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) { border-radius: 26px 26px 0 0; }
+}
+:is(.sheet.ledger-sheet, .sheet.ledger-parent-sheet, .saas-main .saas-card, .view-reminders) .btn.primary:enabled,
+.sheet.ledger-sheet[data-form-kind] .sheet-footer > .primary:enabled,
+.sheet.ledger-award-dialog .sheet-footer > .primary:enabled,
+.sheet .gift-choice-row > .gift-quick-redeem:enabled,
+.reminders-screen .nav-add:enabled {
+  border-color: var(--sb-forest-deep); color: #ffffff;
+  background: linear-gradient(180deg, #2f6547, #1f4a33);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 8px 18px -10px rgba(31, 74, 51, .75);
+}
+@media (hover: hover) {
+  :is(.sheet.ledger-sheet, .sheet.ledger-parent-sheet, .saas-main .saas-card, .view-reminders) .btn.primary:enabled:hover,
+  .sheet.ledger-sheet[data-form-kind] .sheet-footer > .primary:enabled:hover,
+  .sheet.ledger-award-dialog .sheet-footer > .primary:enabled:hover,
+  .sheet .gift-choice-row > .gift-quick-redeem:enabled:hover,
+  .points-home .points-main-actions .points-add:enabled:hover,
+  .reminders-screen .nav-add:enabled:hover {
+    border-color: #173b27;
+    background: linear-gradient(180deg, #27583d, #193e2a);
+  }
+}
+
+/* Login, account & world backdrop caption */
+.world-stage-shade { background: linear-gradient(90deg, transparent 38%, rgba(244, 248, 241, .12) 60%, rgba(238, 243, 234, .48)); }
+.world-caption {
+  border: 1px solid rgba(217, 227, 213, .95); border-radius: 10px 22px 22px 22px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, .94), rgba(244, 248, 241, .90));
+  box-shadow: 0 2px 8px rgba(23, 46, 34, .06), 0 14px 32px -12px rgba(23, 46, 34, .22);
+}
+.world-eyebrow { color: #3c6047; }
+.world-eyebrow::before { border-color: #467855; background: #a8cda1; }
+.world-caption h2 { color: var(--sb-ink); }
+.world-caption p { color: #4d6255; }
+.saas-main .saas-card {
+  border: 1px solid var(--sb-line); border-radius: 26px; background: #ffffff;
+  box-shadow: 0 -14px 44px rgba(18, 42, 28, .14), var(--sb-shadow-pop);
+}
+.saas-main .saas-card .field :is(input, textarea, select),
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea) {
+  background: #fbfdfb;
+}
+.saas-main .saas-card .field :is(input, textarea, select):focus,
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea):focus {
+  background: #ffffff;
+}
+.saas-footer .btn:not(.primary, .danger, .danger-primary) {
+  border-color: #dbe6d6; border-radius: 15px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05);
+}
+@media (max-width: 700px), (orientation: portrait) {
+  .world-stage-shade { background: linear-gradient(transparent 8%, rgba(244, 248, 241, .14) 28%, #eef3ea 65%); }
+  .world-caption {
+    border-radius: 8px 18px 18px 18px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .94), rgba(244, 248, 241, .90));
+    box-shadow: 0 2px 8px rgba(23, 46, 34, .06), 0 12px 26px -10px rgba(23, 46, 34, .2);
+  }
+  .saas-main .saas-card { border-radius: 28px 28px 0 0; }
+}
+
+/* Rewards catalog & approval spotlight */
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-wallet {
+  padding: 14px 16px; border: 1px solid var(--sb-line); border-radius: 20px;
+  background: linear-gradient(160deg, #edf6e8, #ffffff); box-shadow: var(--sb-shadow-soft);
+}
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history {
+  border: 1px solid #dce6d8; border-radius: 14px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05);
+}
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .request-strip {
+  padding: 14px 16px; border: 1px solid #e7d4a6; border-radius: 20px;
+  color: #3a311e; background: linear-gradient(155deg, #fef8e8, #fffdf6); box-shadow: var(--sb-shadow-soft);
+}
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .status-label { color: #8b5c15; font-weight: 650; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .request-copy strong { color: #2b2212; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .request-copy small { color: #6f5b3a; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .request-actions .danger { border-color: #e4c9c1; color: #8c3d35; background: #ffffff; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .ledger-gift-filters { padding: 3px; border-radius: 15px; background: var(--sb-tint); }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .ledger-gift-filters .filter-tab { border-radius: 12px; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .ledger-gift-filters .filter-tab.active {
+  box-shadow: 0 1px 2px rgba(23, 46, 34, .08), 0 4px 10px -6px rgba(23, 46, 34, .25);
+}
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .rewards-grid {
+  padding: 2px 14px; border: 1px solid var(--sb-line); border-radius: 20px; background: #ffffff; box-shadow: var(--sb-shadow-soft);
+}
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .rewards-grid > :last-child { border-bottom: 0; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-choice-row > .gift-quick-redeem { border-radius: 14px; }
+@media (hover: hover) {
+  .sheet.ledger-gift-sheet[data-form-kind="rewards"] .reward-card:hover { background: transparent; }
+  .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-choice-row:hover { background: #f8fbf5; }
+}
+
+/* Preferences inset cards, behavior picker, records ledger & crisp single focus rings */
+.sheet[data-form-kind="preferences"] .menu-group {
+  padding: 2px 14px; border: 1px solid var(--sb-line); border-radius: 20px; background: #ffffff; box-shadow: var(--sb-shadow-soft);
+}
+.sheet[data-form-kind="preferences"] .menu-row { border-bottom-color: #ebf0e7; }
+.sheet[data-form-kind="preferences"] .menu-symbol { border-radius: 10px; background: var(--sb-tint); }
+.sheet[data-form-kind="preferences"] .preferences-row-action { border-radius: 10px; border-color: #d3e1cd; background: var(--sb-tint); }
+.sheet[data-form-kind="preferences"] [aria-checked="true"] .preferences-switch,
+.parent-device-settings [aria-checked="true"] .preferences-switch { border-color: var(--sb-forest); background: var(--sb-forest); }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .behavior-picker-body { background: transparent; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card {
+  border: 1px solid #dfe8db; border-radius: 14px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .04);
+}
+.sheet[data-form-kind="records"] .points-ledger .history-tabs { border-radius: 15px; background: var(--sb-tint); }
+.sheet[data-form-kind="records"] .points-ledger .history-tabs .day-tab { border-radius: 12px; }
+.sheet[data-form-kind="records"] .points-ledger .record-list {
+  padding: 2px 14px; border: 1px solid var(--sb-line); border-radius: 20px; background: #ffffff; box-shadow: var(--sb-shadow-soft);
+}
+.sheet[data-form-kind="records"] .points-ledger .record-row:last-child { border-bottom: 0; }
+:is(.ledger-sheet, .ledger-parent-sheet, .saas-card) .field :is(input, textarea, select):focus,
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea):focus,
+.sheet.ledger-gift-sheet:is([data-form-kind="request"], [data-form-kind="approve"]) .field textarea:focus,
+.sheet.ledger-award-dialog .field input:focus { border-color: #2f6547; outline: 2px solid #285a3e; outline-offset: -1px; box-shadow: var(--sb-ring); }
+.global-dialog-overlay:has(> .ledger-award-dialog) > .sheet-backdrop { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.sheet.global-dialog.ledger-award-dialog { border-color: #dbe4d7; border-radius: 28px; background: #ffffff; box-shadow: var(--sb-shadow-pop); }
+.ledger-award-summary { border: 1px solid #dbe8d4; border-radius: 20px; background: linear-gradient(160deg, #e9f3e3, #f7fbf4); }
+@media (max-width: 699px) {
+  .sheet.global-dialog.ledger-award-dialog { border-radius: 28px 28px 0 0; }
+}
+.sheet.ledger-sheet .award-options[data-quick="true"] { max-height: 148px; padding: 6px; border: 1px solid #e2ebe0; border-radius: 16px; background: #f2f6ee; }
+.sheet.ledger-sheet .award-option { border-color: #dae5d5; border-radius: 13px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .04); }
+.sheet.ledger-sheet .award-book { border-color: #d2e2cb; background: #f2f8ef; }
+.sheet.ledger-sheet .award-book b { border-radius: 8px; background: #dcebd5; }
+@media (prefers-reduced-motion: no-preference) {
+  .points-home .points-main-actions .btn, .points-home .points-balance-entry, .reminders-screen .calendar-day { transition: background-color .16s ease, box-shadow .16s ease, filter .12s; }
+}
+@media (forced-colors: active) {
+  .points-home :is(.points-wallet, .points-record-days, .points-balance-entry),
+  .reminders-screen :is(.reminder-calendar, .task-row),
+  .sheet.ledger-gift-sheet[data-form-kind="rewards"] .rewards-grid,
+  .sheet[data-form-kind="preferences"] .menu-group,
+  .sheet[data-form-kind="records"] .points-ledger .record-list { border: 1px solid CanvasText; box-shadow: none; }
 }

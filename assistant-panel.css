@@ -355,3 +355,32 @@
   margin-top: .5rem;
 }
 .assistant-calendar-links .assistant-button { min-height: 48px; }
+
+/* Sunlit botanical layer: a calm luminous mark on the empty chat, one card per draft and a lifted composer. */
+.assistant-welcome { flex-direction: column; gap: 20px; }
+.assistant-welcome::before {
+  content: ""; flex: none; width: 68px; height: 68px; border-radius: 50%;
+  background:
+    radial-gradient(ellipse 52% 28% at 34% 18%, rgba(230, 255, 246, .42), transparent 72%),
+    radial-gradient(ellipse 62% 46% at 24% 80%, #4bcaac9c, transparent 76%),
+    radial-gradient(ellipse 66% 62% at 82% 22%, #8273d791, transparent 72%),
+    radial-gradient(circle at 26% 15%, #297f83, #293454);
+  box-shadow: inset 0 1px 3px #d7fff67a, inset 0 -3px 6px #1125404d, 0 16px 38px -14px rgba(21, 83, 101, .55), 0 0 0 8px rgba(49, 134, 128, .08);
+}
+.assistant-panel-header { border-bottom-color: #e6ece3; }
+.assistant-panel .assistant-example::before { border-color: #dfe8db; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05); }
+.assistant-message-content { border-color: #e6ece2; background: #f4f7f1; }
+.assistant-message-user .assistant-message-content { border-color: #d6e5ce; background: #e6f0df; }
+.assistant-message-content:has(.assistant-draft-pending) { padding: 0; border: 0; background: transparent; }
+.assistant-draft-pending { padding: 18px; border: 1px solid #dfe8db; border-radius: 22px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05), 0 14px 34px -20px rgba(23, 46, 34, .32); }
+.assistant-draft-pending .assistant-draft-heading > h3 { font-size: 17px; }
+.assistant-draft-apply { border-radius: 15px; border-color: #1d4630; background: linear-gradient(180deg, #2f6547, #1f4a33); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 8px 18px -10px rgba(31, 74, 51, .75); }
+.assistant-draft-links { gap: 8px; margin-top: 10px; }
+.assistant-draft-link { min-height: 44px; padding: 6px 12px; border: 1px solid #dbe6d7; border-radius: 12px; color: #275339; background: #f6faf3; text-decoration: none; font-size: 13px; font-weight: 600; }
+@media (hover: hover) { .assistant-draft-link:hover { background: #e5efdf; } }
+.assistant-input-row { border-color: #d3ded2; border-radius: 22px; box-shadow: 0 1px 2px rgba(23, 46, 34, .05), 0 10px 26px -16px rgba(23, 46, 34, .35); }
+.assistant-input-row:focus-within { border-color: #53765d; box-shadow: 0 0 0 4px rgba(55, 107, 80, .12), 0 10px 26px -16px rgba(23, 46, 34, .35); }
+@media (forced-colors: active) {
+  .assistant-draft-pending, .assistant-draft-link { border: 1px solid CanvasText; }
+  .assistant-welcome::before { forced-color-adjust: none; }
+}
