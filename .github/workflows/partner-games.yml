@@ -39,14 +39,14 @@ jobs:
         run: npm run test:partner-game:operator
         env:
           PARTNER_OPERATOR_CASE: startup-failure
-      - name: Check yard isolation across two families and a fresh login
-        run: npm run test:pet-home:browser
-        env:
-          PET_HOME_CASE: scope
-      - name: Open a new family's yard for the first time
+      - name: Check empty partner catalog and clean navigation without legacy 3D UI
         run: npm run test:partner-game:browser
         env:
-          PARTNER_GAME_CASE: first-yard
+          PARTNER_GAME_CASE: empty
+      - name: Check partner catalog isolation across two families and a fresh login
+        run: npm run test:partner-game:browser
+        env:
+          PARTNER_GAME_CASE: scope
       - name: Recover from an unavailable game
         run: npm run test:partner-game:operator
         env:

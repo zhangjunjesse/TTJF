@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const M = require('../model.js');
 const ROOT = path.resolve(__dirname, '..');
 const source = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
-const APP = source('app.js'), CLIENT = source('saas-client.js'), FARM = source('farm-ui.js'), HOME = source('home-points.js');
+const APP = source('app.js'), CLIENT = source('saas-client.js'), HOME = source('home-points.js');
 const HOME_PREFERENCE = 'ttjf-device-home-v1';
 const NOW = new Date('2026-11-16T08:00:00Z');
 const { createAssistantService } = require('./assistant-fixture.cjs');
@@ -70,8 +70,7 @@ function harness(options = {}) {
     localStorage: storage, location: { protocol: 'http:', hash: options.hash || '', pathname: '/', search: '' },
     history: { replaceState(unused, title, url) { window.location.hash = ''; window.replacedURL = url; } },
     addEventListener(name, fn) { (windowEvents[name] || (windowEvents[name] = [])).push(fn); },
-    BroadcastChannel: Channel, SpeechRecognition: Speech, requestAnimationFrame(fn) { fn(); }, matchMedia() { return { matches: false }; },
-    FamilyFarmScene: { mount() { calls.scenes++; return { pause() { calls.paused++; }, update() {}, resize() {}, dispose() {}, diagnostics() { return {}; } }; } }
+    BroadcastChannel: Channel, SpeechRecognition: Speech, requestAnimationFrame(fn) { fn(); }, matchMedia() { return { matches: false }; }
   };
   const context = { window, document, location: window.location, localStorage: storage, XMLHttpRequest: XHR, FileReader: Reader, Image,
     navigator: { wakeLock: { request() { return { then(resolve, reject) { wake.push({ resolve, reject }); } }; } } },
@@ -80,10 +79,7 @@ function harness(options = {}) {
     setInterval(fn) { intervals.push(fn); return intervals.length; }, clearInterval() {} };
   vm.createContext(context);
   vm.runInContext(CLIENT, context, { filename: 'saas-client.js' });
-  vm.runInContext(FARM, context, { filename: 'farm-ui.js' });
   vm.runInContext(HOME, context, { filename: 'home-points.js' });
-  const originalDispose = window.FamilyFarmUI.dispose;
-  window.FamilyFarmUI.dispose = function () { calls.disposed++; originalDispose(); };
   // Expose existing functions for invoking asynchronous browser entry points; do
   // not bypass bootstrap or replace any application implementation.
   const marker = "  if (!M) { document.getElementById('app').innerHTML";
@@ -116,8 +112,8 @@ test('v13 auth-first bootstrap never reads origin business caches or creates a s
     assert.deepEqual(h.xhrs.map(x => x.url), ['/api/session']);
     h.pending('/api/session').respond(200, { authenticated: false });
     assert.match(h.html(), /登录/); assert.doesNotMatch(h.html(), /甲私有孩子/);
-    h.intervals.forEach(fn => fn()); h.window.FamilyFarmUI.tick(); h.emitWindow('pageshow', { persisted: false });
-    assert.equal(h.xhrs.length, 1); assert.equal(h.calls.scenes, 0);
+    h.intervals.forEach(fn => fn()); h.emitWindow('pageshow', { persisted: false });
+    assert.equal(h.xhrs.length, 1);
   }
 });
 
@@ -265,7 +261,7 @@ test('v13 current auth/membership failures erase state and foreign envelopes nev
     h.pending('/api/state').respond(failure[0], { code: failure[1] });
     assert.equal(h.state(), null); assert.equal(h.ui().ready, false); assert.doesNotMatch(h.html(), /甲私有孩子|私有草稿|私有原因/);
     assert.deepEqual(Object.keys(h.api.get().drafts), []); assert.equal(h.api.get().serverTime, 0); assert.equal(h.api.get().familyDay, null);
-    assert.ok(h.calls.disposed >= 2); assert.equal(h.window.FamilySaas.status().view, 'checking');
+    assert.equal(h.window.FamilySaas.status().view, 'checking');
   }
   const h = harness(); h.login(); let changed = false;
   h.api.request('GET', '/api/state', null, () => { changed = true; });
@@ -292,7 +288,7 @@ test('v13 late assistant/avatar and wake-lock results cannot affect another fami
 test('v13 visibility/pageshow and cross-tab changes hide content before session recheck; farm and inherited interval stay gated', () => {
   const h = harness(); h.login(); h.document.hidden = true; h.emitDocument('visibilitychange');
   assert.equal(h.state(), null); assert.equal(h.window.FamilySaas.status().ready, false); const count = h.xhrs.length;
-  h.intervals.forEach(fn => fn()); h.window.FamilyFarmUI.tick(); h.window.FamilyFarmUI.afterRender(); assert.equal(h.xhrs.length, count); assert.equal(h.calls.scenes, 0);
+  h.intervals.forEach(fn => fn()); assert.equal(h.xhrs.length, count);
   h.document.hidden = false; h.emitWindow('pageshow', { persisted: true });
   assert.equal(h.pending('/api/session').url, '/api/session'); assert.equal(h.state(), null); assert.doesNotMatch(h.html(), /甲私有孩子/);
   const heldSession = h.pending('/api/session');
@@ -316,7 +312,7 @@ test('v13 runtime flag is explicit and legacy bootstrap still accepts its local 
   const h = harness({ legacy: true }); assert.equal(h.window.FamilySaas, undefined);
   assert.ok(h.calls.reads.includes('little-steps-demo-v1')); assert.ok(h.state().tasks.length); assert.equal(h.calls.normalize, 1);
   assert.equal(h.xhrs.some(x => x.url === '/api/session'), false); assert.equal(h.pending('/api/state').headers['X-Family-ID'], undefined);
-  const index = source('index.html'); const files = ['runtime.js', 'saas-client.js', 'model.js', 'farm-ui.js', 'home-points.js', 'app.js'];
+  const index = source('index.html'); const files = ['runtime.js', 'saas-client.js', 'model.js', 'home-points.js', 'app.js'];
   for (let i = 1; i < files.length; i++) assert.ok(index.indexOf('src="' + files[i - 1] + '"') < index.indexOf('src="' + files[i] + '"'));
   const runtime = { window: {} }; vm.runInNewContext(source('runtime.js'), runtime); assert.equal(runtime.window.__TTJF_SAAS__, false);
 });

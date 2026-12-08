@@ -27,8 +27,8 @@ const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
   '.webmanifest': 'application/manifest+json; charset=utf-8' });
-const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css', '/farm-ui.js',
-  '/farm.css', '/farm-scene.js', '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/world-ui.js', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
+const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css',
+  '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
   '/partner-game-entry.js', '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
 const OPERATOR_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.wav', '.ogg']);

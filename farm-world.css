@@ -23,9 +23,6 @@
   --action-disabled: #e4ddca;
   --action-disabled-ink: #625b49;
   --action-focus: #966210;
-  --world-gutter: clamp(16px, 2.4vw, 36px);
-  --world-panel-width: clamp(360px, 44vw, 620px);
-  --world-mobile-scene: min(28vh, 240px);
 }
 
 body {
@@ -47,89 +44,7 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
 .skip-link { border: 1px solid var(--farm-wood); background: var(--farm-paper); box-shadow: var(--farm-shadow); }
 #app { z-index: 10; }
 
-/* The world stays decorative. Dialog backdrops still own the dismiss click target. */
-#world-stage {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background: radial-gradient(ellipse at 18% 2%, #fff5d3 0, transparent 44%), linear-gradient(#dfe9cb 0%, #d2dfbd 54%, #b9c89c 100%);
-}
-#world-stage[hidden], .world-scene-fallback[hidden] { display: none !important; }
-.world-stage-surface, .world-stage-shade { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
-.world-stage-surface canvas { display: block; width: 100%; height: 100%; }
-.world-stage-shade {
-  background: linear-gradient(90deg, transparent 38%, rgba(240, 233, 207, .12) 60%, rgba(237, 230, 206, .5));
-}
-.world-caption {
-  position: absolute;
-  z-index: 2;
-  bottom: max(36px, 6vh);
-  left: var(--world-gutter);
-  width: 400px;
-  max-width: calc(100% - var(--world-panel-width) - var(--world-gutter) * 3);
-  padding: 19px 23px 21px;
-  border: 1px solid rgba(172, 138, 83, .65);
-  border-radius: 8px 24px 24px 24px;
-  background: linear-gradient(120deg, rgba(255, 250, 230, .96), rgba(255, 246, 220, .86));
-  box-shadow: 0 3px 0 rgba(133, 100, 54, .22), 0 8px 30px rgba(73, 78, 39, .1);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-.world-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 7px;
-  color: #79633c;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: .16em;
-}
-.world-eyebrow::before {
-  content: "";
-  width: 14px;
-  height: 9px;
-  flex: 0 0 auto;
-  border: 1px solid #6b854d;
-  border-radius: 1px 9px 1px 9px;
-  background: #aabd7c;
-  transform: rotate(-20deg);
-}
-.world-caption h2 {
-  color: #544126;
-  font-size: clamp(25px, 2.6vw, 38px);
-  line-height: 1.25;
-  font-weight: 750;
-  letter-spacing: -.04em;
-  text-wrap: balance;
-}
-.world-caption p { margin-top: 10px; color: #796a4f; font-size: 13px; line-height: 1.85; text-wrap: pretty; }
-.world-scene-fallback {
-  position: absolute;
-  z-index: 3;
-  top: 38%;
-  left: var(--world-gutter);
-  right: calc(var(--world-panel-width) + var(--world-gutter) * 2);
-  width: fit-content;
-  max-width: calc(100% - var(--world-panel-width) - var(--world-gutter) * 3);
-  margin-inline: auto;
-  padding: 13px 18px;
-  border: 1px solid #cfbb8c;
-  border-radius: 18px;
-  background: rgba(255, 249, 231, .95);
-  color: #725e3d;
-  box-shadow: var(--farm-small-shadow);
-  font-size: 13px;
-  line-height: 1.7;
-  text-align: center;
-}
-#world-stage[data-scene-state="unavailable"] .world-stage-surface {
-  background: radial-gradient(ellipse 70% 36% at 24% 102%, #8eaa6a 0 65%, transparent 65.5%), radial-gradient(ellipse 55% 34% at 64% 100%, #a8bd7e 0 65%, transparent 65.5%);
-}
-
-/* App chrome uses the same paper, timber and sage hierarchy as the 3D village. */
+/* App chrome stays in crisp 2D with high-contrast dialogs and sheets. */
 .app-shell { background: linear-gradient(145deg, #f6efdb, #eee4cb); }
 .app-header {
   border-bottom: 1px solid rgba(165, 130, 76, .24);
@@ -914,31 +829,19 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
 .reminder-banner-actions { gap: 6px; }
 .reminder-banner-actions .btn + .btn { margin-left: 0; }
 
-/* Account and family pages use the same side panel and control system. */
-.saas-main { display: flex; align-items: flex-start; justify-content: flex-end; padding: var(--world-gutter); }
+/* Account and family pages use centered cards and shared controls. */
+.saas-main { display: flex; align-items: center; justify-content: center; padding: clamp(16px, 2.4vw, 36px); }
 .saas-card {
   position: relative;
-  flex: 0 0 var(--world-panel-width);
-  width: var(--world-panel-width);
-  max-width: none;
-  margin: auto 0;
+  flex: none;
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
   padding: clamp(25px, 3vw, 42px);
   border: 1px solid #b79761;
-  border-radius: 28px 12px 28px 28px;
+  border-radius: 26px;
   background: linear-gradient(150deg, #fffaf0, #f3e7cb);
   box-shadow: var(--farm-shadow), inset 0 1px 0 #fffdf6;
-}
-.saas-card::before {
-  content: "";
-  position: absolute;
-  left: 32px;
-  top: -4px;
-  width: 64px;
-  height: 6px;
-  border: 1px solid #b18c50;
-  border-radius: 4px;
-  background: #d9b570;
-  box-shadow: inset 0 1px 0 #f9dda4;
 }
 .saas-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #907449; font-size: 12px; font-weight: 650; letter-spacing: .1em; }
 .saas-brand::before { content: ""; flex: 0 0 22px; height: 22px; border-radius: 5px; background: url("assets/app-icon.png") center / contain no-repeat; }
@@ -984,130 +887,10 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
 .loading-mark { font-size: 27px; color: #79602f; }
 .loading-screen p { color: #927d52; }
 .toast { border: 1px solid #8c754c; border-radius: 15px; color: #fff7df; background: #635333; box-shadow: 0 4px 0 rgba(60, 47, 24, .16), 0 10px 30px rgba(60, 47, 24, .14); }
-.farm-scene-fallback { color: #6c784b; background: linear-gradient(140deg, #e7edc9, #cbdca9); }
-.farm-scene-fallback strong { color: #5f6b3e; }
-.farm-scene-fallback .pet-growth-portrait { max-height: 100%; }
-.pet-still-caption { position: absolute; bottom: 8px; right: 10px; color: #344526; font-size: 12px; }
-.farm-scene-fallback p { color: #79835c; }
 .farm-retry, .farm-error { border-color: #dcb778; color: #886537; background: #fff0ca; }
 
-/* Farm HUD preserves the renderer's existing camera and viewport measurements. */
-.farm-game-sheet { background: #b4c88b; }
-.farm-game-sheet .sheet-heading, .farm-game-sheet .sheet-header .icon-button, .farm-game-sheet .farm-home-link {
-  border-color: #9d7947;
-  color: #775b34;
-  background: linear-gradient(#fffae9, #f3e4bb);
-  box-shadow: inset 0 1px 0 #fffdf2, 0 3px 0 #a7834c, 0 7px 14px rgba(89, 70, 30, .09);
-}
-.farm-game-sheet > .farm-tabs, .farm-game-sheet .farm-plots, .farm-game-sheet > .farm-toolbar { border-color: #9f7b44; background: #d6b47b; box-shadow: inset 0 1px 0 #edcd95, 0 3px 0 #9e7a44; }
-.farm-game-sheet .farm-tab.active { color: #6b7c41; background: linear-gradient(#fffbea, #f8eac7); }
-.farm-game-sheet .farm-tool { border-color: #b8975d; color: #7b5e33; background: linear-gradient(#fffae9, #f2dfb1); }
-.farm-game-sheet .farm-tool-primary { border-color: #4b6737; color: var(--action-on-primary); background: linear-gradient(var(--action-primary), #415d2c); }
-.farm-game-sheet .farm-camera-button { border-color: #92703c; color: #7f5e2b; background: linear-gradient(#f8e2ac, #d9b574); box-shadow: inset 0 1px 0 #ffedc3, 0 3px 0 #9f7c43; }
-.farm-game-sheet > .farm-focus-panel { border-color: #aa8751; background: linear-gradient(#fff9e8, #f5e9ca); box-shadow: inset 0 1px 0 #fff, 0 4px 0 #a5824b, 0 12px 28px rgba(74, 61, 28, .15); scrollbar-width: thin; scrollbar-color: #c8ae79 transparent; }
-.farm-world-status { border-color: #c3a76e; color: #6e5934; background: rgba(255, 248, 222, .96); }
-.farm-game-sheet .farm-plot { border-color: #c4a877; background: linear-gradient(#fff9e9, #f7eac8); }
-.farm-game-sheet .farm-plot.ready { border-color: #9ead65; background: linear-gradient(#f3f5d9, #e1e9b1); }
-.farm-catalog-item, .farm-seed, .farm-animal-row, .farm-companion-care { border-color: #dfca9e; background: #fffaf0; }
-.farm-catalog-art, .farm-detail-art { background: linear-gradient(140deg, #e9edcf, #dce5b8); }
-.farm-catalog-copy > strong, .farm-animal-row strong, .farm-seed strong { color: #697444; }
-.farm-seed.selected { border-color: #91a45d; background: #edf2d4; }
-.farm-tabs { border: 1px solid #d1bd8b; background: #eaddb9; }
-.farm-tab { color: #8a7247; }
-.farm-tab.active { color: #667a3f; background: #fffae9; }
-.farm-note, .farm-intro p, .farm-companion-care p { color: #8a7b55; }
-.farm-crop-count { border-color: #d9c28f; background: #fff6dc; }
-.farm-album-card { border-color: #c3c596; background: #ecf0d4; }
-.farm-album-card.achieved { border-color: #d4be7c; background: #fff1c5; }
-.farm-link + .farm-link { border-top-color: #eadabb; }
-
-/* Wide screens reserve a quiet left stage and a usable, consistently aligned panel. */
-@media (min-width: 701px) and (orientation: landscape) {
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .app-shell { background: transparent; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]).sheet-open .app-shell { visibility: hidden; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet-overlay:not(.global-dialog-overlay) {
-    align-items: center;
-    justify-content: flex-end;
-    padding: var(--world-gutter);
-  }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet-overlay:not(.global-dialog-overlay) > .sheet-backdrop { background: transparent; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet:not(.global-dialog) {
-    width: var(--world-panel-width);
-    max-width: none;
-    height: calc(var(--app-height, 100vh) - var(--world-gutter) * 2);
-    max-height: calc(var(--app-height, 100vh) - var(--world-gutter) * 2);
-    margin: 0;
-    border-radius: 26px 12px 26px 26px;
-  }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet-grip { display: none; }
-  body[data-world-route="reminders"]:not(.sheet-open, [data-world-layout="page"]) .app-shell {
-    position: absolute;
-    inset: var(--world-gutter) var(--world-gutter) var(--world-gutter) auto;
-    width: var(--world-panel-width);
-    height: calc(var(--app-height, 100vh) - var(--world-gutter) * 2);
-    border: 1px solid #b79761;
-    border-radius: 26px 12px 26px 26px;
-    background: linear-gradient(150deg, #fff8e8, #f2e8d0);
-    box-shadow: var(--farm-shadow);
-  }
-  body[data-world-route="reminders"] .app-header { min-height: 78px; padding: 13px 22px; }
-  body[data-world-route="reminders"] .bottom-nav { padding: 10px 18px; }
-  body[data-world-route="reminders"] .nav-item { flex-direction: row; min-height: 48px; padding: 8px 12px; font-size: 14px; }
-  body[data-world-route="reminders"] .nav-item .icon { margin-right: 6px; }
-  body[data-world-route="reminders"] .voice-entry { min-width: 92px; min-height: 48px; margin-left: 10px; padding: 8px 10px; font-size: 14px; }
-  body[data-world-route="reminders"] .reminder-banner { display: block; }
-  body[data-world-route="reminders"] .reminder-banner-actions { margin-top: 10px; }
-  body[data-world-route="reminders"] .reminder-banner-actions .btn { flex: 1; }
-  .sheet .farm-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sheet .farm-seed { min-height: 145px; }
-  .sheet .farm-seed .farm-art { width: 64px; height: 64px; }
-}
-
-/* Portrait is a window onto the village above a scrollable sheet. */
+/* Sheets and reminders use responsive portrait and desktop spacing. */
 @media (max-width: 700px), (orientation: portrait) {
-  :root { --world-gutter: 14px; --world-panel-width: calc(100vw - 28px); }
-  .world-stage-shade { background: linear-gradient(transparent 8%, rgba(242, 234, 208, .12) 28%, #efe6ce 65%); }
-  .world-caption {
-    top: calc(12px + env(safe-area-inset-top));
-    left: 16px;
-    bottom: auto;
-    width: auto;
-    max-width: calc(100% - 32px);
-    padding: 10px 14px 12px;
-    border-radius: 7px 18px 18px 18px;
-    background: rgba(255, 249, 228, .92);
-    box-shadow: 0 2px 0 rgba(144, 107, 48, .2), 0 7px 18px rgba(79, 83, 39, .07);
-  }
-  .world-eyebrow { margin-bottom: 3px; font-size: 10px; letter-spacing: .1em; }
-  .world-caption h2 { font-size: clamp(20px, 5vw, 27px); line-height: 1.3; }
-  .world-caption p { display: none; }
-  .world-scene-fallback {
-    top: calc(var(--world-mobile-scene) * .64);
-    left: 16px;
-    right: 16px;
-    max-width: calc(100% - 32px);
-    padding: 7px 12px;
-    border-radius: 11px;
-    font-size: 11px;
-  }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .app-shell { background: transparent; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]).sheet-open .app-shell { visibility: hidden; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet-overlay:not(.global-dialog-overlay) { align-items: flex-end; padding: 0; }
-  /* Give the covered part of the screen back to the form before shrinking the editor. */
-  .sheet-overlay, .saas-main {
-    --form-scene: max(0px, calc(var(--world-mobile-scene) - var(--form-covered-height, 0px)));
-  }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet-overlay:not(.global-dialog-overlay) > .sheet-backdrop { background: transparent; }
-  body[data-world-route]:not([data-world-route="farm"], [data-world-layout="page"]) .sheet:not(.global-dialog) {
-    width: 100%;
-    max-width: 100%;
-    height: calc(var(--app-height, 100vh) - var(--form-scene));
-    max-height: calc(var(--app-height, 100vh) - var(--form-scene));
-    margin: 0;
-    border-radius: 24px 24px 0 0;
-    border-bottom: 0;
-    box-shadow: 0 -5px 28px rgba(104, 85, 40, .12), inset 0 1px 0 #fffcf0;
-  }
   .sheet:not(.farm-game-sheet) > .sheet-header { min-height: 66px; padding: 5px 10px 9px; }
   .sheet:not(.farm-game-sheet) .sheet-heading { padding-inline: 9px; }
   .sheet:not(.farm-game-sheet) .sheet-header h2 { font-size: 19px; }
@@ -1117,50 +900,15 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
   .sheet:not(.farm-game-sheet) .sheet-save { padding-inline: 12px; }
   .behavior-picker-body { padding: 16px 18px 12px; }
   .picker-footer { padding: 10px 18px; }
-  .saas-main { display: block; padding: var(--form-scene) 0 0; padding-bottom: 0; }
-  .saas-card {
-    width: 100%;
-    min-height: calc(var(--app-height, 100vh) - var(--form-scene));
-    max-width: none;
-    margin: 0;
-    padding: 25px 24px;
-    padding-bottom: calc(25px + env(safe-area-inset-bottom));
-    border-bottom: 0;
-    border-radius: 26px 26px 0 0;
-    box-shadow: 0 -5px 28px rgba(104, 85, 40, .12), inset 0 1px 0 #fffcf0;
-  }
-  .saas-card::before { top: 10px; left: calc(50% - 17px); width: 34px; height: 3px; border: 0; border-radius: 4px; background: #cfb88a; box-shadow: none; }
   .saas-brand { margin-top: 3px; margin-bottom: 9px; }
   .saas-card h1 { font-size: 27px; }
   .saas-short-status:empty { margin-block: 11px; }
   .saas-footer { margin-top: 23px; }
-  body[data-world-route="reminders"]:not(.sheet-open, [data-world-layout="page"]) .app-shell {
-    position: absolute;
-    top: var(--world-mobile-scene);
-    width: 100%;
-    height: calc(var(--app-height, 100vh) - var(--world-mobile-scene));
-    border: 1px solid #c0a06a;
-    border-bottom: 0;
-    border-radius: 24px 24px 0 0;
-    background: linear-gradient(150deg, #fff8e8, #f2e8d0);
-    box-shadow: 0 -5px 24px rgba(93, 80, 39, .1);
-  }
-  body[data-world-route="reminders"] .app-header { min-height: 69px; padding: 10px 17px; }
-  body[data-world-route="reminders"] .reminders-screen { padding: 8px 17px 24px; }
-  body[data-world-route="reminders"] .bottom-nav { gap: 8px; min-height: 68px; padding: 8px 13px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
-  body[data-world-route="reminders"] .main-tabs { flex: 2; }
-  body[data-world-route="reminders"] .nav-item { flex-direction: row; min-height: 48px; padding: 6px 8px; font-size: 14px; }
-  body[data-world-route="reminders"] .nav-item .icon { width: 20px; height: 20px; margin: 0 5px 0 0; }
-  body[data-world-route="reminders"] .voice-entry { flex: 1; min-width: 0; min-height: 48px; margin-left: 0; padding: 6px 8px; font-size: 14px; }
   .reminder-banner { margin: 10px 17px; }
   .reminder-heading { margin-top: 3px; }
   .reminder-heading h2 { font-size: 25px; }
   .reminder-toolbar .day-tab { min-width: 48px; padding-inline: 10px; }
   .reminder-toolbar .day-tab small { display: none; }
-  .farm-toolbar { gap: 5px; }
-  .farm-tool { padding-inline: 3px; }
-  .farm-game-sheet .farm-plots { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .farm-game-sheet .farm-plot { min-width: 0; min-height: 68px; }
   .sheet .reward-card { padding: 13px; }
   .sheet .reward-info { margin-left: 11px; }
   .context-ai-input { flex-wrap: wrap; }
@@ -1168,16 +916,8 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
   .context-ai-actions { margin-left: auto; }
 }
 
-/* Tablet portrait has space for a wider paper margin without losing the scene. */
 @media (min-width: 701px) and (orientation: portrait) {
-  :root { --world-mobile-scene: min(30vh, 330px); }
-  .world-caption { top: 28px; left: 30px; padding: 16px 21px; }
-  .world-eyebrow { font-size: 11px; }
-  .world-caption h2 { font-size: 30px; }
-  .world-caption p { display: block; margin-top: 7px; }
-  .saas-card { padding: 34px max(36px, calc((100% - 540px) / 2)); padding-bottom: calc(34px + env(safe-area-inset-bottom)); }
   .sheet:not(.farm-game-sheet) .sheet-body, .behavior-picker-body { padding-inline: max(28px, calc((100% - 590px) / 2)); }
-  body[data-world-route="reminders"] .reminders-screen { max-width: 660px; width: 100%; margin-inline: auto; padding-inline: 28px; }
   .sheet .picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
@@ -1209,11 +949,6 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
   .picker-grid .behavior-card { grid-template-columns: 22px minmax(0, 1fr); column-gap: 6px; padding-inline: 9px; }
   .picker-grid .behavior-symbol { width: 23px; height: 25px; }
   .picker-grid .behavior-copy b { font-size: 13px; }
-  .farm-game-sheet > .farm-yard-tray { left: 8px; right: 8px; }
-  .farm-game-sheet .farm-plots { gap: 1px; padding: 2px; }
-  .farm-game-sheet .farm-plot { min-width: 0; }
-  .farm-home-card .farm-tool { font-size: 11px; gap: 3px; }
-  .farm-home-card .farm-tool-art { width: 23px; height: 23px; }
   .redemption-math { padding-inline: 7px; }
   .redemption-math b { font-size: 23px; }
   .pet-scene-card { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 7px; padding-inline: 10px; }
@@ -1263,29 +998,12 @@ input::placeholder, textarea::placeholder { color: #7d7058; opacity: 1; }
 
 /* Short layout viewport, including browsers that resize the layout for the keyboard. */
 @media (max-height: 620px) {
-  :root { --world-gutter: 12px; --world-mobile-scene: 104px; }
-  .world-caption { padding: 11px 16px; bottom: 22px; }
-  .world-caption h2 { font-size: 25px; }
-  .world-caption p { display: none; }
   .saas-card { padding-top: 25px; padding-bottom: 25px; }
   .sheet:not(.farm-game-sheet) > .sheet-header { min-height: 60px; padding-top: 5px; padding-bottom: 7px; }
   .sheet:not(.farm-game-sheet) .sheet-body { padding-top: 14px; }
   .sheet:not(.farm-game-sheet) .sheet-footer { padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
 }
-@media (max-height: 620px) and (max-width: 700px), (max-height: 620px) and (orientation: portrait) {
-  .world-caption { top: calc(8px + env(safe-area-inset-top)); bottom: auto; padding: 8px 12px; }
-  .world-caption h2 { font-size: 19px; }
-  .world-eyebrow { font-size: 9px; margin-bottom: 2px; }
-  .world-scene-fallback { top: 75px; padding: 3px 9px; font-size: 10px; }
-  body[data-world-route="reminders"] .app-header { min-height: 58px; padding-block: 5px; }
-  body[data-world-route="reminders"] .bottom-nav { min-height: 60px; padding-top: 5px; padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
-}
 @media (max-height: 430px) and (max-width: 700px), (max-height: 430px) and (orientation: portrait) {
-  :root { --world-mobile-scene: 64px; }
-  .world-caption { padding-block: 7px; }
-  .world-eyebrow { display: none; }
-  .world-scene-fallback { top: 36px; left: auto; right: 12px; max-width: 54%; padding: 1px 7px; font-size: 9px; }
-  .world-caption h2 { font-size: 18px; }
   .sheet:not(.farm-game-sheet) > .sheet-grip { display: none; }
 }
 

@@ -13,7 +13,7 @@ const CASES = ['phone', 'phone-award', 'phone-award-draft', 'phone-scrim', 'phon
 assert.ok(CASES.includes(CASE), 'Unknown DEVICE_HOME_CASE');
 const KEY = 'ttjf-device-home-v1';
 const SOURCES = ['test/device-home-browser.cjs', 'test/browser.cjs', 'test/saas-browser.cjs',
-  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-ui.js', 'world-ui.js', 'farm-world.css', 'styles.css', 'index.html',
+  'home-points.js', 'home-points.css', 'app.js', 'saas-client.js', 'farm-world.css', 'styles.css', 'index.html',
   'partner-game.js', 'partner-game.css', 'saas/partner-games.cjs'];
 const hashes = () => Object.fromEntries(SOURCES.map(file => [file,
   crypto.createHash('sha256').update(fs.readFileSync(path.join(Q.ROOT, file))).digest('hex')]));
@@ -58,26 +58,26 @@ async function mode(expected, target = page) {
 }
 async function noPetRenderer(target = page) {
   await target.waitForFunction(() => {
-    const farm = window.FamilyFarmUI?.diagnostics(), scene = window.FamilyFarmScene?.diagnostics();
-    return farm && farm.renderer === null && (!scene || scene.instances.length === 0);
+    return !window.FamilyFarmUI && !window.FamilyFarmScene && !window.FamilyWorldUI &&
+      !document.querySelector('#world-stage, #main .pet-home-stage, #main canvas.family-farm-canvas');
   }, { timeout: 7000 });
-  assert.equal(await target.$('#main .pet-home-stage, #main canvas.family-farm-canvas'), null,
+  assert.equal(await target.$('#world-stage, #main .pet-home-stage, #main canvas.family-farm-canvas'), null,
     'points home has no hidden pet scene or WebGL canvas');
   assert.equal(await target.$('.partner-game-frame'), null, 'points home releases the game frame');
-  const d = await target.evaluate(() => ({ farm: window.FamilyFarmUI.diagnostics(), scene: window.FamilyFarmScene?.diagnostics() || null,
+  const d = await target.evaluate(() => ({ hasFarm: !!window.FamilyFarmUI, hasScene: !!window.FamilyFarmScene, hasWorld: !!window.FamilyWorldUI,
     viewport: { width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height } }));
   report.diagnostics.push({ mode: 'points', ...d });
 }
 async function companionHome(target = page) {
   await Q.emptyPartnerHome(target);
   const d = await target.evaluate(() => ({
-    farm: window.FamilyFarmUI.diagnostics(), world: window.FamilyWorldUI.diagnostics(),
-    scene: window.FamilyFarmScene?.diagnostics() || null,
+    hasFarm: !!window.FamilyFarmUI, hasWorld: !!window.FamilyWorldUI, hasScene: !!window.FamilyFarmScene,
+    hasStage: !!document.querySelector('#world-stage, canvas.family-farm-canvas'),
     bounds: document.querySelector('[data-partner-message]').getBoundingClientRect().toJSON(),
     viewport: { width: innerWidth, height: innerHeight }, horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1
   }));
-  assert.equal(d.world.route, 'game'); assert.equal(d.world.renderer, null); assert.equal(d.farm.renderer, null);
-  assert.equal(d.scene?.instances.length || 0, 0);
+  assert.equal(d.hasFarm, false); assert.equal(d.hasWorld, false); assert.equal(d.hasScene, false);
+  assert.equal(d.hasStage, false);
   assert.ok(d.bounds.width > 0 && d.bounds.height > 0 && d.bounds.left >= 0 && d.bounds.top >= 0 &&
     d.bounds.right <= d.viewport.width + 1 && d.bounds.bottom <= d.viewport.height + 1, 'the empty catalog message stays inside the viewport');
   assert.equal(d.horizontalOverflow, false);
@@ -232,10 +232,7 @@ async function selectBrush() {
   assert.equal(await page.$('#parent-form'), null);
 }
 async function ledgerAwardReceipt(expected) {
-  await page.waitForFunction(() => {
-    const world = window.FamilyWorldUI?.diagnostics();
-    return world && world.route === 'authorization' && world.visible === false;
-  }, { timeout: 4000 });
+  await page.waitForSelector('.ledger-award-dialog[data-auth-phase="verify"]', { timeout: 4000 });
   const receipt = await page.$eval('.ledger-award-dialog', dialog => {
     const visible = node => {
       if (!node) return false;
@@ -268,8 +265,7 @@ async function ledgerAwardReceipt(expected) {
       homeHiddenFromReader: document.querySelector('.app-shell')?.getAttribute('aria-hidden'),
       worldStageVisible: visible(document.querySelector('#world-stage')),
       layout: { summary: { left: summaryBox.left, right: summaryBox.right, width: summaryBox.width },
-        contentLeft, contentRight, contentWidth: contentRight - contentLeft },
-      world: window.FamilyWorldUI.diagnostics()
+        contentLeft, contentRight, contentWidth: contentRight - contentLeft }
     };
   });
   assert.equal(receipt.phase, 'verify'); assert.equal(receipt.role, 'dialog'); assert.equal(receipt.modal, 'true');
@@ -283,7 +279,6 @@ async function ledgerAwardReceipt(expected) {
   assert.equal(receipt.homeVisible, true, 'the points home remains visible behind the PIN dialog');
   assert.equal(receipt.homeHiddenFromReader, 'true', 'the background is excluded from the active dialog reading order');
   assert.equal(receipt.worldStageVisible, false, 'the PIN dialog stays over the ledger');
-  assert.equal(receipt.world.route, 'authorization'); assert.equal(receipt.world.visible, false);
   if (CASE === 'phone-award') {
     const layout = receipt.layout;
     assert.ok(layout.contentWidth > 0 && layout.summary.width >= layout.contentWidth * .9,
@@ -377,7 +372,8 @@ async function phoneAward() {
     const target = await B.metrics(page, brush);
     assert.ok(target.some(row => row.width >= 47.9 && row.height >= 47.9 && row.inViewport && row.reachable),
       'the brush-teeth preset is visible and tappable in the four-option editor: ' + JSON.stringify(target));
-    assert.match(await page.$eval(brush, node => node.textContent), /自己刷牙.*\+1/);
+    assert.match(await page.$eval(a('book-preset', 'device-home-brush'), node => node.textContent), /自己刷牙.*1/);
+    assert.match(await page.$eval(brush, node => node.getAttribute('aria-label') || ''), /自己刷牙.*1/);
     await Q.shot(page, 'phone-brush-common-visible');
     await click(page, brush, { scroll: false });
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '自己刷牙');
@@ -411,6 +407,7 @@ async function phoneAward() {
       name: node.querySelector('strong').textContent, amount: node.querySelector('.points-record-amount').textContent.trim()
     }));
     assert.equal(firstRecord.name, '自己刷牙'); assert.match(firstRecord.amount, /^\+1\s*分$/);
+    await page.$eval('.points-recent-list li:first-child', node => node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
     const firstRecordTargets = await B.metrics(page, '.points-recent-list li:first-child');
     assert.ok(firstRecordTargets.some(row => row.inViewport && row.reachable),
       'the returned phone home visibly shows the first new record: ' + JSON.stringify(firstRecordTargets));

@@ -32,8 +32,6 @@ async function launcherLayout(page, name) {
     const controls = Array.from(nav.querySelectorAll('[data-action="nav"], .assistant-launcher')).map(node => ({
       id:node.classList.contains('assistant-launcher') ? 'assistant' : node.dataset.id, ...measure(node)
     }));
-    const stage = document.querySelector('#world-stage');
-    const splitScene = document.body.dataset.worldRoute === 'reminders' && matchMedia('(min-width:701px) and (orientation:landscape)').matches;
     const style = getComputedStyle(launcher), bounds = launcher.getBoundingClientRect();
     const radius = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
     const corners = ['borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius'].map(key => {
@@ -46,7 +44,7 @@ async function launcherLayout(page, name) {
         pointerEvents:value.pointerEvents, background:value.backgroundImage, mask:value.maskImage, fill:value.backgroundColor};
     });
     return { viewport:{width:innerWidth,height:innerHeight}, nav:nav.getBoundingClientRect().toJSON(), controls,
-      sceneBottom:splitScene && stage && rendered(stage) ? stage.getBoundingClientRect().bottom : null,
+      sceneBottom:null,
       entries:Array.from(document.querySelectorAll('[data-action="assistant-open"]')).filter(rendered).map(node =>
         node === launcher ? 'launcher' : node.closest('.reminders-screen') ? node.innerText.trim() : 'unexpected'),
       aria:launcher && { label:launcher.getAttribute('aria-label'), controls:launcher.getAttribute('aria-controls'), popup:launcher.getAttribute('aria-haspopup') },

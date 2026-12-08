@@ -223,23 +223,27 @@ async function award() {
     const before = await sql(), marker = env.calls.length;
     await Q.pointsHome(page); await openCustom({points:7});
     await page.evaluate(() => {
-      const complete = window.FamilyFarmUI.complete;
-      window.__uiCompletedActions = [];
-      window.FamilyFarmUI.complete = function (action) {
-        window.__uiCompletedActions.push({ type: action.type, id: action.id });
-        return complete.apply(this, arguments);
+      window.__uiReceiptCount = 0;
+      const observe = () => {
+        const toast = document.querySelector('#toast');
+        if (!toast || window.__uiToastObserver) return;
+        window.__uiToastObserver = new MutationObserver(() => {
+          if (toast.classList.contains('points-receipt') && !toast.hidden) window.__uiReceiptCount++;
+        });
+        window.__uiToastObserver.observe(toast, { attributes: true, attributeFilter: ['class', 'hidden'] });
       };
+      observe();
     });
     await submitHomeAward(marker, before, { clickCount: 2 });
     assert.deepEqual(await sql(), before);
     await finish('000000');
     await page.waitForFunction(() => { const error = document.querySelector('#parent-error'); return error && !error.hidden; });
     assert.deepEqual(await sql(), before); assert.equal(recent(marker, '/api/action').length, 0);
-    assert.deepEqual(await page.evaluate(() => window.__uiCompletedActions), [], 'wrong PIN triggers no success presentation');
+    assert.equal(await page.evaluate(() => window.__uiReceiptCount), 0, 'wrong PIN triggers no success presentation');
     await click(page, '.sheet-footer ' + a('parent-cancel'));
     await submitHomeAward(env.calls.length, before); await Q.shot(page, 'parent-pin'); await finish(PIN, true);
-    assert.equal(await page.evaluate(() => window.__uiCompletedActions.filter(action => action.type === 'points.add').length), 1);
     await page.waitForSelector('#toast.points-receipt', { visible: true });
+    assert.equal(await page.evaluate(() => window.__uiReceiptCount >= 1), true);
     assert.match(await page.$eval('#toast.points-receipt', node => node.textContent), /合成核对行为.*\+7 分/);
     assert.equal(await page.$eval('[data-testid="available-points"]', node => node.textContent), '7');
     await Q.shot(page, 'award-success-receipt');

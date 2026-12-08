@@ -196,14 +196,14 @@ async function disabled() {
 async function runTest() {
   try {
     browser = await B.launch(); report.browser = await browser.version(); persist();
-    const state = M.apply(M.createSeed(new Date(B.FIXTURE_TIME)), { id: 'contrast-farm-start', type: 'farm.start' }, new Date(B.FIXTURE_TIME));
+    const state = M.createSeed(new Date(B.FIXTURE_TIME));
     env = await B.createEnvironment(browser, { state }); page = await env.newPage({ width: 390, height: 844 });
     page.setDefaultTimeout(5000); page.setDefaultNavigationTimeout(10000); await env.load(page);
-    await B.homeView(page, 'companion');
-    await audit('home-primary', '.credit-add');
-    // Audit the button as one composited control, including every nested text run
-    // and the redeemable badge fill under the button's active brightness filter.
-    await audit('wallet-balance-history', '.credit-score');
+    await B.homeView(page, 'points');
+    await audit('home-primary', '.points-add');
+    await audit('home-rewards', '.points-redeem');
+    // Audit the wallet balance link as one composited control including every nested label and total.
+    await audit('wallet-balance-history', '.points-balance-entry');
     const wallet = report.controls.find(control => control.label === 'wallet-balance-history');
     for (const stateResult of wallet.states) {
       const labels = stateResult.textRuns.map(text => text.label), totals = M.totals(state);
@@ -211,31 +211,20 @@ async function runTest() {
         assert.ok(labels.includes(label), 'wallet contrast includes ' + label + ' in ' + stateResult.state);
       }
     }
-    await audit('wallet-rewards', '.credit-rewards');
-    await audit('home-pet-touch', '.pet-home-card ' + a('farm-pet-touch'));
-    for (const care of ['feed', 'wash', 'train']) await audit('home-pet-' + care, '.pet-home-card ' + a('farm-pet-play', care));
-    await audit('home-pet-preview', '.pet-home-card ' + a('farm-pet-preview'));
-    await B.click(page, a('farm-pet-preview'));
-    await audit('gallery-selected-stage', a('farm-pet-stage') + '[aria-pressed="true"]');
-    await audit('gallery-future-stage', a('farm-pet-stage', 5));
-    await audit('gallery-default-selected', a('farm-pet-look', 'default'));
-    await audit('gallery-festival-available', a('farm-pet-look', 'festival'));
-    await B.click(page, a('farm-pet-look', 'festival'));
-    await audit('gallery-default-available', a('farm-pet-look', 'default'));
-    await audit('gallery-festival-selected', a('farm-pet-look', 'festival'));
-    await B.click(page, a('farm-pet-current'));
-    await B.click(page, a('add-points')); await audit('picker-award-entry', '.sheet .picker-custom-award');
+    await B.click(page, a('add-points'));
+    await page.waitForSelector('#editor-form');
+    await audit('points-save', B.SELECTORS.submit);
     await B.click(page, '.sheet ' + a('point-list')); await audit('template-create', '.sheet .template-create');
-    await B.closeSheet(page);
-    await B.click(page, '.sheet ' + a('points-new')); await audit('points-save', B.SELECTORS.submit);
+    await home();
+    await B.click(page, a('add-points'));
+    await page.waitForSelector('#editor-form');
     await B.fillForm(page, { name: '自主阅读', points: 5, reason: '主动分享今天读到的故事' });
     await B.click(page, B.SELECTORS.submit); await B.confirmPoints(page);
     await page.waitForSelector(B.SELECTORS.answer);
     await audit('parent-pin', B.SELECTORS.answer, ['.parent-dialog-prompt', '.parent-dialog .field > span']);
     await audit('parent-submit', B.SELECTORS.verify);
     await home(); await B.click(page, a('jump-rewards'));
-    await audit('rewards-history-entry', '.rewards-history-entry');
-    await home(); await B.click(page, a('farm-open')); await audit('farm-harvest', '.farm-game-sheet .farm-tool-primary');
+    await audit('rewards-history-entry', '.gift-history');
     await home(); await B.click(page, a('home-inbox')); await audit('reminder-complete', '.sheet .reminder-primary');
     await home(); await B.navigate(page, 'reminders'); await B.click(page, a('task-edit', 'task-reading'));
     await B.click(page, '.sheet ' + a('task-delete')); await page.waitForSelector('#parent-form .danger-primary');

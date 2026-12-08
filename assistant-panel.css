@@ -94,25 +94,6 @@
 .assistant-sheet-entry:active { background: #e2ebdd; }
 .assistant-launcher:focus-visible { outline: 2px solid #445394; outline-offset: 1px; }
 .assistant-sheet-entry:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
-/* The reminder list has its own side panel on landscape tablets. Keep the
-   shared navigation aligned with the viewport and clear of the list. */
-@media (min-width: 701px) and (orientation: landscape) {
-  body[data-world-route="reminders"] {
-    --assistant-dock-height: calc(60px + env(safe-area-inset-bottom, 0px));
-  }
-  body[data-world-route="reminders"]:has(.assistant-dock) #world-stage { bottom: var(--assistant-dock-height); }
-  body[data-world-route="reminders"]:not(.sheet-open, [data-world-layout="page"]) .app-shell:has(.assistant-dock) {
-    height: calc(var(--app-height, 100vh) - 2 * var(--world-gutter) - var(--assistant-dock-height));
-  }
-  body[data-world-route="reminders"]:not([data-world-layout="page"]) .bottom-nav.assistant-dock {
-    position: fixed;
-    inset-inline: 0;
-    bottom: 0;
-    height: var(--assistant-dock-height);
-    min-height: var(--assistant-dock-height);
-    padding: 5px 12px calc(6px + env(safe-area-inset-bottom, 0px));
-  }
-}
 @media (forced-colors: active) {
   .assistant-orb { forced-color-adjust: none; border: 1px solid ButtonText; background: ButtonFace; box-shadow: none; }
   .assistant-orb::before, .assistant-orb::after { content: none; }

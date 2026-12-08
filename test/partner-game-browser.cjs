@@ -13,7 +13,6 @@ const openPartner = page => B.homeView(page, 'companion');
 
 async function empty(page, env, familyId) {
   const before = (await env.api(page, '/api/state')).body;
-  assert.equal(before.state.farm.initialized, true);
   const marker = env.calls.length;
   await Q.check('A family opens the empty catalog without a game document or an error', async () => {
     const [selection] = await Promise.all([page.waitForResponse(isSelection), openPartner(page)]);
@@ -23,7 +22,7 @@ async function empty(page, env, familyId) {
     await Q.emptyPartnerHome(page);
     await Q.shot(page, 'partner-empty');
   });
-  await Q.check('Points, reminders, and the previous family farm stay reachable from the partner page', async () => {
+  await Q.check('Points and reminders stay reachable and legacy 3D yard links remain removed', async () => {
     await click(page, action('nav', 'reminders'));
     await page.waitForFunction(() => FamilyDemo.getUI().view === 'reminders');
     await Q.pointsHome(page);
@@ -32,13 +31,9 @@ async function empty(page, env, familyId) {
     await openPartner(page); await Q.emptyPartnerHome(page);
     await click(page, action('preferences'));
     assert.equal(await page.$(action('garden-tasks')), null);
-    await click(page, action('pet-hub'));
-    await page.waitForFunction(() => FamilyDemo.getUI().form === 'petHub');
-    assert.match(await page.$eval('.sheet-header', node => node.textContent), /伙伴档案/);
-    await click(page, '.legacy-farm-entry ' + action('farm-open'));
-    await page.waitForFunction(() => FamilyDemo.getUI().form === 'farm' && FamilyDemo.getUI().farmStatus.initialized);
-    await click(page, action('farm-home'));
-    await page.waitForFunction(() => !FamilyDemo.getUI().form && FamilyDemo.getUI().homeMode === 'points');
+    assert.equal(await page.$(action('pet-hub')), null);
+    assert.equal(await page.$(action('farm-open')), null);
+    await Q.pointsHome(page);
     await B.reachable(page, action('add-points'));
     await openPartner(page); await Q.emptyPartnerHome(page);
     const after = (await env.api(page, '/api/state')).body;
@@ -103,35 +98,8 @@ async function retry(page) {
   });
 }
 
-async function firstYard(page, env) {
-  await Q.check('A new family can find, open and start its yard from the partner archive', async () => {
-    const before = (await env.api(page, '/api/state')).body;
-    assert.equal(Boolean(before.state.farm?.initialized), false);
-    await click(page, action('preferences'));
-    await click(page, action('pet-hub'));
-    const yard = '.sheet ' + action('farm-open');
-    for (const tab of ['bag', 'supply', 'explore']) {
-      await click(page, '.sheet ' + action('pet-tab', tab));
-      assert.equal(await Q.visible(page, yard), true, tab + ' must offer the yard');
-    }
-    await click(page, yard);
-    await page.waitForSelector('.sheet ' + action('farm-start'), { visible: true });
-    assert.equal((await env.api(page, '/api/state')).body.revision, before.revision);
-    await click(page, '.sheet ' + action('farm-start'));
-    await page.waitForFunction(() => FamilyDemo.getUI().farmStatus?.initialized);
-    const after = (await env.api(page, '/api/state')).body;
-    assert.equal(after.revision, before.revision + 1);
-    assert.equal(after.state.farm.initialized, true);
-    await page.waitForFunction(() => FamilyDemo.getUI().form === 'petHub');
-    await click(page, yard);
-    await page.waitForFunction(() => FamilyDemo.getUI().form === 'farm' && FamilyDemo.getUI().farmStatus.initialized);
-    await click(page, action('farm-home'));
-    await B.reachable(page, action('add-points'));
-  });
-}
-
 async function run() {
-  const cases = { empty, scope, retry, 'first-yard': firstYard };
+  const cases = { empty, scope, retry };
   assert.ok(Object.hasOwn(cases, CASE), 'Unknown PARTNER_GAME_CASE');
   Q.phase('partner-' + CASE);
   const env = await Q.initialize();
@@ -145,14 +113,6 @@ async function run() {
   const headers = await Q.signInFixture(page, 'partner-' + CASE + '-' + Q.RUN + '@example.test');
   const familyId = await Q.fixtureFamily(headers, '合成伙伴甲', '甲宝');
   const otherId = CASE === 'scope' ? await Q.fixtureFamily(headers, '合成伙伴乙', '乙宝') : null;
-  if (CASE === 'empty') {
-    const familyHeaders = { ...headers, 'X-Family-ID': familyId };
-    const initial = await env.request('/api/state', { headers: familyHeaders });
-    assert.equal(initial.status, 200);
-    const setup = await env.request('/api/action', { method: 'POST', headers: familyHeaders,
-      body: { revision: initial.body.revision, action: { id: 'existing-family-farm', type: 'farm.start' } } });
-    assert.equal(setup.status, 200);
-  }
   await page.goto(env.origin, { waitUntil: 'domcontentloaded' });
   if (otherId) {
     await Q.waitView(page, 'families');

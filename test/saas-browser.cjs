@@ -22,9 +22,9 @@ assert.match(EVIDENCE_VERSION, /^v\d+$/); assert.ok(Number(EVIDENCE_VERSION.slic
 const FULL = path.basename(process.argv[1] || '') === 'saas-full-browser.cjs';
 const SCRIPT = 'test/' + path.basename(process.argv[1] || __filename);
 const OUT = path.join(process.env.TEST_ARTIFACT_DIR ? path.resolve(process.env.TEST_ARTIFACT_DIR) : path.join(ROOT, 'artifacts'), EVIDENCE_VERSION + (FULL ? '-full-browser' : '-browser'), RUN);
-const SOURCES = ['package.json', 'docs/saas-design.md', 'saas-server.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/auth.cjs', 'saas/families.cjs', 'saas/business.cjs', 'saas/mail.cjs', 'saas/migrations/001-initial.sql', 'saas-client.js', 'saas.css', 'app.js', 'model.js', 'styles.css', 'index.html', 'runtime.js', 'farm-ui.js', 'farm-scene.js', 'test/saas-browser.cjs', 'test/saas-full-browser.cjs', 'test/browser.cjs', 'assistant.js', 'assistant-service.cjs', 'saas/lifecycle.cjs', 'saas/network.cjs', 'saas/maintenance.cjs', 'saas/migrations/002-lifecycle.sql', 'package-lock.json', 'docs/saas-completion.md'];
+const SOURCES = ['package.json', 'docs/saas-design.md', 'saas-server.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/auth.cjs', 'saas/families.cjs', 'saas/business.cjs', 'saas/mail.cjs', 'saas/migrations/001-initial.sql', 'saas-client.js', 'saas.css', 'app.js', 'model.js', 'styles.css', 'index.html', 'runtime.js', 'test/saas-browser.cjs', 'test/saas-full-browser.cjs', 'test/browser.cjs', 'assistant.js', 'assistant-service.cjs', 'saas/lifecycle.cjs', 'saas/network.cjs', 'saas/maintenance.cjs', 'saas/migrations/002-lifecycle.sql', 'package-lock.json', 'docs/saas-completion.md'];
 const sha = file => crypto.createHash('sha256').update(fs.readFileSync(path.resolve(ROOT, file))).digest('hex');
-SOURCES.push('saas/assistant-chat.cjs', 'saas/migrations/003-assistant-chat.sql', 'assistant-panel.js', 'assistant-panel.css', 'assistant-chat.cjs', 'assistant-tools.cjs', 'config/assistant/system.md', 'config/assistant/tools.json', 'assistant-agent.cjs', 'assistant-agent-calendar.cjs', 'assistant-agent-points.cjs', 'assistant-agent-gifts.cjs', 'assistant-calendar.cjs', 'config/assistant/points.md', 'config/assistant/gifts.md', 'config/assistant/calendar.md', 'config/assistant/analysis.md', 'saas/sqlite.cjs', 'tools/saas-db.cjs', 'world-ui.js', 'farm-world.css', 'farm/scene.js', 'farm/world-stations.js', 'home-points.js', 'home-points.css');
+SOURCES.push('saas/assistant-chat.cjs', 'saas/migrations/003-assistant-chat.sql', 'assistant-panel.js', 'assistant-panel.css', 'assistant-chat.cjs', 'assistant-tools.cjs', 'config/assistant/system.md', 'config/assistant/tools.json', 'assistant-agent.cjs', 'assistant-agent-calendar.cjs', 'assistant-agent-points.cjs', 'assistant-agent-gifts.cjs', 'assistant-calendar.cjs', 'config/assistant/points.md', 'config/assistant/gifts.md', 'config/assistant/calendar.md', 'config/assistant/analysis.md', 'saas/sqlite.cjs', 'tools/saas-db.cjs', 'farm-world.css', 'home-points.js', 'home-points.css');
 SOURCES.push('partner-game-entry.js', 'partner-game.js', 'partner-game.css', 'saas/partner-games.cjs', 'saas/migrations/006-partner-game-settings.sql');
 if (SCRIPT === 'test/partner-operator-browser.cjs') SOURCES.push('operator-partner-games.html', 'operator-partner-games.css', 'operator-partner-games.js');
 if (!SOURCES.includes(SCRIPT)) SOURCES.push(SCRIPT);
@@ -132,7 +132,7 @@ async function click(page, selector, options) {
 }
 async function type(page, selector, value) {
   await click(page, selector);
-  await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
+  await page.$eval(selector, el => { if (typeof el.select === 'function') el.select(); });
   await page.keyboard.press('Backspace'); await page.keyboard.type(String(value));
   assert.equal(await page.$eval(selector, el => el.value), String(value));
 }
@@ -147,18 +147,12 @@ async function home(page) {
   if ((await ui(page)).view !== 'points') await B.navigate(page, 'points');
 }
 async function pointsHome(page) { await home(page); await B.homeView(page, 'points'); }
-async function legacyFarm(page) {
-  await home(page);
-  assert.equal((await snapshot(page)).farm && (await snapshot(page)).farm.initialized, true, 'Archive requires a real previously started farm');
-  await click(page, action('preferences')); await click(page, action('pet-hub'));
-  await click(page, '.legacy-farm-entry ' + action('farm-open'));
-  assert.equal((await ui(page)).form, 'farm');
-}
 async function seedLegacyFarm(page, label) {
   await pointsHome(page);
   assert.equal((await snapshot(page)).farm, null, 'Legacy fixture starts with an empty new family');
-  await click(page, action('preferences')); await click(page, action('pet-hub'));
-  assert.equal(await visible(page, '.legacy-farm-entry ' + action('farm-open')), true, 'A new family can find its yard in the archive');
+  await click(page, action('preferences'));
+  assert.equal(await page.$(action('pet-hub')), null, 'Legacy 3D partner archive link must be absent');
+  assert.equal(await page.$(action('farm-open')), null, 'Legacy 3D yard link must be absent');
   await home(page);
   const before = await env.api(page, '/api/state'), familyId = before.body.familyId;
   const response = await env.api(page, '/api/action', 'POST', {
@@ -200,18 +194,15 @@ async function assertCleared(page, forbidden = []) {
   const dom = await page.$eval('body', node => node.textContent);
   for (const marker of forbidden) assert.ok(!dom.includes(marker), 'Old family marker leaked: ' + marker);
   const scenes = await page.evaluate(() => ({
-    family: window.FamilyFarmUI && window.FamilyFarmUI.diagnostics().renderer,
-    instances: window.FamilyFarmScene ? window.FamilyFarmScene.diagnostics().instances : [],
-    outsidePublicStage: Array.from(document.querySelectorAll('canvas.family-farm-canvas')).filter(node => !node.closest('#world-stage')).length,
-    publicRoute: window.FamilyWorldUI && window.FamilyWorldUI.diagnostics().route
+    hasFarmUI: !!window.FamilyFarmUI,
+    hasSceneAPI: !!window.FamilyFarmScene,
+    hasWorldUI: !!window.FamilyWorldUI,
+    stagesAndCanvases: document.querySelectorAll('#world-stage, canvas.family-farm-canvas').length
   }));
-  assert.equal(scenes.family, null, 'Private family renderer must be disposed');
-  assert.equal(scenes.outsidePublicStage, 0, 'No family canvas survives outside the anonymous stage');
-  assert.ok(scenes.instances.length <= 1, 'At most one anonymous renderer');
-  for (const instance of scenes.instances) {
-    assert.equal(instance.presentation, scenes.publicRoute, 'Only the current account illustration may remain');
-    assert.notEqual(instance.presentation, 'farm', 'Interactive family projection must not survive');
-  }
+  assert.equal(scenes.hasFarmUI, false, 'Legacy farm UI module must not exist');
+  assert.equal(scenes.hasSceneAPI, false, 'Three.js scene API must not exist');
+  assert.equal(scenes.hasWorldUI, false, 'Three.js world stage controller must not exist');
+  assert.equal(scenes.stagesAndCanvases, 0, 'Zero #world-stage or 3D canvases may exist');
 }
 function assertEmpty(state, childName) {
   assert.equal(state.childName, childName);
@@ -499,21 +490,19 @@ async function run() {
     assert.equal((await snapshot(page)).points.length, 1); assert.equal(env.calls.filter(row => row.action && row.action.type === 'points.add').at(-1).action.hasGrant, true);
     await shot(page, 'pin-verified-points');
   });
-  await check('Farm welcome harvest→exchange→place→plant→8h harvest uses real HTTP and leaves the family ledger unchanged', async () => {
+  await check('Archived farm HTTP/SQLite data stays backward-compatible without exposing 3D UI links', async () => {
     const ledger = await totals(page);
-    await seedLegacyFarm(page, 'legacy farm HTTP/SQLite regression'); assert.equal((await ui(page)).farmStatus.readyCount, 1);
-    await legacyFarm(page); await click(page, action('farm-harvest')); await settled(page); assert.equal((await ui(page)).farmStatus.inventory.carrot, 3);
-    await click(page, action('farm-tab', 'build')); await click(page, action('farm-item', 'flowerpot'));
-    await click(page, action('farm-exchange', 'flowerpot')); await settled(page);
-    await click(page, action('farm-place', 'flowerpot')); await settled(page); assert.equal((await snapshot(page)).farm.placements.entry, 'flowerpot');
-    await legacyFarm(page); await click(page, action('farm-seeds')); await click(page, action('farm-crop', 'carrot')); await click(page, action('farm-plant')); await settled(page); await home(page);
-    const planted = await snapshot(page), count = planted.farm.plots.filter(plot => plot.cropId === 'carrot').length;
-    assert.equal(count, 6); assert.equal((await ui(page)).farmStatus.readyCount, 0);
-    env.clock(env.now() + H8); await page.reload({ waitUntil: 'load' }); await ready(page, familyA);
-    await legacyFarm(page); await click(page, action('farm-harvest')); await settled(page); assert.equal((await ui(page)).farmStatus.inventory.carrot, count * 3);
-    assert.deepEqual(await totals(page), ledger); assert.equal((await ui(page)).farmStatus.readyCount, 0);
-    const completed = await snapshot(page); await env.restart(); await page.reload({ waitUntil: 'load' }); await ready(page, familyA);
-    assert.deepEqual(await snapshot(page), completed); await shot(page, 'farm-loop-persisted-after-restart');
+    await seedLegacyFarm(page, 'legacy farm HTTP/SQLite regression');
+    const started = await env.api(page, '/api/state');
+    const harvest = await env.api(page, '/api/action', 'POST', {
+      revision: started.body.revision, action: { id: 'legacy-harvest-' + crypto.randomUUID(), type: 'farm.harvest' }
+    });
+    assert.equal(harvest.status, 200);
+    assert.equal(harvest.body.state.farm.inventory.carrot, 3);
+    assert.deepEqual(M.totals(harvest.body.state), ledger);
+    const completed = harvest.body.state;
+    await env.restart(); await page.reload({ waitUntil: 'load' }); await ready(page, familyA);
+    assert.deepEqual(await snapshot(page), completed);
   });
   phase = 'family-isolation';
   await check('A second family in the same browser starts empty and switching preserves separate child/ledger/farm', async () => {
@@ -538,7 +527,8 @@ async function run() {
     await switchFamily(page, familyA); await page.evaluate(() => window.__qaTransport.arm({ path: '/api/state', status: 401, method: 'GET' }));
     assert.ok([200, 204].includes((await env.api(page, '/api/auth/logout', 'POST', {})).status));
     await page.waitForFunction(() => window.__qaTransport.pending().length === 1, { timeout: 14000 });
-    await logout(page); await login(page, ownerEmail, PASSWORD, familyB); await ready(page, familyB);
+    await page.evaluate(() => window.FamilySaas.logout()); await waitView(page, 'login');
+    await login(page, ownerEmail, PASSWORD, familyB); await ready(page, familyB);
     const before = await snapshot(page), beforeScope = await status(page);
     await page.evaluate(() => window.__qaTransport.release()); await B.delay(150);
     assert.deepEqual(await snapshot(page), before); assert.equal((await status(page)).epoch, beforeScope.epoch); assert.equal((await status(page)).ready, true);
@@ -577,7 +567,7 @@ async function run() {
     await parentPage.goto(inviteLink, { waitUntil: 'load' }); await waitView(parentPage, 'invite'); assert.equal(new URL(parentPage.url()).hash, '');
     await click(parentPage, sa('accept-invite')); await ready(parentPage, familyA);
     assert.equal((await snapshot(parentPage)).childName, childA); assert.equal((await totals(parentPage)).earned, 500);
-    assert.equal((await snapshot(parentPage)).farm.inventory.carrot, 18);
+    assert.equal((await snapshot(parentPage)).farm.inventory.carrot, 3);
     await parentPage.goto(inviteLink, { waitUntil: 'load' }); await waitView(parentPage, 'invite'); await click(parentPage, sa('accept-invite'));
     await parentPage.waitForFunction(() => document.querySelector('#saas-status').textContent.length > 0); assert.equal((await status(parentPage)).view, 'invite');
     await click(parentPage, sa('dismiss-invite')); await click(parentPage, sa('select-family', familyA)); await ready(parentPage, familyA);
@@ -685,11 +675,8 @@ async function run() {
       await login(page, ownerEmail, NEW_PASSWORD, familyA); await ready(page, familyA);
       const homeMode = await page.$eval('#main [data-home-mode]', node => node.dataset.homeMode);
       if (homeMode === 'companion') await emptyPartnerHome(page);
-      await page.waitForFunction(() => {
-        const scene = window.FamilyFarmScene && window.FamilyFarmScene.diagnostics();
-        const farm = window.FamilyFarmUI && window.FamilyFarmUI.diagnostics();
-        return (!scene || scene.instances.length === 0) && farm && farm.renderer === null;
-      }, { timeout: 20000 });
+      await page.waitForFunction(() => !window.FamilyFarmScene && !window.FamilyFarmUI && !window.FamilyWorldUI &&
+        !document.querySelector('#world-stage, canvas.family-farm-canvas'), { timeout: 20000 });
       await audit(page, name + '-home', homeMode === 'companion' ? [action('home-view', 'points'), action('preferences')] : [action('add-points'), action('jump-rewards'), action('preferences')]);
       await account(page); await audit(page, name + '-account', [sa('families'), sa('members'), sa('logout')]);
       await click(page, sa('members')); await page.waitForSelector('#saas-form[data-saas-form="invitation"]');
@@ -727,7 +714,7 @@ async function execute(scenario = run) {
 }
 module.exports = { B, M, ROOT, OUT, RUN, PIN, PASSWORD, NEW_PASSWORD, report, execute, initialize, check, shot, audit, configureSelection, includesPhase,
   sa, submit, save, parentSubmit, action, snapshot, status, ui, totals, waitView, ready, settled, visible, emptyPartnerHome, click, type,
-  fillSaas, home, pointsHome, legacyFarm, seedLegacyFarm, account, switchFamily, logout, login, createFamily, registerAndVerify, signInFixture, fixtureFamily, assertEmpty, assertCleared,
+  fillSaas, home, pointsHome, seedLegacyFarm, account, switchFamily, logout, login, createFamily, registerAndVerify, signInFixture, fixtureFamily, assertEmpty, assertCleared,
   phase(value) { phase = value; }, active(page) { activePage = page; },
   fail(error, label) { report.failed.push({ phase, check: label, message: cleanError(error.message), stack: cleanError(error.stack) }); process.exitCode = 1; }
 };

@@ -327,17 +327,14 @@ body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { ba
 .view-reminders .bottom-nav .nav-item { flex-direction: column; gap: 2px; min-height: 48px; padding: 3px 8px; color: var(--muted); background: transparent; border: 0; box-shadow: none; font-size: 12px; line-height: 15px; }
 .view-reminders .bottom-nav .nav-item .icon { width: 21px; height: 21px; margin: 0; }
 .view-reminders .bottom-nav .nav-item.active { color: var(--action-primary); font-weight: 700; }
-.saas-main .saas-card { border-radius: 22px; }
-.saas-main .saas-card::before, body[data-world-context="account"] .world-caption { display: none; }
-.saas-main .saas-brand { color: var(--action-secondary-ink); letter-spacing: .03em; }
+.saas-main .saas-card { border-radius: 24px; }
+.saas-main .saas-card::before { display: none; }
+.saas-main .saas-brand { color: var(--action-secondary-ink); letter-spacing: .03em; font-size: 14px; font-weight: 650; margin-bottom: 14px; }
+.saas-main .saas-brand::before { width: 28px; height: 28px; border-radius: 8px; }
 .saas-card :is(h1, h2) { color: var(--ink); }
 .saas-card :is(.saas-short-status, .saas-list small) { color: var(--muted); }
 .saas-card .saas-identity { color: var(--ink); border: 0; background: var(--tint); }
 .saas-card :is(.saas-footer, .saas-list li) { border-color: var(--rule); }
-@media (max-width: 700px), (orientation: portrait) {
-  .saas-main { --world-mobile-scene: clamp(88px, 15vh, 140px); }
-  .saas-main .saas-card { border-width: 1px 0 0; border-radius: 22px 22px 0 0; }
-}
 
 /* Review the entry in place. Only the focused dialog receives input. */
 body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app-shell { visibility: visible; background: var(--ledger-page); }
@@ -1062,20 +1059,17 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   }
 }
 
-/* Login, account & world backdrop caption */
-.world-stage-shade { background: linear-gradient(90deg, transparent 38%, rgba(244, 248, 241, .12) 60%, rgba(238, 243, 234, .48)); }
-.world-caption {
-  border: 1px solid rgba(217, 227, 213, .95); border-radius: 10px 22px 22px 22px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .94), rgba(244, 248, 241, .90));
-  box-shadow: 0 2px 8px rgba(23, 46, 34, .06), 0 14px 32px -12px rgba(23, 46, 34, .22);
+/* Login and account views: centered 2D Sunlit Botanical cards with zero 3D cutout. */
+body .saas-main {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  background: linear-gradient(165deg, #f3f8ef 0%, #fdfdfb 56%, #f5f9f2 100%);
 }
-.world-eyebrow { color: #3c6047; }
-.world-eyebrow::before { border-color: #467855; background: #a8cda1; }
-.world-caption h2 { color: var(--sb-ink); }
-.world-caption p { color: #4d6255; }
-.saas-main .saas-card {
-  border: 1px solid var(--sb-line); border-radius: 26px; background: #ffffff;
-  box-shadow: 0 -14px 44px rgba(18, 42, 28, .14), var(--sb-shadow-pop);
+body.saas-connecting .saas-main, .saas-connecting > #app > .saas-main { background: var(--app-paper); }
+body .saas-main .saas-card {
+  flex: none; width: 100%; max-width: 440px; min-height: 0; margin: auto;
+  padding: clamp(26px, 4vw, 36px); border: 1px solid var(--sb-line); border-radius: 28px;
+  background: #ffffff; box-shadow: var(--sb-shadow-pop);
 }
 .saas-main .saas-card .field :is(input, textarea, select),
 .sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea) {
@@ -1088,14 +1082,9 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .saas-footer .btn:not(.primary, .danger, .danger-primary) {
   border-color: #dbe6d6; border-radius: 15px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .05);
 }
-@media (max-width: 700px), (orientation: portrait) {
-  .world-stage-shade { background: linear-gradient(transparent 8%, rgba(244, 248, 241, .14) 28%, #eef3ea 65%); }
-  .world-caption {
-    border-radius: 8px 18px 18px 18px;
-    background: linear-gradient(135deg, rgba(255, 255, 255, .94), rgba(244, 248, 241, .90));
-    box-shadow: 0 2px 8px rgba(23, 46, 34, .06), 0 12px 26px -10px rgba(23, 46, 34, .2);
-  }
-  .saas-main .saas-card { border-radius: 28px 28px 0 0; }
+@media (max-width: 380px) {
+  body .saas-main { padding-inline: 14px; }
+  body .saas-main .saas-card { padding: 22px 20px; border-radius: 24px; }
 }
 
 /* Rewards catalog & approval spotlight */
@@ -1158,7 +1147,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 @media (max-width: 699px) {
   .sheet.global-dialog.ledger-award-dialog { border-radius: 28px 28px 0 0; }
 }
-.sheet.ledger-sheet .award-options[data-quick="true"] { max-height: 148px; padding: 6px; border: 1px solid #e2ebe0; border-radius: 16px; background: #f2f6ee; }
+.sheet.ledger-sheet .award-options[data-quick="true"] { max-height: 224px; padding: 6px; border: 1px solid #e2ebe0; border-radius: 16px; background: #f2f6ee; }
 .sheet.ledger-sheet .award-option { border-color: #dae5d5; border-radius: 13px; background: #ffffff; box-shadow: 0 1px 2px rgba(23, 46, 34, .04); }
 .sheet.ledger-sheet .award-book { border-color: #d2e2cb; background: #f2f8ef; }
 .sheet.ledger-sheet .award-book b { border-radius: 8px; background: #dcebd5; }
