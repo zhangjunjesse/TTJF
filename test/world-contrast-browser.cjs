@@ -212,12 +212,12 @@ async function runTest() {
       }
     }
     await B.click(page, a('add-points'));
-    await page.waitForSelector('#editor-form');
-    await audit('points-save', B.SELECTORS.submit);
     await B.click(page, '.sheet ' + a('point-list')); await audit('template-create', '.sheet .template-create');
     await home();
     await B.click(page, a('add-points'));
-    await page.waitForSelector('#editor-form');
+    if (await page.$('#award-options')) await B.click(page, a('points-new'));
+    await page.waitForSelector('#editor-form [name="name"]');
+    await audit('points-save', B.SELECTORS.submit);
     await B.fillForm(page, { name: '自主阅读', points: 5, reason: '主动分享今天读到的故事' });
     await B.click(page, B.SELECTORS.submit); await B.confirmPoints(page);
     await page.waitForSelector(B.SELECTORS.answer);

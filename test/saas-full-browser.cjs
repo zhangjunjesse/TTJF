@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Q = require('./saas-browser.cjs');
 const { B, M, PIN, PASSWORD, RUN, OUT, action: a, click, type, snapshot, totals, ui, save, parentSubmit } = Q;
-const { createAssistantService } = require('../assistant-service.cjs');
+const { createAssistantService } = require('./assistant-fixture.cjs');
 const DAY = 86400000;
 const NEW_PIN = '135790';
 const CHANGED_PASSWORD = 'SaaS-QA-Changed-2026!';
@@ -70,8 +70,12 @@ async function setup() {
   await form({ pin: PIN, confirmPin: PIN }); await click(page, save);
   await page.waitForFunction(() => window.FamilyDemo.getUI().parentConfigured === true); await Q.home(page); currentPin = PIN;
 }
-async function credit(points, reason = '合成业务事实') {
+async function openCustomAward() {
   await Q.pointsHome(page); await click(page, a('add-points'));
+  if (await page.$('#award-options')) await click(page, a('points-new'));
+}
+async function credit(points, reason = '合成业务事实') {
+  await openCustomAward();
   await form({ name: '合成自定义加分', points, reason }); return authorize('points.add ' + points);
 }
 async function templates() { await Q.pointsHome(page); await click(page, a('add-points')); await click(page, a('point-list')); }
@@ -130,6 +134,9 @@ async function group(name, fn) {
     Q.report.skipped.push(name + ': any dependent steps after this group failure were not executed; other independent families continue');
     Q.report.failureContexts.push({ group: name, status: await Q.status(page).catch(() => null), ui: await ui(page).catch(() => null), visibleErrors: await page.$$eval('#form-error:not([hidden]),#parent-error:not([hidden]),.saas-message', nodes => nodes.map(node => node.textContent)).catch(() => []) });
     await Q.shot(page, 'failure-' + name).catch(() => {});
+    if (await page.evaluate(() => !!(window.FamilyAssistantPanel && window.FamilyAssistantPanel.isOpen())).catch(() => false)) {
+      await click(page, 'button[data-assistant-action="close"]').catch(() => {});
+    }
   }
 }
 async function run() {
@@ -153,8 +160,24 @@ async function run() {
   }
   Q.configureSelection(cases);
   Q.report.continueAfterGroupFailure = true; Q.report.selection = process.env.SAAS_FULL_GROUPS || 'all'; Q.report.persistence = []; Q.report.failureContexts = [];
-  Q.report.boundaries.push('Full-suite assistant uses the real local instruction parser through HTTP with apiKey explicitly empty; no external AI provider is called. One named input throws a controlled provider failure to verify the HTTP503 recovery path.', 'Reminder cases control browser Date/performance offsets and the injected server clock while real foreground timers run; not device background notification validation.', 'Speech recognition API is deliberately unavailable to verify the typing fallback; no microphone or external speech provider is tested.');
-  const localAssistant = createAssistantService({ apiKey: '' });
+  Q.report.boundaries.push('Full-suite assistant uses scripted tool-call responses through HTTP via test/assistant-fixture.cjs; no external AI provider is called. One named input throws a controlled provider failure to verify the HTTP503 recovery path.', 'Reminder cases control browser Date/performance offsets and the injected server clock while real foreground timers run; not device background notification validation.', 'Speech recognition API is deliberately unavailable to verify the typing fallback; no microphone or external speech provider is tested.');
+  const localAssistant = createAssistantService({
+    apiKey: 'fixture', chatEnabled: true,
+    fetch: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const { instruction } = JSON.parse(body.messages.at(-1).content);
+      const tool = instruction.includes('主动收好了书包')
+        ? ['draft_award', { name: '主动收好书包', points: 5, reason: '他刚刚主动收好了书包', categoryId: 'habits' }]
+        : instruction.includes('带水杯')
+        ? ['draft_reminder', { title: '带水杯', date: day(1), time: '07:30', type: 'task' }]
+        : instruction.includes('周末吃汉堡')
+        ? ['draft_reward', { name: '周末吃汉堡', points: 60, category: 'weekend' }]
+        : instruction.includes('常用加分项')
+        ? ['draft_rule', { name: '整理书包', points: 5, reason: '主动整理书包', enabled: true }]
+        : ['read_balance', {}];
+      return Response.json({ choices: [{ message: { tool_calls: [{ id: 'full-fixture', type: 'function', function: { name: tool[0], arguments: JSON.stringify(tool[1]) } }] } }] });
+    }
+  });
   const withFailure = method => (...args) => { if (args[0] === '合成服务故障') throw new Error('Synthetic provider failure'); return localAssistant[method](...args); };
   env = await Q.initialize({ assistantService: { status: localAssistant.status, chatStatus: localAssistant.chatStatus,
     interpret: withFailure('interpret'), chat: withFailure('chat') } });
@@ -183,7 +206,7 @@ async function run() {
       await Q.pointsHome(page); await click(page, a('add-points')); assert.ok(await page.$(a('choose-point', id))); await Q.shot(page, 'points-template-updated');
     });
     await Q.check('Custom award validation, save-as-template, record display and history use real persisted amounts', async () => {
-      await Q.pointsHome(page); await click(page, a('add-points'));
+      await openCustomAward();
       const before = await sql(); await form({ name: '合成独立完成', points: 0, reason: '' }); await click(page, save);
       assert.equal((await ui(page)).auth, false); assert.deepEqual(await sql(), before);
       await form({ points: 13, reason: '独立完成今天的拼图' });
@@ -264,6 +287,7 @@ async function run() {
       assert.match(await page.$eval(overdue, el => el.innerText), /原定/);
       await click(page, a('day', '1'));
       assert.equal(await page.$(a('task-edit', id)), null);
+      if (!await page.$('.reminder-calendar')) { await click(page, a('reminder-calendar-toggle')); await page.waitForSelector('.reminder-calendar'); }
       await click(page, a('calendar-date', day(-1)));
       assert.ok(await page.$(a('task-edit', id)), 'Acknowledged overdue task remains reachable on its date');
     });
@@ -289,7 +313,6 @@ async function run() {
       const file = path.join(OUT, 'synthetic-avatar.png'); fs.writeFileSync(file, Buffer.from(image, 'base64'));
       async function choose(selected = file) { const pending = page.waitForFileChooser(); await click(page, a('avatar-choose')); await (await pending).accept([selected]); await page.waitForFunction(() => document.querySelector('#avatar-status') && document.querySelector('#avatar-status').textContent === '头像已选定'); }
       await Q.pointsHome(page);
-      assert.equal(await page.$eval('#points-behaviors-heading', el => el.textContent), '快捷加分');
       assert.equal(await page.$eval('.profile-edit-hint', el => el.textContent), '上传头像');
       assert.match(await page.$eval(a('profile-edit'), el => el.getAttribute('aria-label')), /上传头像/);
       await click(page, a('profile-edit')); await choose(); await form({ childName: '合成新昵称' }); const before = await sql(); await Q.home(page); assert.deepEqual(await sql(), before);
@@ -308,7 +331,7 @@ async function run() {
         assert.equal(await page.$eval('.profile-edit-hint', el => el.textContent), '更换头像');
         assert.equal(await page.$eval('.home-header', header => {
           const box = header.getBoundingClientRect();
-          return document.documentElement.scrollWidth <= innerWidth && ['.child-avatar', '.profile-edit-hint'].every(selector => {
+          return document.documentElement.scrollWidth <= innerWidth && ['.child-avatar', '.avatar-camera-badge'].every(selector => {
             const r = header.querySelector(selector).getBoundingClientRect();
             return r.left >= box.left && r.top >= box.top && r.right <= box.right && r.bottom <= box.bottom;
           });
@@ -468,7 +491,7 @@ async function run() {
       await authorize('restored draft explicitly saved');
     });
     await Q.check('Parent answers and grants do not survive suspension or auto-submit after resume', async () => {
-      await Q.pointsHome(page); await click(page, a('add-points')); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
+      await openCustomAward(); await form({ name: '合成恢复加分', points: 6, reason: '恢复后仍重新验证' });
       const before = await sql(); await click(page, save); await B.confirmPoints(page); await page.waitForSelector('#parent-form [name="answer"]'); await type(page, '#parent-form [name="answer"]', '246');
       await visibility(true); await visibility(false); await Q.ready(page, familyId);
       assert.equal((await ui(page)).auth, false); assert.equal(await page.$('#parent-form'), null); assert.deepEqual(await sql(), before);
@@ -506,7 +529,7 @@ async function run() {
           await publicClick('Shanghai date eligible request', save); const request = (await state()).requests.find(row => row.status === 'pending').id;
           await gifts(); await click(page, a('redemption-approve', request)); await authorize('Shanghai date eligible approval');
         }
-        await Q.pointsHome(page); await click(page, a('add-points')); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
+        await openCustomAward(); await form({ name: '合成上海记录', points: 1, reason: '上海零点后行为', recordTime: '00:01' }); await authorize('Shanghai wall time stored as UTC');
         assert.equal((await state()).points.at(-1).at, '2026-11-27T16:01:00.000Z'); assert.deepEqual(await totals(page), { earned: 21, spent: 5, available: 16 });
         await Q.shot(page, 'los-angeles-shanghai-calendar-complete');
       });

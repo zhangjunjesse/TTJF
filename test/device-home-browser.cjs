@@ -223,12 +223,17 @@ async function phoneAwardFixture(allCommon = true) {
 const brush = a('choose-point', 'device-home-brush');
 async function openAward() {
   await click(page, a('add-points'));
-  await page.waitForSelector('#editor-form #award-options', { visible: true });
+  await page.waitForSelector('#editor-form #award-options, #editor-form [name="name"]', { visible: true });
+  if (!(await page.$('#award-options'))) {
+    await click(page, a('award-pick-back'));
+    await page.waitForSelector('#award-options', { visible: true });
+  }
   assert.equal((await ui(page)).form, 'points'); assert.equal((await ui(page)).auth, false);
 }
 async function selectBrush() {
   await openAward(); await click(page, brush);
-  assert.equal(await page.$eval(brush, node => node.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$('#award-options'), null);
+  assert.equal(await page.$eval('#editor-form [name="itemId"]', node => node.value), 'device-home-brush');
   assert.equal(await page.$('#parent-form'), null);
 }
 async function ledgerAwardReceipt(expected) {
@@ -348,7 +353,7 @@ async function phoneAward() {
         await page.mouse.click(pin.width / 2, 4);
         await page.waitForSelector('#editor-form [name="name"]', { visible: true });
         assert.equal(await page.$eval('#editor-form [name="itemId"]', node => node.value), 'device-home-brush');
-        await click(page, '.sheet-nav-start ' + a('form-close'));
+        await click(page, '.sheet-header ' + a('form-close'));
         await mode('points');
         const closed = await topEdge(); report.phoneAwardTopEdge.at(-1).closed = closed;
         assert.equal(closed.overlay, false, 'closing removes the top-edge overlay hit target');
@@ -376,8 +381,9 @@ async function phoneAward() {
     assert.match(await page.$eval(brush, node => node.getAttribute('aria-label') || ''), /自己刷牙.*1/);
     await Q.shot(page, 'phone-brush-common-visible');
     await click(page, brush, { scroll: false });
+    assert.equal(await page.$('#award-options'), null);
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '自己刷牙');
-    await click(page, '.sheet-nav-start ' + a('form-close'));
+    await click(page, '.sheet-header ' + a('form-close'));
     await mode('points');
     assert.equal(await page.$eval(a('add-points'), node => node === document.activeElement), true);
     await unchanged(before, marker, 'closing a preset-filled editor');
@@ -622,6 +628,10 @@ async function phoneScrim() {
   });
   await check('The PIN scrim fades after the full-screen custom award editor has settled', async () => {
     await openAward();
+    if (await page.$('#award-options')) {
+      await click(page, a('points-new'));
+      await page.waitForSelector('#editor-form [name="name"]', { visible: true });
+    }
     await B.fillForm(page, { name: '合成完整编辑加分', points: 3, reason: '完整编辑后首次核对' });
     await B.delay(220);
     const editor = await page.$eval('.sheet[data-form-kind="points"]', sheet => ({

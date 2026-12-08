@@ -111,7 +111,8 @@ async function focusWithoutScroll(selector) {
 async function typeVisible(selector, value) {
   await visible(selector, 'Before text input: ' + selector);
   await click(page, selector, { scroll: false });
-  await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
+  if (process.platform === 'darwin') await page.$eval(selector, node => { node.focus(); node.setSelectionRange(0, node.value.length); });
+  else { await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control'); }
   await page.keyboard.press('Backspace'); await page.keyboard.type(value);
   assert.equal(await page.$eval(selector, node => node.value), value, 'Real keyboard text reaches the focused field');
   await visible(selector, 'After text input: ' + selector, true);
@@ -160,7 +161,8 @@ async function setup() {
 }
 async function openAward() {
   await click(page, a('add-points'));
-  await page.waitForSelector('.sheet[data-form-kind="points"] #editor-form');
+  if (await page.$('#award-options')) await click(page, a('points-new'));
+  await page.waitForSelector('.sheet[data-form-kind="points"] #editor-form [name="name"]');
 }
 async function openEditor() {
   if (CASE === 'award') { await openAward(); return { target: 'reason', other: 'name', initial: '今天主动整理书包', otherValue: '合成键盘行为' }; }

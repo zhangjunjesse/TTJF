@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createAssistantService } = require('../assistant-service.cjs');
+const { createAssistantService } = require('./assistant-fixture.cjs');
 const Q = require('./saas-browser.cjs');
 const { B, PIN, action: a, click, snapshot, ui } = Q;
 const CASE = process.env.AWARD_PHOTO_CASE || 'custom';
@@ -96,7 +96,13 @@ async function reload() {
 }
 async function setup() {
   Q.phase('award-photos-' + CASE); progress('Creating an isolated real SaaS fixture');
-  env = await Q.initialize({ assistantService: createAssistantService({ apiKey: '' }) });
+  const assistantService = CASE === 'controls'
+    ? createAssistantService({
+        apiKey: 'fixture', chatEnabled: true,
+        fetch: async () => Response.json({ choices: [{ message: { tool_calls: [{ type: 'function', function: { name: 'draft_award', arguments: JSON.stringify({ name: '自己刷牙', points: 1, categoryId: 'habits', reason: '' }) } }] } }] })
+      })
+    : createAssistantService({ apiKey: '' });
+  env = await Q.initialize({ assistantService });
   env.clock(Date.parse('2026-11-25T04:30:00Z'));
   page = await env.newPage({ controlledClock: true, width: WIDTH, height: HEIGHT }); Q.active(page);
   if (['controls', 'detail'].includes(CASE)) {
@@ -140,6 +146,7 @@ async function setup() {
 }
 async function openCustom(name = CUSTOM) {
   await click(page, a('add-points'));
+  if (await page.$('#award-options')) await click(page, a('points-new'));
   await B.fillForm(page, { name, points: 7, reason: '自己完成并核对两页练习' });
 }
 async function openPreset() {
@@ -477,6 +484,8 @@ async function resumeCommitted() {
     assert.deepEqual(await sql(), persisted, 'the late original response cannot repeat the commit');
     assert.equal((await ui(page)).form, null);
     await click(page, a('add-points'));
+    if (await page.$('#award-options')) await click(page, a('points-new'));
+    await page.waitForSelector('#editor-form [name="name"]', { visible: true });
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '', 'the completed name is removed from the next new draft');
     assert.equal(await page.$eval('#editor-form [name="reason"]', node => node.value), '', 'the completed reason is removed from the next new draft');
     assert.equal(await page.$(PREVIEW), null, 'the next award has no old staged photo reference');
@@ -807,7 +816,8 @@ async function presetReturn() {
     assert.deepEqual(await snapshot(page), before.state);
     assert.equal(await page.$('#parent-form'), null, 'returning to the editor never grants authority');
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), COMMON);
-    assert.equal(await page.$eval(COMMON_OPTION, node => node.getAttribute('aria-pressed')), 'true');
+    assert.equal(await page.$('#award-options'), null);
+    assert.equal(await page.$eval('#editor-form [name="itemId"]', node => node.value), 'photo-common');
     assert.deepEqual(env.calls.slice(marker).filter(call => ['/api/parent/challenge', '/api/action'].includes(call.path)), []);
     await Q.shot(page, 'preset-camera-returned-to-editor');
     await click(page, '.sheet-header ' + a('form-close'));
@@ -920,7 +930,13 @@ async function retake() {
     const before = await sql(); await openCustom();
     const initial = await pick('album', files.png, 1);
     await storedPhotos([...otherDrafts, initial]);
+    if (await page.$('#award-options') === null) {
+      await click(page, a('award-pick-back'));
+      await page.waitForSelector('#award-options', { visible: true });
+    }
     await click(page, COMMON_OPTION); await thumbnails(PREVIEW, 1);
+    await click(page, a('award-pick-back'));
+    await page.waitForSelector('#award-options', { visible: true });
     await click(page, a('points-new'));
     await thumbnails(PREVIEW, 1); await storedPhotos([...otherDrafts, initial]);
     const cancelled = page.waitForFileChooser();

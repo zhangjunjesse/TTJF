@@ -63,9 +63,17 @@ async function setup() {
 
 async function openAward() {
   await click(page, action('add-points'));
-  await page.waitForSelector(field('name'), {visible:true});
+  await page.waitForSelector('#award-options, #editor-form [name="name"]', {visible:true});
   assert.equal((await Q.ui(page)).form, 'points');
   assert.equal(await page.$('#parent-form'), null);
+}
+
+async function openCustomAward() {
+  await openAward();
+  if (await page.$('#award-options')) {
+    await click(page, action('points-new'));
+    await page.waitForSelector(field('name'), {visible:true});
+  }
 }
 
 async function booked() {
@@ -85,7 +93,7 @@ async function enterPin() {
 async function empty() {
   const before = await stored();
   await openAward();
-  assert.match(await page.$eval('#award-options', node => node.textContent), /暂无常用行为/);
+  assert.equal(await page.$('#award-options'), null);
   await click(page, action('point-list'));
   assert.equal((await Q.ui(page)).form, 'point-list');
   await click(page, '.sheet-nav-start ' + action('form-close'));
@@ -111,6 +119,7 @@ async function presets() {
   const old = before.pointItems.find(item => item.id === 'item-old-reading');
   assert.equal(Object.hasOwn(old, 'categoryId'), false);
   await openAward();
+  assert.equal(await page.$(field('name')), null);
   const visibleChoices = await page.$$eval('#award-options [data-action="book-preset"]', nodes => nodes.map(node => node.dataset.id));
   assert.deepEqual(visibleChoices.toSorted(), before.pointItems.filter(item => item.enabled).map(item => item.id).toSorted());
   for (const [id, category] of [['study','学习'],['exercise','运动']]) {
@@ -122,16 +131,20 @@ async function presets() {
   assert.match(await page.$eval('#award-options', node => node.textContent), /没有找到/);
   await B.fill(page, '#award-preset-search', '读完一章');
   await click(page, choice(old.id));
+  assert.equal(await page.$('#award-options'), null);
   assert.equal(await page.$eval(field('points'), node => node.value), '5');
   assert.equal(await page.$eval(field('categoryId'), node => node.value), 'study');
   assert.equal(await page.$eval(field('reason'), node => node.value), old.reason);
   await B.fillForm(page, {points:9, reason:'给妹妹讲了结尾', recordTime:'12:08'});
   await page.select(field('categoryId'), 'category-creative');
-  await click(page, choice(old.id));
-  assert.equal(await page.$eval(field('points'), node => node.value), '9');
+  await click(page, action('award-pick-back'));
+  await page.waitForSelector('#award-options', {visible:true});
   await click(page, action('points-new'));
   assert.equal((await Q.ui(page)).pointsMode, 'custom');
+  await click(page, action('award-pick-back'));
+  await page.waitForSelector('#award-options', {visible:true});
   await click(page, choice(old.id));
+  assert.equal(await page.$eval(field('points'), node => node.value), '9');
   assert.equal(await page.$eval(field('recordTime'), node => node.value), '12:08');
   assert.equal(await page.$eval(field('categoryId'), node => node.value), 'category-creative');
   assert.deepEqual(await stored(), before);
@@ -190,7 +203,7 @@ async function twoTaps() {
 
 async function pin() {
   const before = await stored();
-  await openAward();
+  await openCustomAward();
   await B.fillForm(page, {name:'照顾小猫', points:4, reason:'换了新水'});
   await click(page, Q.save, {clickCount:2});
   await page.waitForSelector('#parent-form [name="answer"]', {visible:true});
@@ -209,7 +222,7 @@ async function pin() {
 
 async function firstPin() {
   const before = await stored();
-  await openAward(); await B.fillForm(page, {name:'浇花', points:2});
+  await openCustomAward(); await B.fillForm(page, {name:'浇花', points:2});
   await click(page, Q.save);
   await page.waitForSelector('#parent-form [name="setupPin"]', {visible:true});
   assert.deepEqual(await stored(), before);
@@ -223,7 +236,7 @@ async function firstPin() {
 
 async function retry() {
   const before = await stored();
-  await openAward(); await B.fillForm(page, {name:'独立收拾书包', points:4});
+  await openCustomAward(); await B.fillForm(page, {name:'独立收拾书包', points:4});
   const marker = env.calls.length;
   let dropped = false;
   await page.setRequestInterception(true);

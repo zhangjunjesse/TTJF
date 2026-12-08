@@ -1,36 +1,36 @@
 .award-photo-editor {
   display: grid; gap: 12px; min-width: 0; margin: 16px 0 0; padding: 14px;
-  border: 1px solid #eae4dc; border-radius: 20px; background: #ffffff; color: #171923;
-  box-shadow: 0 1px 2px rgba(23, 25, 35, .04), 0 8px 22px -16px rgba(23, 25, 35, .24);
+  border: 1px solid #e6e3dc; border-radius: 20px; background: #ffffff; color: #1e242e;
+  box-shadow: 0 1px 2px rgba(30, 36, 46, .04), 0 8px 22px -16px rgba(30, 36, 46, .18);
 }
 .award-photo-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
 .award-photo-heading strong { display: flex; align-items: baseline; gap: 7px; font-size: 14px; font-weight: 650; line-height: 20px; }
-.award-photo-heading small { color: #5e5b57; font-size: 12px; font-weight: 400; line-height: 18px; }
+.award-photo-heading small { color: #5c636e; font-size: 12px; font-weight: 400; line-height: 18px; }
 .award-photo-editor > .award-photo-heading { gap: 8px; min-height: 44px; }
 .award-photo-editor > .award-photo-heading strong { flex: 1; min-width: 0; }
 .award-photo-editor .award-photo-count {
-  flex-shrink: 0; padding: 2px 9px; border-radius: 20px; background: #fff1ed; color: #b23218;
+  flex-shrink: 0; padding: 2px 9px; border-radius: 20px; background: #edf2f8; color: #2a5182;
   font-size: 12px; font-weight: 600; line-height: 20px; font-variant-numeric: tabular-nums;
 }
 .award-photo-icon { display: block; flex: 0 0 auto; width: 22px; height: 22px; margin: 0; }
 .award-photo-editor button, .award-photo-detail-thumb {
   appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; justify-content: center;
   gap: 6px; min-width: 0; min-height: 48px; margin: 0; padding: 8px 10px; border: 0; border-radius: 12px;
-  color: #b23218; background: transparent; box-shadow: none; font: inherit; font-size: 14px;
+  color: #2a5182; background: transparent; box-shadow: none; font: inherit; font-size: 14px;
   line-height: 20px; text-decoration: none; cursor: pointer; touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.award-photo-editor button:focus-visible, .award-photo-detail-thumb:focus-visible { outline: 2px solid #2b53d1; outline-offset: 2px; }
+.award-photo-editor button:focus-visible, .award-photo-detail-thumb:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
 .award-photo-editor button:active, .award-photo-detail-thumb:active { transform: scale(.97); }
 .award-photo-pickers { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 44px; }
 .award-photo-editor .award-photo-camera {
-  color: #b23218; background: #fff7f4; border: 1.5px dashed #eec2b6; border-radius: 14px; box-shadow: none;
+  color: #2a5182; background: #f6f8fb; border: 1.5px dashed #c4d2e4; border-radius: 14px; box-shadow: none;
   font-weight: 650;
 }
-.award-photo-editor .award-photo-album { flex: 0 0 auto; gap: 5px; min-height: 44px; padding: 5px 0; border: 0; color: #5e5b57; background: transparent; font-size: 12px; }
+.award-photo-editor .award-photo-album { flex: 0 0 auto; gap: 5px; min-height: 44px; padding: 5px 0; border: 0; color: #5c636e; background: transparent; font-size: 12px; }
 .award-photo-editor .award-photo-album .award-photo-icon { width: 17px; height: 17px; }
 .award-photo-editor.is-empty .award-photo-pickers > button { gap: 11px; min-height: 76px; padding: 12px; border-radius: 14px; }
-.award-photo-editor.is-empty .award-photo-camera .award-photo-icon { width: 42px; height: 42px; padding: 8px; border-radius: 12px; background: #ffe8e1; box-shadow: inset 0 1px 0 #ffffff; }
+.award-photo-editor.is-empty .award-photo-camera .award-photo-icon { width: 42px; height: 42px; padding: 8px; border-radius: 12px; background: #e8eff7; box-shadow: inset 0 1px 0 #ffffff; }
 .award-photo-editor.has-photos .award-photo-pickers > button { min-height: 44px; padding: 7px 6px; font-size: 13px; }
 .award-photo-editor.has-photos .award-photo-pickers .award-photo-icon { width: 19px; height: 19px; }
 .award-photo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; margin: 0; padding: 0; list-style: none; }
@@ -39,19 +39,19 @@
 .award-photo-thumb { position: relative; width: 100%; aspect-ratio: 1; min-width: 0; }
 .award-photo-editor .award-photo-preview, .award-photo-placeholder {
   position: relative; display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; overflow: hidden;
-  padding: 0; border: 1px solid #e6dfd6; border-radius: 12px; background: #f3efe9;
-  box-shadow: 0 2px 4px #17192312, inset 0 1px 0 #ffffff80;
+  padding: 0; border: 1px solid #e6e3dc; border-radius: 12px; background: #efede7;
+  box-shadow: 0 2px 4px #1e242e10, inset 0 1px 0 #ffffff80;
 }
 .award-photo-preview img, .award-photo-detail-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.award-photo-placeholder > .award-photo-icon { width: 28px; height: 28px; color: #7c7770; }
+.award-photo-placeholder > .award-photo-icon { width: 28px; height: 28px; color: #757b85; }
 .award-photo-order {
   position: absolute; z-index: 1; top: 6px; left: 6px; display: grid; place-items: center; width: 22px; height: 22px;
-  border: 1px solid #ffffff4d; border-radius: 7px; color: #fff; background: #171923cc;
+  border: 1px solid #ffffff4d; border-radius: 7px; color: #fff; background: #1e242ecc;
   font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none;
 }
 .award-photo-expand {
   position: absolute; bottom: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px;
-  border-radius: 7px; color: #fff; background: #171923bd; pointer-events: none;
+  border-radius: 7px; color: #fff; background: #1e242ebd; pointer-events: none;
 }
 .award-photo-expand .award-photo-icon { width: 14px; height: 14px; }
 .award-photo-editor .award-photo-remove {
@@ -59,80 +59,80 @@
   background: transparent; box-shadow: none;
 }
 .award-photo-remove > span {
-  display: grid; place-items: center; width: 26px; height: 26px; border: 1.5px solid #faf8f5; border-radius: 50%;
-  color: #fff; background: #1e2440; box-shadow: 0 1px 3px #17192329;
+  display: grid; place-items: center; width: 26px; height: 26px; border: 1.5px solid #f7f6f2; border-radius: 50%;
+  color: #fff; background: #2e3b4e; box-shadow: 0 1px 3px #1e242e29;
 }
 .award-photo-remove .award-photo-icon { width: 15px; height: 15px; stroke-width: 2; }
-.award-photo-editor .award-photo-retake { gap: 4px; width: 100%; min-height: 44px; padding: 6px 2px; border-radius: 9px; background: #f3efe9; font-size: 12px; }
+.award-photo-editor .award-photo-retake { gap: 4px; width: 100%; min-height: 44px; padding: 6px 2px; border-radius: 9px; background: #efede7; font-size: 12px; }
 .award-photo-retake .award-photo-icon { width: 16px; height: 16px; }
 .award-photo-state {
   position: absolute; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 25px; padding: 3px 2px; color: #1e2440; background: #f3efe9ed; font-size: 11px; line-height: 17px;
+  min-height: 25px; padding: 3px 2px; color: #1e242e; background: #efede7ed; font-size: 11px; line-height: 17px;
 }
-.award-photo-card.is-failed .award-photo-state { color: #fff; background: #b53429ed; }
-.award-photo-card.is-failed .award-photo-preview { border-color: #d6857c; }
-.award-photo-spinner { width: 11px; height: 11px; border: 1.5px solid #d9d0c5; border-top-color: #c93e22; border-radius: 50%; animation: award-photo-spin .9s linear infinite; }
-.award-photo-errors { display: grid; gap: 7px; min-width: 0; padding-top: 2px; border-top: 1px solid #eae4dc; }
-.award-photo-error { display: flex; align-items: center; gap: 8px; padding-top: 8px; color: #9e271c; }
+.award-photo-card.is-failed .award-photo-state { color: #fff; background: #a63c3aed; }
+.award-photo-card.is-failed .award-photo-preview { border-color: #d99b9a; }
+.award-photo-spinner { width: 11px; height: 11px; border: 1.5px solid #d5d1c8; border-top-color: #2e578b; border-radius: 50%; animation: award-photo-spin .9s linear infinite; }
+.award-photo-errors { display: grid; gap: 7px; min-width: 0; padding-top: 2px; border-top: 1px solid #e6e3dc; }
+.award-photo-error { display: flex; align-items: center; gap: 8px; padding-top: 8px; color: #a63c3a; }
 .award-photo-error p { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .award-photo-error b { display: block; font-size: 12px; font-weight: 650; }
-.award-photo-editor .award-photo-retry { flex: 0 0 auto; min-height: 44px; padding: 6px 9px; color: #9e271c; background: #fff0ed; font-size: 12px; }
+.award-photo-editor .award-photo-retry { flex: 0 0 auto; min-height: 44px; padding: 6px 9px; color: #a63c3a; background: #fcf0ef; font-size: 12px; }
 .award-photo-retry .award-photo-icon { width: 16px; height: 16px; }
-.award-photo-editor .award-photo-skip { justify-self: end; min-height: 44px; padding: 6px 3px; color: #7c4d3a; font-size: 12px; text-decoration: underline; text-underline-offset: 4px; }
-.award-photo-notice { color: #7c4d3a; font-size: 12px; line-height: 18px; }
+.award-photo-editor .award-photo-skip { justify-self: end; min-height: 44px; padding: 6px 3px; color: #7c5629; font-size: 12px; text-decoration: underline; text-underline-offset: 4px; }
+.award-photo-notice { color: #7c5629; font-size: 12px; line-height: 18px; }
 .award-photo-details { display: grid; gap: 12px; min-width: 0; padding-block: 18px 2px; }
 .award-photo-details .award-photo-grid { gap: 10px; }
 .award-photo-detail-thumb {
   position: relative; display: block; width: 100%; aspect-ratio: 1; min-height: 48px; overflow: hidden; padding: 0;
-  border: 1px solid #e5ddd3; border-radius: 13px; background: #f3efe9; box-shadow: 0 2px 5px #1719231a;
+  border: 1px solid #e6e3dc; border-radius: 13px; background: #efede7; box-shadow: 0 2px 5px #1e242e1a;
 }
 .award-photo-detail-thumb img { position: absolute; inset: 0; }
-.award-photo-detail-placeholder { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 7px; color: #6f6a63; }
+.award-photo-detail-placeholder { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 7px; color: #6c727d; }
 .award-photo-detail-placeholder .award-photo-icon { width: 25px; height: 25px; }
 .award-photo-detail-state { font-size: 11px; line-height: 16px; }
-.award-photo-detail-thumb.is-unavailable { background: #f3efe9; }
-.award-photo-detail-thumb.is-unavailable .award-photo-detail-placeholder { color: #8a5628; }
+.award-photo-detail-thumb.is-unavailable { background: #efede7; }
+.award-photo-detail-thumb.is-unavailable .award-photo-detail-placeholder { color: #7c5629; }
 .award-photo-editor [hidden], .award-photo-details [hidden], .award-photo-viewer [hidden] { display: none; }
 
 .award-photo-viewing, .award-photo-viewing body { overflow: hidden; }
 .award-photo-viewer {
   position: fixed; inset: 0; width: min(96vw, 1120px); height: 94vh; height: 94dvh; max-width: none; max-height: none;
-  margin: auto; padding: 0; overflow: hidden; border: 1px solid #2c3147; border-radius: 20px;
-  color: #fff; background: #11131c; box-shadow: 0 24px 90px #00000066; font-family: inherit;
+  margin: auto; padding: 0; overflow: hidden; border: 1px solid #30394a; border-radius: 20px;
+  color: #fff; background: #141821; box-shadow: 0 24px 90px #00000066; font-family: inherit;
 }
 .award-photo-viewer[open] { display: flex; flex-direction: column; }
-.award-photo-viewer::backdrop { background: #0a0c12ef; }
+.award-photo-viewer::backdrop { background: #0c0f16ef; }
 .award-photo-viewer-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 8px 16px; }
-.award-photo-viewer-header strong { color: #e6e8f0; font-size: 14px; font-weight: 550; line-height: 22px; font-variant-numeric: tabular-nums; }
+.award-photo-viewer-header strong { color: #e2e6ee; font-size: 14px; font-weight: 550; line-height: 22px; font-variant-numeric: tabular-nums; }
 .award-photo-viewer button {
   appearance: none; -webkit-appearance: none; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 7px;
-  min-width: 48px; min-height: 48px; margin: 0; padding: 8px 12px; border: 1px solid #363d58; border-radius: 30px;
-  color: #f4f5f8; background: #1f2437; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; touch-action: manipulation;
+  min-width: 48px; min-height: 48px; margin: 0; padding: 8px 12px; border: 1px solid #3a4457; border-radius: 30px;
+  color: #f3f5f8; background: #232a38; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; touch-action: manipulation;
 }
 .award-photo-viewer button[data-photo-close], .award-photo-viewer button[data-photo-prev], .award-photo-viewer button[data-photo-next] { width: 48px; padding: 8px; }
-.award-photo-viewer button:focus-visible { outline: 2px solid #ff9d82; outline-offset: 3px; }
+.award-photo-viewer button:focus-visible { outline: 2px solid #8fb6e8; outline-offset: 3px; }
 .award-photo-viewer button:disabled { opacity: .3; cursor: default; }
-.award-photo-viewer button:active:not(:disabled) { background: #2d3550; }
+.award-photo-viewer button:active:not(:disabled) { background: #313b4f; }
 .award-photo-viewer .award-photo-icon { width: 21px; height: 21px; }
 .award-photo-viewer-footer { display: grid; flex: 0 0 auto; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; gap: 10px; padding: 12px 16px; }
 .award-photo-viewer-tools { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
 .award-photo-viewer-tools button { min-width: 92px; }
-.award-photo-stage { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #0d0f17; scrollbar-width: thin; scrollbar-color: #535b78 #11131c; }
+.award-photo-stage { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #10141c; scrollbar-width: thin; scrollbar-color: #556178 #141821; }
 .award-photo-canvas { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 100%; min-height: 100%; }
 .award-photo-stage img { display: block; flex: 0 0 auto; width: 100%; height: 100%; max-width: none; object-fit: contain; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .award-photo-stage.zoomed { cursor: grab; }
 .award-photo-stage.zoomed:active { cursor: grabbing; }
-.award-photo-stage span[role="status"] { position: absolute; top: 50%; right: 0; left: 0; transform: translateY(-50%); padding: 24px; color: #d2d6e4; font-size: 14px; line-height: 22px; text-align: center; pointer-events: none; }
+.award-photo-stage span[role="status"] { position: absolute; top: 50%; right: 0; left: 0; transform: translateY(-50%); padding: 24px; color: #d0d5df; font-size: 14px; line-height: 22px; text-align: center; pointer-events: none; }
 .award-photo-stage span[role="status"]:empty { display: none; }
 .award-photo-viewer [hidden] { display: none; }
 
 @keyframes award-photo-spin { to { transform: rotate(360deg); } }
 @media (hover: hover) {
-  .award-photo-editor .award-photo-camera:hover { background: #ffeae3; border-color: #e88469; }
-  .award-photo-editor .award-photo-album:hover { color: #8d2713; }
-  .award-photo-editor .award-photo-retake:hover { background: #eae4dc; }
-  .award-photo-remove:hover > span { background: #b53429; }
-  .award-photo-viewer button:hover:not(:disabled) { background: #2c334d; }
+  .award-photo-editor .award-photo-camera:hover { background: #edf2f8; border-color: #96b0d1; }
+  .award-photo-editor .award-photo-album:hover { color: #2a5182; }
+  .award-photo-editor .award-photo-retake:hover { background: #e6e3dc; }
+  .award-photo-remove:hover > span { background: #a63c3a; }
+  .award-photo-viewer button:hover:not(:disabled) { background: #313b4f; }
 }
 @media (max-width: 359px) {
   .award-photo-editor { gap: 10px; padding: 11px; border-radius: 15px; }

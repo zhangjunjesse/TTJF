@@ -142,6 +142,18 @@
   function summaryFor(options) { return options.summary || analyze(options); }
   function amountClass(value) { return String(value).length > 7 ? ' points-amount-long' : ''; }
 
+  function walletSpark(options, summary) {
+    var days = summary.days || [], maximum = Math.max.apply(null, days.map(function (d) { return d.points; }).concat([0]));
+    var bars = days.map(function (day, index) {
+      var shortDay = index === days.length - 1 ? '今' : day.label.slice(-1);
+      var pct = maximum > 0 && day.points > 0 ? Math.max(18, Math.round(day.points / maximum * 100)) : 0;
+      var bar = pct ? '<i class="spark-bar" style="height:' + pct + '%"></i>' : '<i class="spark-dot"></i>';
+      return '<span class="spark-col' + (index === days.length - 1 ? ' is-today' : '') + '">' +
+        '<span class="spark-slot">' + bar + '</span><b>' + esc(shortDay) + '</b></span>';
+    }).join('');
+    var aria = '近 7 天共获 ' + summary.earned + ' 分，查看七日小结';
+    return button(options, 'home-week', '<span class="spark-bars" aria-hidden="true">' + bars + '</span>', 'points-week-spark', '', aria);
+  }
   function wallet(options, summary) {
     var total = summary.totals;
     var balances = '<span class="points-balance-row"><span>历史总积分</span><strong class="points-total" data-testid="earned-points">' + total.earned + '</strong></span>' +
@@ -150,6 +162,7 @@
     var today = '<div class="points-today"><span class="points-today-label">今日获得</span><strong class="points-today-score' + amountClass(summary.todayEarned) + '"><span class="points-score-sign">+</span>' + summary.todayEarned + '<small>分</small></strong>' +
       '<span class="points-today-count">' + summary.todayCount + ' 次加分</span></div>';
     return '<section class="points-wallet points-paper" aria-label="积分操作"><div class="points-wallet-values">' + today +
+      walletSpark(options, summary) +
       button(options, 'records', balances, 'points-balance-entry', '', label) + '</div><div class="points-main-actions">' +
       button(options, 'add-points', draw(options, 'plus') + '<span>加分</span>', 'btn primary points-add', '', '加分') +
       button(options, 'jump-rewards', draw(options, 'gift') + '<span>兑换礼品</span>', 'btn points-redeem', '', '礼品兑换') + '</div></section>';
@@ -183,7 +196,7 @@
       }).join('');
       var areaPoints = '0,100 ' + points + ' ' + intervals + ',100';
       var gradId = 'trend-area-grad-' + (++chartSeq);
-      var area = series === 0 ? '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d9482b" stop-opacity=".18"/><stop offset="100%" stop-color="#d9482b" stop-opacity="0"/></linearGradient></defs><polygon class="trend-area" points="' + areaPoints + '" fill="url(#' + gradId + ')"/>' : '';
+      var area = series === 0 ? '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2e578b" stop-opacity=".13"/><stop offset="100%" stop-color="#2e578b" stop-opacity="0"/></linearGradient></defs><polygon class="trend-area" points="' + areaPoints + '" fill="url(#' + gradId + ')"/>' : '';
       return '<g class="trend-series-' + series + '"><svg width="100%" height="100%" viewBox="0 0 ' + intervals + ' 100" preserveAspectRatio="none" overflow="visible">' +
         area + '<polyline vector-effect="non-scaling-stroke" points="' + points + '"/></svg>' + markers + '</g>';
     }).join('');
@@ -238,9 +251,34 @@
     return button(options, 'home-behavior', content, 'trend-highlight', group.key, title + '，' + group.name + '，' +
       (context ? context + '，' : '') + frequency + '，查看这些加分记录');
   }
+  function categoryMix(summary, rows, shown) {
+    var segments = shown.map(function (row, idx) {
+      return { name: row.name, points: row.points, series: idx };
+    }).filter(function (item) { return item.points > 0; });
+    var shownSum = segments.reduce(function (acc, item) { return acc + item.points; }, 0);
+    if (rows.length > shown.length && summary.earned > shownSum) {
+      segments.push({ name: '其他', points: summary.earned - shownSum, series: 3 });
+    }
+    if (!segments.length || !summary.earned) return '';
+    var circ = 238.761, offset = 0;
+    var arcs = segments.map(function (seg) {
+      var len = Number((seg.points / summary.earned * circ).toFixed(2));
+      var arc = '<circle class="donut-seg donut-series-' + seg.series + '" cx="50" cy="50" r="38" stroke-dasharray="' + len + ' ' + circ + '" stroke-dashoffset="' + (-offset).toFixed(2) + '"/>';
+      offset += len;
+      return arc;
+    }).join('');
+    var bars = segments.map(function (seg) {
+      var width = Math.max(8, Math.round(seg.points / summary.earned * 100));
+      return '<li class="trend-share-item"><div class="trend-share-top"><span class="trend-share-name"><i class="trend-share-dot donut-series-' + seg.series + '" aria-hidden="true"></i><span>' + esc(seg.name) + '</span></span><b>' + seg.points + '<small> 分</small></b></div><span class="trend-bar-track" aria-hidden="true"><i class="trend-bar-fill donut-series-' + seg.series + '" style="width:' + width + '%"></i></span></li>';
+    }).join('');
+    return '<div class="trend-mix"><div class="trend-donut" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="donut-track" cx="50" cy="50" r="38"/>' + arcs +
+      '</svg><span class="trend-donut-center"><strong>+' + summary.earned + '</strong><small>近7天</small></span></div><ul class="trend-share-list" aria-label="近7天分类占比">' + bars + '</ul></div>';
+  }
   function categoryTrend(options) {
     var summary = summaryFor(options), rows = summary.categoryReport.rows;
-    var heading = '<header class="trend-heading"><div><h2>近七日加分</h2><p>' + esc(summary.rangeLabel) + '</p></div>' +
+    var summarySub = summary.count ? '<p class="trend-brief"><strong>+' + summary.earned + ' 分</strong><span>' + summary.count + ' 次 · ' + summary.activeDays + '/7 天</span></p>' :
+      '<p>' + esc(summary.rangeLabel) + '</p>';
+    var heading = '<header class="trend-heading"><div><h2>近七日加分</h2>' + summarySub + '</div>' +
       button(options, 'home-week', '七日小结' + draw(options, 'chevron'), 'trend-more', '', '查看最近七天积分分类小结') + '</header>';
     var body;
     if (summary.count) {
@@ -248,12 +286,13 @@
         return b.points - a.points || b.previousPoints - a.previousPoints;
       }).slice(0, trendMarkers.length);
       var highlight = repeatedBehavior(options, summary.behaviors), leading = shown[0];
-      body = weekStats(summary, true) + highlight + '<h3 class="trend-chart-heading">分类积分趋势</h3>' + lineChart(summary.days, shown) +
+      var visualCharts = categoryMix(summary, rows, shown) + lineChart(summary.days, shown) +
         '<div class="trend-legend-heading" aria-hidden="true"><span>分类</span><span>近 7 天</span><span>较前 7 天</span></div>' +
-        '<ul class="trend-legend">' + shown.map(function (row, i) { return trendEntry(options, row, i); }).join('') + '</ul>';
-      if (!highlight && leading.categoryId) body += '<p class="trend-observation">近 7 天记录了 ' + leading.count + ' 次「' + esc(leading.name) + '」，前 7 天记录了 ' + leading.previousCount + ' 次。</p>';
-      if (rows.length > shown.length) body += '<p class="trend-limit">显示近 7 天积分最多的 ' + shown.length + ' 类。' +
-        button(options, 'home-all-categories', '查看全部 ' + rows.length + ' 类', 'trend-all') + '</p>';
+        '<ul class="trend-legend">' + shown.map(function (row, i) { return trendEntry(options, row, i); }).join('') + '</ul>' +
+        (rows.length > shown.length ? '<p class="trend-limit">' + button(options, 'home-all-categories', '查看全部 ' + rows.length + ' 类' + draw(options, 'chevron'), 'trend-all') + '</p>' : '');
+      var detailsInner = weekStats(summary, true) + highlight;
+      if (!highlight && leading.categoryId) detailsInner += '<p class="trend-observation">近 7 天记录了 ' + leading.count + ' 次「' + esc(leading.name) + '」，前 7 天记录了 ' + leading.previousCount + ' 次。</p>';
+      body = visualCharts + '<details class="trend-disclosure"' + (options.trendOpen ? ' open' : '') + '><summary class="trend-disclosure-toggle"><span class="trend-disclosure-label-closed">详细对比</span><span class="trend-disclosure-label-open">收起对比</span>' + draw(options, 'chevron') + '</summary><div class="trend-disclosure-body">' + detailsInner + '</div></details>';
     } else {
       var previous = summary.previous;
       body = '<div class="trend-empty"><strong>这 7 天还没有加分记录</strong><p>' + (previous.count ? '前 7 天共记了 ' + previous.earned +

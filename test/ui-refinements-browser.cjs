@@ -131,12 +131,16 @@ async function setup() {
 }
 async function openHomeAward() {
   await click(page, a('add-points'));
-  await page.waitForSelector('#editor-form #award-options', { visible: true });
+  await page.waitForSelector('#editor-form #award-options, #editor-form [name="name"]', { visible: true });
   assert.equal((await ui(page)).form, 'points');
   assert.equal(await page.$('#parent-form'), null);
 }
 async function openCustom(values = {}) {
   await openHomeAward();
+  if (await page.$('#award-options')) {
+    await click(page, a('points-new'));
+    await page.waitForSelector('#editor-form [name="name"]', { visible: true });
+  }
   await B.fillForm(page, { name: '合成核对行为', points: 5, reason: '主动收好书包', recordTime: '11:45', ...values });
 }
 async function submitHomeAward(marker, before, options = {}) {
@@ -278,6 +282,9 @@ async function picker() {
     assert.ok(await height() < denseHeight, 'one matching preset takes less space in the editor');
     await click(page, '#award-options ' + a('choose-point', 'ui-picker-8'));
     assert.equal(await page.$eval('#editor-form [name="name"]', node => node.value), '练习08：自己收好学习用品');
+    assert.equal(await page.$('#award-options'), null);
+    await click(page, a('award-pick-back'));
+    await page.waitForSelector('#award-options', { visible: true });
     await B.fill(page, '#award-preset-search', '');
     assert.deepEqual(await ids(), all);
     assert.equal(await height(), denseHeight, 'clearing the search restores the original list height');
@@ -624,7 +631,7 @@ async function balance() {
     assert.match(await page.$eval('.points-recent-list', node => node.textContent), /合成喂猫/);
     await Q.shot(page, 'historical-total-after-full-redemption');
     await click(page, a('add-points')); await click(page, a('choose-point', 'ui-common')); await B.fillForm(page, { reason: '' });
-    await review(env.calls.length, await sql()); await confirm(); await finish();
+    await submitHomeAward(env.calls.length, await sql()); await finish();
     await wallet(25, 5);
     assert.equal((await sql()).state.points.at(-1).reason, '', 'a preset reason is optional on each award');
   });

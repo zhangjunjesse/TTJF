@@ -18,6 +18,7 @@ Q.execute(async function () {
   const stored = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   const load = async () => {
     await page.reload({waitUntil:'load'}); await Q.ready(page, family); await Q.home(page); await B.homeView(page, 'points');
+    if (await page.$('.trend-disclosure:not([open])')) await click(page, '.trend-disclosure-toggle');
     await page.waitForSelector('.points-trend'); await page.evaluate(() => document.fonts.ready);
   };
   const shot = async name => { await Q.shot(page, name); evidence.screenshots.push(path.join(Q.OUT, name + '.png')); };

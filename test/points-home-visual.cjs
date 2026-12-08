@@ -305,9 +305,9 @@ async function verifyHomePresentation(session) {
     report.checks.push('Phone wallet starts 8–18px after the header without an extra title row');
   } else {
     const { wallet, week } = report.initial.regions;
-    assert.ok(Math.abs(wallet.y - week.y) <= 1, 'Tablet wallet and weekly summary share the first row');
-    assert.ok(wallet.right <= week.x + 1 || week.right <= wallet.x + 1, 'Tablet keeps separate wallet and weekly-summary columns');
-    report.checks.push('Tablet keeps wallet and weekly summary side by side in the first row');
+    assert.ok(wallet.bottom <= week.y + 1, 'Portrait tablet stacks weekly summary calmly below wallet');
+    assert.ok(wallet.width <= 660, 'Portrait tablet keeps comfortable single-column reading width: ' + wallet.width);
+    report.checks.push('Portrait tablet keeps wallet and weekly summary in a serene centered column');
   }
 }
 async function verifyCameraProfile(page) {
@@ -496,10 +496,14 @@ async function scenario() {
     for (const target of targets) assert.ok(target.inViewport && target.reachable && target.width >= 47.9 && target.height >= 47.9,
       'Initial control is reachable with a 48px target: ' + JSON.stringify(target));
   }
+  if (await page.$('.trend-disclosure')) {
+    assert.equal(await page.$eval('.trend-disclosure', node => node.open), false, 'Trend details start collapsed for ADHD focus');
+    await Q.click(page, '.trend-disclosure-toggle');
+  }
   await page.$eval('.app-main', node => { node.scrollTop = node.scrollHeight; }); await Q.B.delay(80);
   report.bottom = await measurements(page); await screenshot(page, 'home-bottom');
   assert.equal(report.bottom.chartLabels.length, 7, 'Seven daily chart labels are rendered');
-  for (const label of report.bottom.chartLabels) assert.ok(label.height <= parseFloat(label.lineHeight) + 1,
+  for (const label of report.bottom.chartLabels) assert.ok(label.height > 0 && label.height <= parseFloat(label.lineHeight) + 1,
     'Daily chart label stays on one line: ' + JSON.stringify(label));
   if (acceptance === 'final') {
     await verifyHomeContent(page, summary, state.pointItems.filter(item => item.enabled));

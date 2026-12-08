@@ -975,6 +975,7 @@ async function run() {
   if (device === 'template') {
     await Q.check('an award identified only by rule ID opens with that rule’s name and score', async () => {
       await click(page, action('add-points'));
+      if (await page.$('#award-options')) await click(page, action('points-new'));
       await B.fillForm(page, {name:'整理桌面',points:'5',reason:'另一件事'});
       await open(); await B.fill(page, '#assistant-chat-input', '今天按独立阅读的规则加分'); await click(page, '#assistant-chat-send');
       await page.waitForSelector(selector('apply'), {visible:true}); await click(page, selector('apply'));
