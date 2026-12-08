@@ -87,20 +87,6 @@ body:has(.points-home) #toast.points-receipt {
 .points-score-sign { font-size: .59em; font-weight: 500; vertical-align: .12em; }
 .points-today-score small { margin-left: 5px; font-size: 13px; letter-spacing: 0; font-weight: 550; }
 .points-today-count { color: #2a5182; font-size: 13px; line-height: 20px; }
-.points-week-spark {
-  grid-area: spark; display: inline-flex; align-items: flex-end; justify-content: flex-end;
-  min-width: 132px; min-height: 62px; padding: 9px 10px 7px; border: 1px solid #eceae2; border-radius: 15px;
-  background: #fcfbf8; color: #5c636e; cursor: pointer; touch-action: manipulation;
-}
-.points-week-spark:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
-.spark-bars { display: grid; grid-template-columns: repeat(7, minmax(12px, 1fr)); gap: 5px; width: 100%; align-items: end; }
-.spark-col { display: grid; justify-items: center; gap: 4px; }
-.spark-slot { display: flex; align-items: flex-end; justify-content: center; width: 10px; height: 32px; border-radius: 999px; background: #f1efe8; overflow: hidden; }
-.spark-bar { display: block; width: 100%; border-radius: 999px; background: #9db6d4; transition: height .18s ease; }
-.spark-col.is-today .spark-bar { background: #2e578b; }
-.spark-dot { display: block; width: 5px; height: 5px; margin-bottom: 3px; border-radius: 50%; background: #d5d0c7; }
-.spark-col b { font-size: 10.5px; line-height: 13px; font-weight: 500; color: #5c636e; }
-.spark-col.is-today b { color: #2a5182; font-weight: 700; }
 .points-balance-entry {
   grid-area: balances; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; gap: var(--home-column-gap);
   min-width: 0; min-height: 48px; margin-top: 9px; padding: 8px 0 0; border-top: 1px solid var(--ledger-line); border-radius: 0; text-align: left;
@@ -282,7 +268,6 @@ body:has(.points-home) #toast.points-receipt {
   .trend-entry:hover, .trend-more:hover, .trend-all:hover, .trend-highlight:hover, .points-behavior-entry:hover, .points-category-change:hover { color: #2a5182; background: #edf2f8; }
   .points-home .points-add:hover { background: linear-gradient(180deg, #2d5587, #22426b); border-color: #1c385c; color: white; }
   .points-home .points-redeem:hover { background: #eceae2; }
-  .points-home .points-week-spark:hover { background: #f1efe8; border-color: #d5d0c7; }
 }
 
 /* Everyday forms share the ledger's controls. Companion locations keep their scenery. */
@@ -1062,9 +1047,6 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   .points-home .points-balance-entry { margin-top: 6px; padding: 7px 12px; }
 }
 @media (max-width: 360px) {
-  .points-home .points-week-spark { min-width: 112px; padding: 7px 8px 6px; }
-  .points-home .spark-bars { grid-template-columns: repeat(7, minmax(10px, 1fr)); gap: 4px; }
-  .points-home .spark-slot { width: 8px; height: 28px; }
   .points-home .trend-week-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .points-home .trend-week-stats > div { padding: 9px 6px; }
   .points-home .trend-week-stats span { font-size: 10.5px; line-height: 15px; letter-spacing: -.01em; }
@@ -1339,4 +1321,141 @@ body .saas-main .saas-card {
   .sheet[data-form-kind="preferences"] .menu-group,
   .sheet[data-form-kind="records"] .points-ledger .record-list { border: 1px solid CanvasText; box-shadow: none; }
   .trend-area { display: none; }
+}
+
+/* Home r3 · three-tier grid: one card shell, one horizontal rhythm, one 22px gutter. */
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center;
+  gap: 5px; min-width: 48px; min-height: 48px; padding: 0 11px; border: 0; color: #2a5182; background: transparent; box-shadow: none;
+}
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button::before {
+  content: ""; position: absolute; inset: 8px 2px; z-index: -1;
+  border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; pointer-events: none;
+}
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button .icon { flex: none; width: 15px; height: 15px; margin: 0; color: #2a5182; }
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button span {
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: #2a5182; font-size: 12px; font-weight: 600; line-height: 1;
+}
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button b {
+  display: inline; color: #2a5182; font-size: 13px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 460px) {
+  .app-shell:has(.points-home, .partner-game-page) .home-inbox-button span { gap: 0; font-size: 0; }
+  .app-shell:has(.points-home, .partner-game-page) .home-inbox-button b { font-size: 13px; }
+}
+
+.points-home { max-width: 580px; gap: 20px; padding: 16px 20px 36px; }
+.points-home .points-wallet, .points-home .points-trend, .points-home .points-recent {
+  border: 1px solid #e7e4dc; border-radius: 20px; background: #ffffff; box-shadow: 0 1px 3px rgba(30, 36, 46, .035);
+}
+
+/* Tier 1 · today, balances, two actions. No nested boxes. */
+.points-home .points-wallet { gap: 0; padding: 22px 22px 20px; }
+.points-home .points-wallet-values,
+.points-home .points-wallet-values:has(.points-amount-long) {
+  grid-template-columns: minmax(0, 1fr); grid-template-areas: "today" "balances"; row-gap: 0; align-items: stretch;
+}
+.points-home .points-today { gap: 0; padding: 0; justify-items: stretch; }
+.points-today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.points-home .points-today-label { color: #5c636e; font-size: 13px; font-weight: 550; line-height: 20px; letter-spacing: 0; }
+.points-home .points-today-count {
+  display: inline-flex; align-items: center; min-height: 0; margin: 0; padding: 3px 10px; border-radius: 999px;
+  color: #2a5182; background: #edf2f8; font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap;
+}
+.points-home .points-today-score {
+  margin: 10px 0 0; color: #1e242e; font-size: clamp(44px, 12vw, 54px); font-weight: 650; line-height: 1; letter-spacing: -.05em;
+}
+.points-home .points-today-score.points-amount-long { font-size: clamp(22px, 6.4vw, 30px); line-height: 1.16; letter-spacing: -.03em; }
+.points-home .points-today-score small { margin-left: 6px; color: #5c636e; font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.points-home .points-balance-entry {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0; align-items: center;
+  min-height: 54px; margin-top: 20px; padding: 14px 0 4px; border: 0; border-top: 1px solid #efede7; border-radius: 0;
+  background: #ffffff; box-shadow: none; text-align: left;
+}
+.points-home .points-balance-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding-right: 12px; color: #5c636e; font-size: 12px; line-height: 18px;
+}
+.points-home .points-balance-row + .points-balance-row { padding-right: 0; padding-left: 18px; border-left: 1px solid #efede7; }
+.points-home .points-balance-row strong { color: #1e242e; font-size: 20px; font-weight: 650; line-height: 26px; letter-spacing: -.02em; }
+.points-home .points-balance-row.points-available strong { color: #2a5182; }
+.points-home .points-balance-entry:active { background: #f2f0ea; }
+.points-home .points-main-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.points-home .points-main-actions .btn { min-height: 50px; border-radius: 14px; font-size: 15px; font-weight: 650; }
+
+/* Tier 2 · one headline number, a quiet ratio strip, one chart. Details fold away. */
+.points-home .points-trend { padding: 20px 22px 12px; }
+.points-home .trend-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.points-home .trend-heading h2,
+.points-home .points-recent .points-section-heading h2 { color: #1e242e; font-size: 17px; font-weight: 650; line-height: 24px; letter-spacing: -.02em; }
+.points-home .trend-more,
+.points-home .points-recent .points-section-link.text-button {
+  min-height: 48px; margin-block: -10px; padding: 4px 0 4px 8px; color: #2a5182; font-size: 13px; font-weight: 600;
+}
+.points-home .trend-brief { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 0; }
+.points-home .trend-brief strong { color: #1e242e; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -.03em; }
+.points-home .trend-brief strong small { color: #5c636e; font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.points-home .trend-brief span, .points-home .trend-range { margin: 4px 0 0; color: #5c636e; font-size: 13px; line-height: 20px; }
+.trend-ratio { margin: 14px 0 0; }
+.trend-ratio-bar { display: flex; gap: 2px; height: 6px; overflow: hidden; border-radius: 999px; background: #efede7; }
+.ratio-seg { display: block; min-width: 6px; height: 100%; }
+.ratio-seg.donut-series-0 { background: #2e578b; }
+.ratio-seg.donut-series-1 { background: #64748b; }
+.ratio-seg.donut-series-2 { background: #9b6c34; }
+.ratio-seg.donut-series-3 { background: #c5bfb4; }
+.trend-ratio-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 9px 0 0; padding: 0; list-style: none; }
+.trend-ratio-item { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: #5c636e; font-size: 12px; line-height: 18px; }
+.trend-ratio-item > span { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trend-ratio-item b { color: #1e242e; font-weight: 650; font-variant-numeric: tabular-nums; }
+.trend-share-dot.donut-series-3 { background: #c5bfb4; }
+.points-home .points-trend-chart { grid-template-rows: clamp(92px, 22vw, 128px) 17px; margin: 20px 6px 6px 0; }
+.points-home .trend-grid line:not(:last-child) { stroke: #edeae3; stroke-dasharray: 3 4; }
+.points-home .trend-grid line:last-child { stroke: #dcd8cf; }
+.points-home .trend-disclosure { margin-top: 14px; border-top: 1px solid #efede7; }
+.points-home .trend-disclosure-toggle { min-height: 48px; margin: 2px 0 -4px; padding: 6px 2px; color: #5c636e; font-size: 13px; font-weight: 600; }
+.points-home .trend-disclosure-body { padding: 6px 0 8px; }
+.points-home .trend-week-stats { gap: 0; margin: 8px 0 12px; padding: 14px 0 6px; border: 0; border-top: 1px solid #efede7; }
+.points-home .trend-week-stats > div { padding: 0 clamp(8px, 2.6vw, 14px); border: 0; border-radius: 0; background: transparent; }
+.points-home .trend-week-stats > div:first-child { padding-left: 0; }
+.points-home .trend-week-stats > div:last-child { padding-right: 0; }
+.points-home .trend-week-stats > div + div { border-left: 1px solid #efede7; }
+.points-home .trend-limit { border-top: 0; }
+
+/* Level 2 keeps the donut in the seven-day summary sheet. */
+.points-week-detail .trend-mix { margin: 10px 0 14px; padding: 14px; border: 1px solid #ebe8e1; border-radius: 16px; background: #f7f6f2; }
+
+/* Tier 3 · same shell, rows separated only by hairlines. */
+.points-home .points-recent { padding: 20px 22px 14px; }
+.points-home .points-recent .points-section-heading { min-height: 30px; margin-bottom: 8px; padding: 0; }
+.points-home .points-record-days, .points-home .points-records-empty {
+  padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.points-home .points-records-empty { min-height: 76px; border-top: 1px solid #efede7; }
+.points-home .points-record-day { padding: 10px 0 4px; border-top: 1px solid #efede7; }
+.points-home .points-record-day + .points-record-day { border-top-color: #efede7; }
+.points-home .points-record-day:last-child { padding-bottom: 0; }
+.points-home .points-recent-row + .points-recent-row { margin-top: 0; border-top: 1px solid #f4f2ec; }
+
+@media (hover: hover) {
+  .points-home .points-balance-entry:hover { background: #f7f6f2; }
+}
+@media (max-width: 360px) {
+  .points-home .trend-week-stats span { font-size: 11px; }
+  .points-home .trend-week-stats strong { font-size: 19px; }
+}
+@media (max-width: 350px) {
+  .points-home { gap: 16px; padding: 16px 14px 28px; }
+  .points-home .points-wallet, .points-home .points-trend, .points-home .points-recent { padding-inline: 16px; border-radius: 18px; }
+  .points-home .points-recent { padding-block: 16px 10px; }
+  .points-home .points-balance-row + .points-balance-row { padding-left: 12px; }
+}
+@media (min-width: 960px) and (min-aspect-ratio: 11/10) {
+  .points-home { max-width: 980px; gap: 24px 28px; padding: 24px 28px 40px; }
+  .points-home .points-wallet { padding: 22px 22px 20px; }
+}
+@media (max-height: 450px) {
+  .points-home { padding-block: 10px 24px; row-gap: 14px; }
+  .points-home .points-wallet { padding: 14px 18px 14px; }
+  .points-home .points-today-score { margin-top: 4px; font-size: 38px; }
+  .points-home .points-balance-entry { min-height: 48px; margin-top: 10px; padding: 8px 0 2px; }
+  .points-home .points-main-actions { margin-top: 10px; }
 }

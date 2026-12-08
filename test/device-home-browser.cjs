@@ -875,6 +875,7 @@ async function sync() {
       assert.deepEqual(updatedTrend.categories, [['study', '10 分'], ['habits', '5 分']]);
       assert.match(updatedTrend.readings, /学习。[^。]*11月19日 3 分，11月20日 7 分/);
       assert.match(updatedTrend.readings, /生活习惯。[^。]*11月19日 0 分，11月20日 5 分/);
+      if (await page.$('.trend-disclosure:not([open])')) await click(page, '.trend-disclosure-toggle');
       await click(page, a('home-category', 'study'));
       assert.equal(await page.$eval('#home-week-filter', select => select.value), 'category:study');
       const details = await page.$$eval('.points-detail-records strong', nodes => nodes.map(node => node.textContent));
