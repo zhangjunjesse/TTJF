@@ -1891,7 +1891,7 @@
   function taskRow(t) {
     var status = t.done ? '已完成' : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
     if (t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
-    return '<div class="task-row ' + (t.done ? 'is-done' : '') + (t.date < today() && !t.done ? ' is-overdue' : '') + '" data-task-id="' + esc(t.id) + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button('task-edit', '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, '编辑提醒：' + t.title) + '</div>';
+    return '<div class="task-row ' + (t.done ? 'is-done' : '') + (t.date < today() && !t.done ? ' is-overdue' : '') + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button('task-edit', '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, '编辑提醒：' + t.title) + '</div>';
   }
   function selectedReminderDate() { return ui.reminderDate || today(); }
   function selectReminderDate(date) {
@@ -1944,12 +1944,12 @@
     var toolbar = '<div class="reminder-toolbar"><div class="day-tabs">' + (events ? '<span class="events-label">重要事件</span>' :
       ['今天', '明天', '后天'].map(function (label, i) { return button('day', label, 'day-tab' + (date === day(i) ? ' active' : ''), String(i)); }).join('')) +
       '</div>' + button('reminder-mode', events ? '回到日历' : '重要事件', 'text-button', events ? 'near' : 'events') + '</div>';
-    return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + ask + add + '</div></div>' + toolbar +
-      (events ? '' : reminderCalendar(date) + '<h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>') +
-      '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length && !overdue.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
+    var agendaContent = '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length && !overdue.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
       (overdue.length ? '<section data-region="overdue-tasks"><h3 class="calendar-agenda-heading">之前未完成</h3><div class="reminder-list">' + overdue.map(taskRow).join('') + '</div></section>' : '') +
       (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
-      (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '') + '</section>';
+      (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '');
+    return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + ask + add + '</div></div>' + toolbar +
+      (events ? agendaContent : '<div class="reminders-layout"><div class="reminders-cal-col">' + reminderCalendar(date) + '</div><div class="reminders-agenda-col"><h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>' + agendaContent + '</div></div>') + '</section>';
   }
   function dueTasks() {
     if (!state || !scopeReady()) return [];

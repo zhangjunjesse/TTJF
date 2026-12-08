@@ -257,7 +257,7 @@ async function catalog() {
     assert.deepEqual(await page.evaluate(() => ({
       theme: document.querySelector('meta[name="theme-color"]').content,
       root: getComputedStyle(document.documentElement).backgroundColor
-    })), { theme: '#fdfdfb', root: 'rgb(253, 253, 251)' });
+    })), { theme: '#faf8f5', root: 'rgb(250, 248, 245)' });
     await click(page, 'button[data-assistant-action="close"]');
     await checkPageEdge('back-from-assistant', 'rewards');
   });

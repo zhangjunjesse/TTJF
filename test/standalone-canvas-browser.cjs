@@ -6,7 +6,7 @@ const Q = require('./saas-browser.cjs');
 const theme = JSON.parse(fs.readFileSync(path.join(Q.ROOT,'manifest.webmanifest'),'utf8')).theme_color;
 const paper = 'rgb('+[1,3,5].map(offset=>parseInt(theme.slice(offset,offset+2),16)).join(', ')+')';
 const entry = '[data-action="assistant-open"]';
-const homeWhite = 'rgb(253, 253, 251)';
+const homeWhite = 'rgb(250, 248, 245)';
 const presetId = 'standalone-edge-preset';
 const presetName = '合成贴边核对行为';
 
@@ -182,13 +182,13 @@ async function run() {
     await tab.waitForFunction(()=>FamilyDemo.getUI().view==='reminders');
     await Q.check('ordinary browser tab retains its original colors and full-screen assistant',async()=>{
       await viewport(tab,390,844,false); await open(tab);
-      assert.deepEqual(await colors(tab,true),{html:'rgba(0, 0, 0, 0)',body:'rgb(226, 229, 201)',panel:'rgb(252, 253, 249)'});
+      assert.deepEqual(await colors(tab,true),{html:'rgba(0, 0, 0, 0)',body:'rgb(245, 241, 235)',panel:'rgb(253, 252, 251)'});
       await panelBounds(tab,{x:0,y:0,width:390,height:844}); await Q.shot(tab,'browser-portrait'); await close(tab);
     });
     Q.active(app);
     await Q.check('wide PWA retains its original 420 pixel drawer and returns to reminders',async()=>{
       await viewport(app,1024,768,true); await open(app); await canvas(app);
-      assert.equal((await colors(app,true)).panel,'rgb(252, 253, 249)');
+      assert.equal((await colors(app,true)).panel,'rgb(253, 252, 251)');
       await panelBounds(app,{x:590,y:14,width:420,height:740}); await Q.shot(app,'standalone-wide'); await close(app);
     });
   } finally {

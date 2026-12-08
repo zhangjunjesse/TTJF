@@ -1,10 +1,12 @@
 /* A lightweight points home. Dates and balances follow the shared domain model. */
 (function (root, factory) {
   'use strict';
+  var chartSeq = 0;
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./model.js'));
   else root.FamilyHomePoints = factory(root.FamilyModel);
 }(typeof window !== 'undefined' ? window : this, function (M) {
   'use strict';
+  var chartSeq = 0;
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -179,8 +181,11 @@
         if (!row.dailyPoints[index]) return '';
         return '<svg x="' + (index / intervals * 100) + '%" y="' + y + '%" width="1" height="1" overflow="visible">' + trendMarkers[series] + '</svg>';
       }).join('');
+      var areaPoints = '0,100 ' + points + ' ' + intervals + ',100';
+      var gradId = 'trend-area-grad-' + (++chartSeq);
+      var area = series === 0 ? '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#d9482b" stop-opacity=".18"/><stop offset="100%" stop-color="#d9482b" stop-opacity="0"/></linearGradient></defs><polygon class="trend-area" points="' + areaPoints + '" fill="url(#' + gradId + ')"/>' : '';
       return '<g class="trend-series-' + series + '"><svg width="100%" height="100%" viewBox="0 0 ' + intervals + ' 100" preserveAspectRatio="none" overflow="visible">' +
-        '<polyline vector-effect="non-scaling-stroke" points="' + points + '"/></svg>' + markers + '</g>';
+        area + '<polyline vector-effect="non-scaling-stroke" points="' + points + '"/></svg>' + markers + '</g>';
     }).join('');
     var readings = rows.map(function (row) {
       return row.name + '。' + row.dailyPoints.map(function (n, i) { return days[i].dateLabel + ' ' + n + ' 分'; }).join('，');

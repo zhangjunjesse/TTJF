@@ -1,16 +1,16 @@
-.partner-game-page { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 4px clamp(8px, 2vw, 20px) 8px; color: #294435; }
+.partner-game-page { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 4px clamp(8px, 2vw, 20px) 8px; color: #171923; }
 .partner-game-heading { position: absolute; z-index: 2; top: 12px; right: 16px; pointer-events: none; }
 .partner-game-enter:focus { pointer-events: auto; }
-.partner-game-enter { min-width: 48px; min-height: 48px; padding: 6px 12px; border: 0; border-radius: 10px; color: #31533d; background: #f8f9ed; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.partner-game-enter { min-width: 48px; min-height: 48px; padding: 6px 12px; border: 0; border-radius: 10px; color: #b23218; background: #fff1ed; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .partner-game-enter:not(:focus) { clip-path: inset(50%); pointer-events: none; }
 .partner-game-enter:disabled { opacity: .5; cursor: default; }
-.partner-game-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #d4decb; border-radius: 16px; background: #e4ead3; }
-.partner-game-frame { display: block; width: 100%; height: 100%; border: 0; background: #e4ead3; }
-.partner-game-status { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: #f4f3e6; text-align: center; }
+.partner-game-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #eae4dc; border-radius: 16px; background: #f3efe9; }
+.partner-game-frame { display: block; width: 100%; height: 100%; border: 0; background: #f3efe9; }
+.partner-game-status { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: #faf5ef; text-align: center; }
 .partner-game-status p { max-width: 28em; margin: 0; line-height: 1.6; }
 .partner-game-page [hidden] { display: none; }
 .partner-game-page .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.partner-game-enter:focus-visible, .partner-game-frame:focus-visible { outline: 3px solid #426f47; outline-offset: -3px; }
+.partner-game-enter:focus-visible, .partner-game-frame:focus-visible { outline: 3px solid #2b53d1; outline-offset: -3px; }
 .view-points .app-main:has(.partner-game-page) { overflow: hidden; }
 @media (max-height: 460px) and (orientation: landscape) {
   .partner-game-page { padding-inline: 6px; padding-bottom: 4px; }

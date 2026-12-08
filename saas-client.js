@@ -293,10 +293,14 @@
     else if (view === 'delete-account' && user) { title = '删除账号'; body = '<p class="saas-identity">' + esc(user.email) + '</p>' + formMarkup('delete-account', field('确认邮箱', 'email', 'email', form.email, 'required maxlength="254" autocomplete="off" autocapitalize="none"') + password('账号密码', 'currentPassword', true), '确认删除账号'); footer = button(user.verified ? 'account' : 'unverified', '返回'); } else if (view === 'members') { title = '家庭成员'; body = memberMarkup(); }
     else if (view === 'password') { title = '修改密码'; body = formMarkup('password', password('当前密码', 'currentPassword', true) + password('新密码 · 10–128位', 'password') + password('确认新密码', 'confirmPassword'), '保存密码'); footer = back(); }
     else if (view === 'confirm' && confirmation) { title = confirmation.kind === 'member' ? '移除成员' : '撤销邀请'; body = '<p class="saas-identity">' + esc(confirmation.email) + '</p>' + button('confirm-remove', title, true) + button('members', '返回'); }
-    document.body.className = connecting ? 'saas-screen saas-connecting' : 'saas-screen';
+    var heroViews = ['login', 'register', 'forgot', 'reset', 'verify', 'pending', 'unverified', 'invite', 'onboarding', 'families', 'create', 'join'];
+    var hasHero = !connecting && heroViews.indexOf(view) >= 0;
+    document.body.className = (connecting ? 'saas-screen saas-connecting' : 'saas-screen') + ' saas-view-' + view;
     document.body.setAttribute('data-world-layout', 'page');
     document.body.removeAttribute('data-world-route');
-    app.innerHTML = '<main id="main" class="saas-main" tabindex="-1"><section class="saas-card" aria-labelledby="saas-title"><p class="saas-brand">小小向前</p><h1 id="saas-title" tabindex="-1">' + title + '</h1><p id="saas-status" class="saas-short-status" role="status" aria-live="polite">' + esc(message) + '</p><div class="saas-content">' + body + '</div><div class="saas-footer">' + footer + '</div></section></main>';
+    var heroMarkup = hasHero ? '<aside class="saas-hero" aria-hidden="true"><div class="saas-hero-copy"><span class="saas-hero-pill">家庭成长空间</span><h2>让每一份小进步都被温柔看见</h2><p>成长积分、清晰日程与懂分寸的家庭 AI 助手，汇聚在同一处清晨般明朗的家庭空间。</p><div class="saas-hero-tags"><span>成长账本</span><span>习惯日程</span><span>愿望兑换</span></div></div><figure class="saas-hero-figure"><img class="saas-hero-art" src="assets/login-hero.png" alt="" decoding="async"></figure></aside>' : '';
+    var cardMarkup = '<section class="saas-card" aria-labelledby="saas-title"><p class="saas-brand">小小向前</p><h1 id="saas-title" tabindex="-1">' + title + '</h1><p id="saas-status" class="saas-short-status" role="status" aria-live="polite">' + esc(message) + '</p><div class="saas-content">' + body + '</div><div class="saas-footer">' + footer + '</div></section>';
+    app.innerHTML = '<main id="main" class="saas-main' + (hasHero ? ' saas-main-showcase' : '') + '" tabindex="-1">' + (hasHero ? '<div class="saas-shell">' + heroMarkup + cardMarkup + '</div>' : cardMarkup) + '</main>';
     var main = document.getElementById('main'); if (main) main.scrollTop = scroll;
     var target = focusId && document.getElementById(focusId);
     if (!target || target.disabled) target = document.getElementById('saas-title');
