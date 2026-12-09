@@ -10,7 +10,7 @@ COPY --chown=node:node config/assistant ./config/assistant
 COPY --chown=node:node saas ./saas
 COPY --chown=node:node tools/saas-data.cjs ./tools/saas-data.cjs
 COPY --chown=node:node tools/saas-db.cjs ./tools/saas-db.cjs
-COPY --chown=node:node index.html styles.css app.js edge-swipe.js award-photos.js award-photos.css runtime.js saas-client.js saas.css pet.js pet.css farm-world.css home-points.js home-points.css child-island.css assistant-panel.js assistant-panel.css voice-input.js voice-pcm-worklet.js partner-game-entry.js partner-game.js partner-game.css operator-partner-games.html operator-partner-games.js operator-partner-games.css manifest.webmanifest ./
+COPY --chown=node:node index.html styles.css app.js edge-swipe.js ui-motion.js award-photos.js award-photos.css runtime.js saas-client.js saas.css pet.js pet.css farm-world.css home-points.js home-points.css child-island.css assistant-panel.js assistant-panel.css voice-input.js voice-pcm-worklet.js partner-game-entry.js partner-game.js partner-game.css operator-partner-games.html operator-partner-games.js operator-partner-games.css manifest.webmanifest ./
 COPY --chown=node:node push-client.js push-sw.js ./
 COPY --chown=node:node assets ./assets
 RUN mkdir -p /app/data && chown node:node /app/data

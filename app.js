@@ -7,6 +7,7 @@
   var chat = saas ? window.FamilyAssistantPanel : null;
   var PartnerGame = saas ? window.FamilyPartnerGame : null;
   var AwardPhotos = saas ? window.FamilyAwardPhotos : null, awardPhotoDrafts = {}, awardPhotoSelection = null;
+  var Motion = window.FamilyMotion || null, suppressSheetExit = false, pendingAwardMotion = null;
   var local = !saas && (location.protocol === 'file:' || window.__FAMILY_OFFLINE__ === true), state = null, revision = 0, connected = false, serverReached = false;
   var syncBusy = false, pending = false, retryTx = null, submittedAwards = {}, setupTx = null, parentRevision = -1, recognition = null, toastTimer, wakeLock = null;
   var assistantSequence = 0, avatarSequence = 0, petTimer = null, familyDay = null, serverTime = 0, serverReceived = 0, avatarSelection = null;
@@ -650,7 +651,14 @@
     if (v.rangeUnderflow || v.rangeOverflow || v.stepMismatch) return name + ' · ' + (input.min || '0') + (input.max ? '–' + input.max : '以上') + (input.type === 'number' ? '整数' : '');
     return name + ' · 格式无效';
   }
-  function showError(message) { var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error'); if (el) { el.textContent = message; el.hidden = false; } else toast(message); }
+  function showError(message) {
+    var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error');
+    if (el) {
+      el.textContent = message;
+      el.hidden = false;
+      if (Motion) Motion.animateError(el, el.closest ? el.closest('.sheet') : document.querySelector('#app .sheet'));
+    } else toast(message);
+  }
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
   function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
   function staleTaskEditor() {
@@ -932,6 +940,9 @@
   }
   function submitTransaction(tx) {
     if (pending) return;
+    if (tx.action && tx.action.type === 'points.add' && !tx.beforeAwardSummary && state) {
+      tx.beforeAwardSummary = { totals: M.totals(state), todayEarned: homeSummary().todayEarned };
+    }
     if (isGiftDebit(tx.action) && state.appliedActions.indexOf(tx.action.id) < 0) {
       tx.giftReceiptId = 'redeem-' + tx.action.id;
     }
@@ -1033,6 +1044,16 @@
     }
     if (tx.action.type === 'pet.scene') { var scene = find(playStatus().scenes, tx.action.sceneId); discardOpenAwardPhotos(); ui.form = null; ui.stack = []; ui.view = 'points'; message = '已到' + (scene ? scene.name : '新场景'); }
     if (tx.action.type === 'pet.configure') { clearTimeout(petTimer); ui.careBusy = false; ui.petReaction = 'idle'; ui.petMessage = ''; clearToast(); }
+    if (Motion && tx.action.type === 'points.add' && ui.homeMode === 'points' && !tx.keepAwardDraft && !isChildRole()) {
+      var afterSummary = homeSummary();
+      pendingAwardMotion = {
+        delta: tx.action.points,
+        recordDataId: 'points:points-' + tx.action.id,
+        from: tx.beforeAwardSummary || null,
+        to: { totals: afterSummary.totals, todayEarned: afterSummary.todayEarned },
+        oldRecentTops: Motion.captureRecentRows(document)
+      };
+    }
     persist(); render(false);
     var receipt = tx.action.type === 'points.add' && ui.homeMode === 'points' ? pointsReceipt(tx.action) : '';
     if (redeemed) { showGiftReceipt(redeemed); play('redeem'); }
@@ -1057,9 +1078,9 @@
     if (!f.assistantDraft && ['points', 'pointRequest', 'petBuy', 'task', 'reward', 'pointItem', 'voice'].indexOf(f.kind) >= 0) { drafts[draftKey(f)] = clone(f.data); saveStore(DRAFT, drafts); }
   }
   function focusKey(element) { if (!element || !element.getAttribute) return null; return { tag: element.tagName, type: element.type || '', id: element.id || '', name: element.name || '', action: element.getAttribute('data-action') || '', dataId: element.getAttribute('data-id') || '' }; }
-  function rememberSheetFocus() { if (!ui.form || ui.auth) return; var sheetEl = document.querySelector('.sheet'), body = document.querySelector('.sheet-body'); if (sheetEl && sheetEl.contains && sheetEl.contains(document.activeElement)) ui.form.focusKey = focusKey(document.activeElement); if (body) ui.form.scrollTop = body.scrollTop; if (sheetEl && ui.form.kind === 'homeWeek') ui.form.weekView = homeWeekView(sheetEl); }
+  function rememberSheetFocus() { if (!ui.form || ui.auth) return; var sheetEl = document.querySelector('#app .sheet'), body = document.querySelector('#app .sheet-body'); if (sheetEl && sheetEl.contains && sheetEl.contains(document.activeElement)) ui.form.focusKey = focusKey(document.activeElement); if (body) ui.form.scrollTop = body.scrollTop; if (sheetEl && ui.form.kind === 'homeWeek') ui.form.weekView = homeWeekView(sheetEl); }
   function restorePlayFocus(key) {
-    var sheetEl = document.querySelector('.sheet') || document.querySelector('.app-shell'); if (!sheetEl) return;
+    var sheetEl = document.querySelector('#app .sheet') || document.querySelector('.app-shell'); if (!sheetEl) return;
     var nodes = sheetEl.querySelectorAll('button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),details > summary'), target = null;
     nodes = Array.prototype.filter.call(nodes, function (node) { return node.getClientRects().length > 0; });
     if (key) for (var i = 0; i < nodes.length; i++) { var candidate = focusKey(nodes[i]); if (candidate && candidate.tag === key.tag && candidate.type === key.type && candidate.id === key.id && candidate.name === key.name && candidate.action === key.action && candidate.dataId === key.dataId) { target = nodes[i]; break; } }
@@ -1226,7 +1247,10 @@
     var choice = formPointCategory(f);
     return facts([['新增常用', name || '名称待填'], ['默认分值', d.points == null || String(d.points).trim() === '' ? '—' : '+' + d.points], ['默认分类', choice.source === 'unresolved' ? '待选择' : awardCategoryName(choice.id, choice.newName)]], 'template-values') + (same.length ? '<div class="template-duplicate"><span>同名 · 另存一项</span>' + (enabled ? button('choose-point', '选用已有', 'text-button', enabled.id) : button('point-list', '查看已停用项', 'text-button')) + '</div>' : '');
   }
-  function pointsAmount(value) { return (value == null || String(value).trim() === '' ? '—' : '+' + esc(value)) + '<small> 分</small>'; }
+  function pointsAmount(value) {
+    if (value == null || String(value).trim() === '') return '—<small> 分</small>';
+    return '+<span class="points-score-digits">' + esc(value) + '</span><small> 分</small>';
+  }
   function awardSubmitLabel(f) {
     if (!isHomeAwardEditor(f)) return '核对加分';
     var points = Number(f.data.points);
@@ -1234,7 +1258,17 @@
   }
   function refreshTemplatePreview() {
     var f = ui.form; if (!f || f.kind !== 'points') return;
-    var amount = document.querySelector('.entry-summary strong'); if (amount) amount.innerHTML = pointsAmount(f.data.points);
+    var amount = document.querySelector('.entry-summary strong');
+    if (amount) {
+      var prevDigits = amount.querySelector('.points-score-digits');
+      var prevValue = prevDigits ? Number(prevDigits.textContent) : NaN;
+      var rawPoints = f.data.points == null ? '' : String(f.data.points).trim();
+      var nextValue = rawPoints === '' ? NaN : Number(rawPoints);
+      amount.innerHTML = pointsAmount(f.data.points);
+      if (Motion && isFinite(prevValue) && isFinite(nextValue) && Math.floor(nextValue) === nextValue && nextValue > 0 && prevValue !== nextValue) {
+        Motion.rollNumber(amount, prevValue, nextValue, { digitsSelector: '.points-score-digits', container: amount.closest ? amount.closest('.entry-summary') : null });
+      }
+    }
     var options = document.getElementById('award-options');
     if (options && options.getAttribute('data-quick') !== String(canBookPreset(f))) {
       options.setAttribute('data-quick', String(canBookPreset(f)));
@@ -2937,7 +2971,7 @@
     var chatOpen = chat && chat.isOpen();
     if (!ui.homeMode) ui.homeMode = initialHomeMode();
     var old = document.getElementById('main'), scroll = old ? old.scrollTop : 0;
-    var oldSheet = document.querySelector('.sheet'), oldBody = document.querySelector('.sheet-body'), oldKind = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-form-kind') : '', oldAuthPhase = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-auth-phase') : '', nextKind = (ui.auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '');
+    var oldSheet = document.querySelector('#app .sheet'), oldBody = document.querySelector('#app .sheet-body'), oldKind = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-form-kind') : '', oldAuthPhase = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-auth-phase') : '', nextKind = (ui.auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '');
     var oldAwardStep = oldSheet && oldSheet.getAttribute ? oldSheet.getAttribute('data-award-step') || '' : '', nextAwardStep = (!ui.auth && ui.form && ui.form.awardStep) || '';
     var sameSheet = !!oldSheet && oldKind === nextKind && oldAwardStep === nextAwardStep && (nextKind !== 'homeWeek' || oldSheet.getAttribute('data-week-depth') === String(ui.stack.length));
     var key = sameSheet ? focusKey(document.activeElement) : ui.form && ui.form.focusKey, sheetScroll = sameSheet && oldBody ? oldBody.scrollTop : ui.form && ui.form.scrollTop || 0;
@@ -2948,6 +2982,10 @@
     var homeReturn = !reset && ui.view === 'points' && oldSheet && !ui.form && !ui.auth && (ui.recordHomeReturn || ui.homeScrollTop > 0);
     var showsGame = partnerIsVisible(), gameRefresh = showsGame && !oldSheet && old && old.querySelector && old.querySelector('[data-partner-game]');
     var selection = sameSheet && document.activeElement && typeof document.activeElement.selectionStart === 'number' ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
+    if (Motion) Motion.capturePills(document);
+    var oldOverlay = oldSheet ? oldSheet.parentElement : null;
+    var wasAwardSheet = !!(oldSheet && oldSheet.matches && oldSheet.matches('[data-form-kind="points"], .behavior-picker-sheet, .ledger-award-dialog'));
+    var playedSheetExit = false;
     document.body.className = 'view-' + ui.view + (isChildRole() ? ' role-child' : '') + (ui.form || ui.auth ? ' sheet-open' : '') + (ui.display ? ' display-mode' : '');
     if (PartnerGame) PartnerGame.beforeRender(showsGame);
     if (gameRefresh) {
@@ -2955,9 +2993,25 @@
       ui.homeWide = homeWide();
       document.querySelector('.app-header').outerHTML = header();
       document.querySelector('.bottom-nav').outerHTML = navigation();
+      suppressSheetExit = false;
     } else {
       var shell = '<div class="app-shell"' + (ui.form || ui.auth ? ' aria-hidden="true"' : '') + '>' + header() + '<div id="reminder-slot">' + (ui.view === 'points' ? '' : reminderBanner()) + '</div><main id="main" class="app-main" tabindex="-1">' + (ui.view === 'points' ? pointsPage() : reminderPage()) + '</main>' + navigation() + '</div>';
-      renderApp(shell, ui.auth ? parentContent() : ui.form ? editorContent() : '', oldSheet);
+      var panel = ui.auth ? parentContent() : ui.form ? editorContent() : '';
+      if (!panel && wasAwardSheet && oldOverlay && Motion && !suppressSheetExit) {
+        Motion.playSheetExit(oldOverlay);
+        playedSheetExit = true;
+      }
+      suppressSheetExit = false;
+      if (panel && Motion) Motion.clearSheetExit();
+      renderApp(shell, panel, oldSheet);
+    }
+    var newSheet = document.querySelector('#app .sheet');
+    if (Motion && newSheet) {
+      if (!oldSheet && newSheet.matches('[data-form-kind="points"], .behavior-picker-sheet')) {
+        Motion.markSheetEnter(newSheet, 'open');
+      } else if (oldSheet && oldKind === 'points' && nextKind === 'points' && oldAwardStep !== nextAwardStep) {
+        Motion.markSheetEnter(newSheet, 'step');
+      }
     }
     var main = document.getElementById('main');
     if (main) {
@@ -2988,6 +3042,25 @@
       else AwardPhotos.closeViewer();
     }
     refreshPetPurchase(); fitViewport();
+    if (Motion) Motion.animatePills(document);
+    if (pendingAwardMotion) {
+      var awardMotion = pendingAwardMotion;
+      pendingAwardMotion = null;
+      if (Motion && ui.view === 'points' && ui.homeMode === 'points' && !ui.form && !ui.auth) {
+        var commitDelay = playedSheetExit ? 110 : 0;
+        var walletValues = document.querySelector('.points-wallet-values');
+        var todayScoreEl = document.querySelector('.points-today-score');
+        var earnedEl = document.querySelector('[data-testid="earned-points"]');
+        var availableEl = document.querySelector('[data-testid="available-points"]');
+        if (awardMotion.from && awardMotion.to) {
+          if (todayScoreEl) Motion.rollNumber(todayScoreEl, awardMotion.from.todayEarned, awardMotion.to.todayEarned, { digitsSelector: '.points-score-digits', container: walletValues, delayMs: commitDelay });
+          if (earnedEl) Motion.rollNumber(earnedEl, awardMotion.from.totals.earned, awardMotion.to.totals.earned, { container: walletValues, delayMs: commitDelay });
+          if (availableEl) Motion.rollNumber(availableEl, awardMotion.from.totals.available, awardMotion.to.totals.available, { container: walletValues, delayMs: commitDelay });
+        }
+        if (todayScoreEl) Motion.floatDelta(todayScoreEl, awardMotion.delta, walletValues, commitDelay);
+        Motion.animateRecentRows(document, awardMotion.oldRecentTops, awardMotion.recordDataId, commitDelay);
+      }
+    }
     document.body.setAttribute('data-world-layout', 'page');
     document.body.removeAttribute('data-world-route');
     if (ui.form && ui.form.kind === 'behaviorPicker') updatePicker();
@@ -3633,13 +3706,13 @@
           }
         }
         if ((ui.form || ui.auth) && !pending && !(setupTx && setupTx.uncertain)) {
-          var activeSheet = document.querySelector('.global-dialog-overlay > .sheet') || document.querySelector('.sheet');
-          var sheetBackdrop = activeSheet && activeSheet.parentNode ? activeSheet.parentNode.querySelector('.sheet-backdrop') : document.querySelector('.sheet-backdrop');
+          var activeSheet = document.querySelector('#app .global-dialog-overlay > .sheet') || document.querySelector('#app .sheet');
+          var sheetBackdrop = activeSheet && activeSheet.parentNode ? activeSheet.parentNode.querySelector('.sheet-backdrop') : document.querySelector('#app .sheet-backdrop');
           if (activeSheet) {
             return {
               target: activeSheet,
               backdrop: sheetBackdrop,
-              onCommit: closeForm
+              onCommit: function () { suppressSheetExit = true; closeForm(); }
             };
           }
         }

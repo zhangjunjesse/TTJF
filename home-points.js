@@ -168,7 +168,7 @@
     var label = '历史总积分' + total.earned + '，可兑换积分' + total.available + '，查看积分记录';
     var today = '<div class="points-today"><div class="points-today-head"><span class="points-today-label">今日获得</span>' +
       '<span class="points-today-count">' + summary.todayCount + ' 次加分</span></div>' +
-      '<strong class="points-today-score' + amountClass(summary.todayEarned) + '"><span class="points-score-sign">+</span>' + summary.todayEarned + '<small>分</small></strong></div>';
+      '<strong class="points-today-score' + amountClass(summary.todayEarned) + '"><span class="points-score-sign">+</span><span class="points-score-digits">' + summary.todayEarned + '</span><small>分</small></strong></div>';
     return '<section class="points-wallet points-paper" aria-label="积分操作"><div class="points-wallet-values">' + today +
       button(options, 'records', balances, 'points-balance-entry', '', label) + '</div><div class="points-main-actions">' +
       button(options, 'add-points', draw(options, 'plus') + '<span>加分</span>', 'btn primary points-add', '', '加分') +

@@ -9,7 +9,7 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
   html:has(> .saas-connecting), body.saas-connecting, .saas-connecting > #app > .saas-main {
     background-color: var(--app-paper);
   }
-  html:has(.points-home):has(.behavior-picker-sheet, .ledger-award-dialog) { --points-sheet-edge: #a0a2a4; }
+  html:has(.points-home):has(:is(.behavior-picker-sheet, .ledger-award-dialog):not(.is-motion-leaving)) { --points-sheet-edge: #a0a2a4; }
   html:has(.points-home):has(.ledger-gift-sheet) { --points-sheet-edge: #a0a2a4; }
   html:has(#family-assistant-host:not([hidden])) { --points-sheet-edge: initial; }
   .app-shell:has(.points-home) > .home-header { position: sticky; top: 0; }
@@ -1505,7 +1505,7 @@ body .saas-main .saas-card {
   .sheet.ledger-sheet .award-adjust:enabled:hover { background: #edf2f8; color: #22436c; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .points-home .points-main-actions .btn, .points-home .points-balance-entry, .reminders-screen .calendar-day { transition: background-color .16s ease, box-shadow .16s ease, filter .12s; }
+  .points-home .points-main-actions .btn, .points-home .points-balance-entry, .reminders-screen .calendar-day { transition: background-color .16s ease, box-shadow .16s ease, filter .12s, transform var(--motion-press) var(--motion-spring); }
 }
 @media (forced-colors: active) {
   .points-home :is(.points-wallet, .points-record-days, .points-balance-entry),
@@ -1676,5 +1676,147 @@ body .saas-main .saas-card {
   }
   body[data-world-layout="page"] .sheet.ledger-sheet:is([data-form-kind="records"], [data-form-kind="homeWeek"], [data-form-kind="homeInbox"], [data-form-kind="rewards"], [data-form-kind="point-list"], [data-form-kind="pointCategories"], .behavior-picker-sheet) :is(.sheet-body, .behavior-picker-body) {
     flex: 1 1 0%;
+  }
+}
+
+/* Step 1 restrained spring motion: tactile press, award sheet enter/exit, rolling digits, row FLIP, error shake, sliding pill. */
+#motion-exit-layer { position: fixed; inset: 0; z-index: 150; pointer-events: none; }
+.sheet-overlay.is-motion-leaving { pointer-events: none; }
+.motion-roll-source { color: transparent !important; }
+.motion-digit-roller {
+  position: absolute; z-index: 2; display: inline-flex; align-items: center;
+  pointer-events: none; user-select: none; white-space: nowrap; overflow: visible;
+}
+.motion-digit-static { display: inline-block; }
+.motion-digit-slot { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; height: 1.14em; line-height: 1.14; }
+.motion-digit-sizer { display: inline-block; visibility: hidden; }
+.motion-digit-old, .motion-digit-new {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  will-change: transform, opacity, filter;
+}
+.motion-points-delta {
+  position: absolute; z-index: 3; pointer-events: none; user-select: none;
+  padding: 2px 8px; border-radius: 999px; background: #edf2f8; color: #2a5182;
+  font-size: 13px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(46, 87, 139, .14);
+}
+:is(.day-tabs, .filter-tabs, .form-type-toggle, .date-shortcuts) { position: relative; }
+:is(.day-tabs, .filter-tabs, .form-type-toggle, .date-shortcuts) > :is(.day-tab, .filter-tab) { position: relative; z-index: 1; }
+.motion-pill-thumb { position: absolute; z-index: 0; pointer-events: none; }
+:is(.day-tabs, .filter-tabs, .form-type-toggle, .date-shortcuts).is-pill-sliding > :is(.day-tab, .filter-tab).active {
+  background: transparent !important; box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .points-home .points-main-actions .btn:enabled:not([aria-busy="true"]):active { transform: scale(0.97); }
+  .sheet:is([data-form-kind="points"], .behavior-picker-sheet, .ledger-award-dialog) :is(.btn, .icon-button) {
+    transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, filter .12s, transform var(--motion-press) var(--motion-spring);
+  }
+  .sheet:is([data-form-kind="points"], .behavior-picker-sheet, .ledger-award-dialog) :is(.btn, .icon-button):enabled:not([aria-busy="true"]):active {
+    transform: scale(0.97);
+  }
+  .sheet:is([data-form-kind="points"], .behavior-picker-sheet) :is(.award-book, .award-adjust, .award-option) {
+    transition: background-color 140ms ease, border-color 140ms ease, transform var(--motion-press) var(--motion-spring);
+  }
+  .sheet:is([data-form-kind="points"], .behavior-picker-sheet) :is(.award-book, .award-adjust, .award-option):enabled:not([aria-busy="true"]):active {
+    transform: scale(0.985);
+  }
+  .sheet-body.is-motion-step, .behavior-picker-body.is-motion-step {
+    animation: motion-step-in 180ms var(--motion-spring);
+  }
+  .sheet-overlay.is-motion-leaving > .sheet-backdrop {
+    animation: motion-backdrop-out 140ms ease-out forwards;
+  }
+  .motion-digit-roller.is-up .motion-digit-old { animation: motion-digit-old-up var(--motion-roll) var(--motion-spring) both; }
+  .motion-digit-roller.is-up .motion-digit-new { animation: motion-digit-new-up var(--motion-roll) var(--motion-spring) both; }
+  .motion-digit-roller.is-down .motion-digit-old { animation: motion-digit-old-down var(--motion-roll) var(--motion-spring) both; }
+  .motion-digit-roller.is-down .motion-digit-new { animation: motion-digit-new-down var(--motion-roll) var(--motion-spring) both; }
+  .motion-points-delta { animation: motion-delta-float 620ms var(--motion-spring) both; }
+  .points-recent-row.is-motion-row-enter { animation: motion-row-enter var(--motion-row) var(--motion-spring) both; }
+  .points-recent-row.is-motion-row-enter .points-record-link { animation: motion-row-wash 650ms ease-out; }
+  .form-error.is-motion-error-in { animation: motion-error-in 200ms var(--motion-spring); }
+  .is-motion-shake { animation: motion-shake var(--motion-shake) ease-out; }
+
+  @media (max-width: 699px) {
+    .sheet:is([data-form-kind="points"], .behavior-picker-sheet).is-motion-enter {
+      animation: motion-sheet-rise-mobile var(--motion-sheet-in) var(--motion-spring);
+    }
+    .sheet.is-motion-leaving {
+      animation: motion-sheet-exit-mobile var(--motion-sheet-out) var(--motion-ease-in) forwards;
+    }
+  }
+  @media (min-width: 700px) {
+    .sheet-overlay:has(> .sheet:is([data-form-kind="points"], .behavior-picker-sheet).is-motion-enter) > .sheet-backdrop {
+      animation: motion-backdrop-in 160ms ease-out;
+    }
+    .sheet:is([data-form-kind="points"], .behavior-picker-sheet).is-motion-enter {
+      animation: motion-sheet-rise-desktop var(--motion-sheet-in) var(--motion-spring);
+    }
+    .sheet.is-motion-leaving {
+      animation: motion-sheet-exit-desktop 145ms var(--motion-ease-in) forwards;
+    }
+  }
+
+  @keyframes motion-sheet-rise-mobile {
+    from { opacity: .9; transform: translate3d(0, 24px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  @keyframes motion-sheet-rise-desktop {
+    from { opacity: 0; transform: translate3d(0, 14px, 0) scale(.985); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+  @keyframes motion-sheet-exit-mobile {
+    from { opacity: 1; transform: translate3d(0, 0, 0); }
+    to { opacity: 0; transform: translate3d(0, 28px, 0); filter: blur(1.5px); }
+  }
+  @keyframes motion-sheet-exit-desktop {
+    from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    to { opacity: 0; transform: translate3d(0, 10px, 0) scale(.98); }
+  }
+  @keyframes motion-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes motion-backdrop-out { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes motion-step-in {
+    from { opacity: 0; transform: translate3d(0, 6px, 0); filter: blur(2px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  }
+  @keyframes motion-digit-old-up {
+    from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+    to { opacity: 0; transform: translate3d(0, -105%, 0); filter: blur(2.5px); }
+  }
+  @keyframes motion-digit-new-up {
+    from { opacity: 0; transform: translate3d(0, 105%, 0); filter: blur(2.5px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  }
+  @keyframes motion-digit-old-down {
+    from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+    to { opacity: 0; transform: translate3d(0, 105%, 0); filter: blur(2.5px); }
+  }
+  @keyframes motion-digit-new-down {
+    from { opacity: 0; transform: translate3d(0, -105%, 0); filter: blur(2.5px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  }
+  @keyframes motion-delta-float {
+    0% { opacity: 0; transform: translate3d(0, 6px, 0) scale(.92); filter: blur(1.5px); }
+    22% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+    100% { opacity: 0; transform: translate3d(0, -18px, 0) scale(.98); filter: blur(1px); }
+  }
+  @keyframes motion-row-enter {
+    from { opacity: 0; transform: translate3d(0, -10px, 0) scale(.985); filter: blur(2.5px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+  }
+  @keyframes motion-row-wash {
+    0% { background-color: #edf2f8; }
+    100% { background-color: transparent; }
+  }
+  @keyframes motion-error-in {
+    from { opacity: 0; transform: translate3d(0, -5px, 0); filter: blur(2px); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  }
+  @keyframes motion-shake {
+    0%, 100% { transform: translate3d(0, 0, 0); }
+    18% { transform: translate3d(-6px, 0, 0); }
+    38% { transform: translate3d(5px, 0, 0); }
+    58% { transform: translate3d(-3.5px, 0, 0); }
+    78% { transform: translate3d(2px, 0, 0); }
   }
 }

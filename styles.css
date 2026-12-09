@@ -2,7 +2,7 @@
 /* v0.10: one action hierarchy across navigation, forms and daily controls. */
 :root { --action-primary: #2e578b; --action-on-primary: #fff; --action-secondary: #f1efe8; --action-secondary-ink: #1e242e; --action-tool: #5c636e; --action-danger: #a63c3a; --action-danger-soft: #fbeded; --action-disabled: #ebe8e1; --action-disabled-ink: #555b65; --action-focus: #2e578b; }
 * { box-sizing: border-box; }
-:root { --app-paper: #f7f6f2; }
+:root { --app-paper: #f7f6f2; --motion-press: 130ms; --motion-pill: 240ms; --motion-sheet-in: 190ms; --motion-sheet-out: 150ms; --motion-roll: 360ms; --motion-row: 300ms; --motion-shake: 320ms; --motion-spring: cubic-bezier(0.22, 1, 0.36, 1); --motion-ease-in: cubic-bezier(0.4, 0, 1, 1); }
 /* Calm Slate · ADHD Focus OS surfaces */
 :root {
   --sb-card: #ffffff; --sb-tint: #f1efe8; --sb-tint-strong: #dfe9f5; --sb-line: #e6e3dc; --sb-ink: #1e242e; --sb-muted: #5c636e;
@@ -241,7 +241,7 @@ em { font-style: normal; }
 .sheet-form > .form-error:not([hidden]) + .sheet-body { padding-top: 12px; }
 .form-type-toggle, .date-shortcuts { display: flex; align-items: center; margin-bottom: 20px; padding: 4px; border-radius: 14px; background: #edf1f3; }
 .date-shortcuts .day-tab { min-height: 48px; }
-.entry-summary { display: flex; align-items: center; justify-content: space-between; padding: 13px 20px; margin-bottom: 23px; border-radius: 19px; background: #edf2f8; }
+.entry-summary { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 13px 20px; margin-bottom: 23px; border-radius: 19px; background: #edf2f8; }
 .entry-summary > span { font-size: 20px; }
 .entry-summary > strong { font-size: 34px; color: #2a5182; }
 .entry-summary small { font-size: 15px; }
