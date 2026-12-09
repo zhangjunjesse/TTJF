@@ -126,6 +126,10 @@ body.role-child .app-main {
 body.role-child .points-home.child-home {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  grid-template-columns: none;
+  grid-template-rows: none;
+  grid-template-areas: none;
   gap: 16px;
   width: 100%;
   max-width: 600px;
@@ -134,8 +138,16 @@ body.role-child .points-home.child-home {
   color: #342921;
 }
 
+body.role-child .island-primary-col,
+body.role-child .island-feed-col {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
 /* Tab 1: Hero card */
-.island-hero {
+body.role-child .points-home.child-home .island-hero {
   position: relative;
   padding: 20px;
   border-radius: 26px;
@@ -885,12 +897,91 @@ body.role-child #toast {
   border-color: #291e16;
 }
 
+/* iPad Portrait & Tablet */
+@media (min-width: 700px) {
+  body.role-child .app-shell .home-header {
+    padding-inline: 24px;
+  }
+  body.role-child .points-home.child-home {
+    max-width: 720px;
+    padding: 18px 24px 32px;
+    gap: 18px;
+  }
+  body.role-child .points-home.child-home .island-hero {
+    padding: 22px 24px;
+  }
+  body.role-child .island-mascot {
+    width: 96px;
+    height: 96px;
+  }
+  body.role-child .island-tile-grid {
+    gap: 16px;
+  }
+  body.role-child .island-tile {
+    padding: 18px;
+  }
+  body.role-child .app-shell .bottom-nav.child-bottom-nav {
+    grid-template-columns: repeat(3, minmax(0, 176px));
+    justify-content: center;
+    gap: 14px;
+    padding-inline: 24px;
+  }
+}
+
+/* Wide Portrait Tablets (e.g. iPad Pro 12.9" portrait 1024x1366) */
+@media (min-width: 860px) {
+  body.role-child .points-home.child-home.island-earn-page,
+  body.role-child .points-home.child-home.island-shop-page {
+    max-width: 880px;
+  }
+  body.role-child .island-tile-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* iPad Landscape & Desktop */
+@media (min-width: 900px) and (min-aspect-ratio: 11/10) {
+  body.role-child .app-shell .home-header {
+    padding-inline: 28px;
+  }
+  body.role-child .points-home.child-home.island-home-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: none;
+    align-items: start;
+    max-width: 1000px;
+    gap: 20px 24px;
+    padding: 22px 28px 36px;
+  }
+  body.role-child .points-home.child-home.island-earn-page,
+  body.role-child .points-home.child-home.island-shop-page {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 1000px;
+    gap: 20px;
+    padding: 22px 28px 36px;
+  }
+  body.role-child .island-tile-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@media (min-width: 900px) and (min-aspect-ratio: 11/10) and (min-height: 560px) {
+  body.role-child .island-primary-col {
+    position: sticky;
+    top: 22px;
+  }
+}
+
 @media (max-width: 360px) {
   body.role-child .points-home.child-home {
     padding: 12px 12px 24px;
     gap: 14px;
   }
-  .island-hero,
+  body.role-child .points-home.child-home .island-hero,
   body.role-child .island-requests-card,
   body.role-child .points-recent {
     padding: 15px;

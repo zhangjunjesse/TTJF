@@ -534,8 +534,9 @@
     var actions = '<div class="island-actions">' +
       button(options, 'child-point-request', draw(options, 'spark') + '<span>我做好事啦</span>', 'island-cta-earn', '', '申请加分') +
       button(options, 'child-tab', draw(options, 'gift') + '<span>心愿小铺</span>', 'island-cta-shop', 'shop', '进入心愿小铺') + '</div>';
-    return '<section class="points-home child-home" data-home-mode="points" aria-label="我的星光小岛"><h1 class="points-home-title">我的星光小岛</h1>' +
-      hero + actions + childRequestsSection(options, summary) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</section>';
+    return '<section class="points-home child-home island-home-page" data-home-mode="points" aria-label="我的星光小岛"><h1 class="points-home-title">我的星光小岛</h1>' +
+      '<div class="island-primary-col">' + hero + actions + '</div>' +
+      '<div class="island-feed-col">' + childRequestsSection(options, summary) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</div></section>';
   }
   function categorySection(report, options, summary) {
     var rows = report.rows;

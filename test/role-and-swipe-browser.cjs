@@ -380,6 +380,120 @@ Q.execute(async function () {
     await saveShot(page, '05-child-island-after-approve', shots);
   });
 
+  await Q.check('Child Starlight Island adapts cleanly to iPad landscape and portrait viewports', async () => {
+    try {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1024,
+        height: 768,
+        deviceScaleFactor: 2,
+        mobile: false,
+        screenWidth: 1024,
+        screenHeight: 768
+      });
+      await page.waitForFunction(() => window.innerWidth === 1024 && window.innerHeight === 768, { timeout: 6000 });
+      await B.delay(100);
+
+      const landHome = await page.evaluate(() => {
+        const primary = document.querySelector('.island-primary-col').getBoundingClientRect();
+        const feed = document.querySelector('.island-feed-col').getBoundingClientRect();
+        const hero = document.querySelector('.island-hero').getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('.child-bottom-nav [data-action="child-tab"]')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, width: r.width, height: r.height };
+        });
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          primary: { right: primary.right, width: primary.width },
+          feed: { left: feed.left, width: feed.width },
+          heroWidth: hero.width,
+          tabs
+        };
+      });
+      assert.ok(landHome.scrollWidth <= 1024, 'Landscape home has no horizontal overflow: ' + landHome.scrollWidth);
+      assert.ok(landHome.feed.left > landHome.primary.right, 'Landscape home places feed beside primary column');
+      assert.ok(landHome.heroWidth >= 430, 'Landscape hero fills primary column: ' + landHome.heroWidth);
+      assert.equal(landHome.tabs.length, 3);
+      for (const tab of landHome.tabs) {
+        assert.ok(tab.width >= 120 && tab.width <= 190 && tab.height >= 48, 'Centered iPad tab width: ' + JSON.stringify(tab));
+      }
+      assert.ok(landHome.tabs[0].left > 180 && landHome.tabs[2].right < 1024 - 180, 'Bottom nav tabs stay centered');
+
+      await click(page, action('child-tab', 'earn'));
+      await page.waitForSelector('.island-earn-page', { visible: true });
+      await B.delay(80);
+      const landEarn = await page.evaluate(() => {
+        const banner = document.querySelector('.island-earn-page .island-page-banner').getBoundingClientRect();
+        const tiles = [...document.querySelectorAll('.island-earn-page .island-tile')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { top: r.top, left: r.left, width: r.width };
+        });
+        return { scrollWidth: document.documentElement.scrollWidth, bannerWidth: banner.width, tiles };
+      });
+      assert.ok(landEarn.scrollWidth <= 1024, 'Landscape earn has no horizontal overflow');
+      assert.ok(landEarn.bannerWidth >= 900, 'Landscape earn banner spans full container: ' + landEarn.bannerWidth);
+      if (landEarn.tiles.length >= 3) {
+        assert.ok(Math.abs(landEarn.tiles[0].top - landEarn.tiles[1].top) <= 2 && Math.abs(landEarn.tiles[1].top - landEarn.tiles[2].top) <= 2, 'Landscape earn places 3 tiles in first row');
+        assert.ok(landEarn.tiles[0].left < landEarn.tiles[1].left && landEarn.tiles[1].left < landEarn.tiles[2].left, 'Landscape earn tiles progress left to right');
+      }
+
+      await click(page, action('child-tab', 'shop'));
+      await page.waitForSelector('.island-shop-page', { visible: true });
+      await B.delay(80);
+      const landShop = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        bannerWidth: document.querySelector('.island-shop-page .island-page-banner').getBoundingClientRect().width
+      }));
+      assert.ok(landShop.scrollWidth <= 1024, 'Landscape shop has no horizontal overflow');
+      assert.ok(landShop.bannerWidth >= 900, 'Landscape shop banner spans full container: ' + landShop.bannerWidth);
+
+      await click(page, action('child-tab', 'home'));
+      await page.waitForSelector('.island-hero', { visible: true });
+
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 820,
+        height: 1180,
+        deviceScaleFactor: 2,
+        mobile: false,
+        screenWidth: 820,
+        screenHeight: 1180
+      });
+      await page.waitForFunction(() => window.innerWidth === 820 && window.innerHeight === 1180, { timeout: 6000 });
+      await B.delay(100);
+
+      const portHome = await page.evaluate(() => {
+        const primary = document.querySelector('.island-primary-col').getBoundingClientRect();
+        const feed = document.querySelector('.island-feed-col').getBoundingClientRect();
+        const hero = document.querySelector('.island-hero').getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('.child-bottom-nav [data-action="child-tab"]')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { width: r.width, height: r.height };
+        });
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          primaryBottom: primary.bottom,
+          feedTop: feed.top,
+          heroWidth: hero.width,
+          tabs
+        };
+      });
+      assert.ok(portHome.scrollWidth <= 820, 'Portrait home has no horizontal overflow: ' + portHome.scrollWidth);
+      assert.ok(portHome.feedTop > portHome.primaryBottom - 1, 'Portrait home stacks feed below primary column');
+      assert.ok(portHome.heroWidth >= 640, 'Portrait hero fills tablet column: ' + portHome.heroWidth);
+      for (const tab of portHome.tabs) {
+        assert.ok(tab.width >= 120 && tab.width <= 190 && tab.height >= 48, 'Portrait iPad tab width: ' + JSON.stringify(tab));
+      }
+    } finally {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+        screenWidth: 390,
+        screenHeight: 844
+      });
+    }
+  });
+
   await Q.check('No uncaught page errors occurred during role switch or edge swipe gestures', async () => {
     assert.deepEqual(Q.report.pageErrors, []);
   });
