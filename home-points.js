@@ -491,7 +491,7 @@
     var enabled = (state.rewards || []).filter(function (r) { return r.enabled; });
     var pendingReq = (state.requests || []).filter(function (r) { return r.status === 'pending'; })[0] || null;
     var banner = '<section class="island-page-banner"><div><h2>心愿小铺 · 可用 ' + total.available + ' 颗星</h2><p>攒够星星就能申请心仪礼物，请爸爸妈妈帮忙兑现</p></div>' +
-      '<div class="island-banner-actions">' + button(options, 'records', '兑换记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看兑换记录') + childBackButton(options) + '</div></section>';
+      '<div class="island-banner-actions">' + button(options, 'rewards-history', '兑换记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看兑换记录') + childBackButton(options) + '</div></section>';
     var pendingHtml = pendingReq
       ? '<div class="island-pending-gift"><div><strong>申请兑换：' + esc(pendingReq.name) + (pendingReq.quantity > 1 ? ' × ' + pendingReq.quantity : '') +
         '</strong><small style="display:block;color:#8c5c26;margin-top:2px">−' + pendingReq.points + ' 颗星 · 等爸妈确认</small></div>' +

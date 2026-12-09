@@ -130,6 +130,8 @@ body.role-child .app-main {
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   padding-bottom: 12px;
 }
 
@@ -1029,7 +1031,7 @@ body.role-child #toast {
   }
 }
 
-@media (min-width: 900px) and (min-aspect-ratio: 11/10) and (min-height: 560px) {
+@media (min-width: 900px) and (min-aspect-ratio: 11/10) and (min-height: 680px) {
   body.role-child .island-primary-col {
     position: sticky;
     top: 22px;

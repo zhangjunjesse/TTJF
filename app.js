@@ -2835,7 +2835,7 @@
     var oldOptions = sameSheet && isHomeAwardEditor(ui.form) && document.getElementById('award-options');
     var optionsScroll = oldOptions && oldOptions.scrollTop;
     var homeRefresh = !reset && ui.view === 'points' && !oldSheet && !ui.form && !ui.auth && old && old.querySelector && old.querySelector('[data-home-mode="' + ui.homeMode + '"]'), homeKey = homeRefresh ? focusKey(document.activeElement) : null;
-    var homeReturn = !reset && ui.view === 'points' && oldSheet && !ui.form && !ui.auth && ui.recordHomeReturn;
+    var homeReturn = !reset && ui.view === 'points' && oldSheet && !ui.form && !ui.auth && (ui.recordHomeReturn || ui.homeScrollTop > 0);
     var showsGame = partnerIsVisible(), gameRefresh = showsGame && !oldSheet && old && old.querySelector && old.querySelector('[data-partner-game]');
     var selection = sameSheet && document.activeElement && typeof document.activeElement.selectionStart === 'number' ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     document.body.className = 'view-' + ui.view + (isChildRole() ? ' role-child' : '') + (ui.form || ui.auth ? ' sheet-open' : '') + (ui.display ? ' display-mode' : '');
