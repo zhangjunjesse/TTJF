@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   if (root.__TTJF_SAAS__ !== true) return;
-  var epoch = 0, user = null, families = [], family = null, csrf = '', ready = false;
+  var epoch = 0, user = null, families = [], family = null, deviceRole = null, pendingEntry = null, csrf = '', ready = false;
   var requests = [], disposers = [], hooks = null, started = false, checking = false, suspended = false, probing = false;
   var view = 'checking', message = '', busy = false, form = {}, members = [], invitations = [], confirmation = null;
   var fragment = null, resume = null, createId = '', channel = null, lastSignal = '', logoutLock = false, logoutId = '', settledLogouts = [];
@@ -25,11 +25,11 @@
     old = disposers; disposers = [];
     old.forEach(function (entry) { try { entry.dispose(); } catch (e) {} });
     if (hooks) hooks.clear(!!keepResume);
-    form = {}; members = []; invitations = []; confirmation = null; createId = ''; message = '';
-    if (clearAccount) { user = null; families = []; family = null; csrf = ''; }
+    form = {}; members = []; invitations = []; confirmation = null; createId = ''; message = ''; pendingEntry = null;
+    if (clearAccount) { user = null; families = []; family = null; deviceRole = null; csrf = ''; }
   }
   function errorText(status, result) {
-    var labels = { INVALID_CREDENTIALS: '邮箱或密码不正确', EMAIL_UNVERIFIED: '邮箱待验证', RATE_LIMITED: '操作频繁 · 稍后再试', OWNER_REQUIRED: '仅家庭所有者可操作', FAMILY_FORBIDDEN: '家庭权限已变更', TOKEN_INVALID: '链接无效', TOKEN_EXPIRED: '链接已过期', INVITATION_INVALID: '邀请无效或邮箱不符', AUTH_REQUIRED: '请重新登录', PASSWORD_INVALID: '当前密码不正确', VALIDATION_ERROR: '请检查输入格式', EMAIL_INVALID: '邮箱格式无效', INVALID_EMAIL: '邮箱格式无效', INVALID_PASSWORD: '密码 · 10–128位', PASSWORD_MISMATCH: '当前密码不正确', CURRENT_PASSWORD_INVALID: '当前密码不正确', REQUEST_ID_REUSED: '提交信息已变更', OWNER_MUST_TRANSFER: '请先移交所有权', ACCOUNT_OWNS_FAMILIES: '仍有家庭未移交或删除', CONFIRMATION_MISMATCH: '确认内容不一致', TRANSFER_TARGET_INVALID: '所选成员不可接收' };
+    var labels = { INVALID_CREDENTIALS: '邮箱或密码不正确', EMAIL_UNVERIFIED: '邮箱待验证', RATE_LIMITED: '操作频繁 · 稍后再试', OWNER_REQUIRED: '仅家庭所有者可操作', FAMILY_FORBIDDEN: '家庭权限已变更', TOKEN_INVALID: '链接无效', TOKEN_EXPIRED: '链接已过期', INVITATION_INVALID: '邀请无效或邮箱不符', AUTH_REQUIRED: '请重新登录', PASSWORD_INVALID: '账号密码不正确', ROLE_REQUIRED: '请先选择使用身份', PARENT_ROLE_REQUIRED: '请先切换到家长模式', VALIDATION_ERROR: '请检查输入格式', EMAIL_INVALID: '邮箱格式无效', INVALID_EMAIL: '邮箱格式无效', INVALID_PASSWORD: '密码 · 10–128位', PASSWORD_MISMATCH: '当前密码不正确', CURRENT_PASSWORD_INVALID: '当前密码不正确', REQUEST_ID_REUSED: '提交信息已变更', OWNER_MUST_TRANSFER: '请先移交所有权', ACCOUNT_OWNS_FAMILIES: '仍有家庭未移交或删除', CONFIRMATION_MISMATCH: '确认内容不一致', TRANSFER_TARGET_INVALID: '所选成员不可接收' };
     return labels[result && result.code] || (status === 0 ? '连接未完成 · 可重试' : status === 409 ? '信息已更新 · 请重试' : status >= 500 ? '服务暂不可用' : '操作未完成');
   }
   function request(method, url, data, done, options) {
@@ -122,6 +122,7 @@
     if (!saved) return false;
     if (!saved.userId) return !result.authenticated;
     if (!result.authenticated || !result.user || result.user.id !== saved.userId || result.csrfToken !== saved.csrf || !!result.user.verified !== saved.verified) return false;
+    if (saved.deviceRole !== undefined && ((result.deviceRole || null) !== (saved.deviceRole || null))) return false;
     if (!saved.familyId) return true;
     var rows = result.families || [];
     for (var i = 0; i < rows.length; i++) if (rows[i].id === saved.familyId) return rows[i].role === saved.role;
@@ -132,19 +133,20 @@
     if (reminder) fragment = null;
     if (saved && !sameSession(result, saved)) { boundary(true); saved = null; }
     if (!result.authenticated || !result.user || !result.csrfToken) {
-      user = null; families = []; csrf = ''; family = null;
+      user = null; families = []; family = null; deviceRole = null; csrf = '';
       view = fragment && (fragment.kind === 'verify' || fragment.kind === 'reset') ? fragment.kind : 'login';
       if (saved && ['login', 'register', 'forgot', 'pending', 'reset', 'verify'].indexOf(saved.view) >= 0) { view = saved.view; form = saved.form; }
       resume = null; render(); return;
     }
     user = result.user; csrf = result.csrfToken; families = Array.isArray(result.families) ? result.families : []; family = null;
+    deviceRole = result.deviceRole === 'parent' || result.deviceRole === 'child' ? result.deviceRole : null;
     if (reminder && user.verified && chosen(reminder.familyId)) {
       enterFamily(reminder.familyId, null, reminder.taskId); return;
     }
     if (saved) {
       family = saved.familyId ? chosen(saved.familyId) : null;
       if (saved.view === 'business' && family && user.verified) { enterFamily(family.id, saved); return; }
-      if (saved.view !== 'checking' && saved.view !== 'loading-family') {
+      if (saved.view !== 'checking' && saved.view !== 'loading-family' && saved.view !== 'role-select') {
         view = saved.view; form = saved.form; createId = saved.createId; resume = null;
         if (view === 'members' || view === 'transfer-owner') { listMembers(view); return; }
         if (['confirm', 'logout', 'logout-error'].indexOf(view) >= 0) view = 'account';
@@ -173,7 +175,12 @@
   }
   function enterFamily(id, saved, taskId) {
     var next = chosen(id); if (logoutLock || !next || !user || !user.verified) return;
-    boundary(false, !!saved); family = next; view = 'loading-family'; render();
+    boundary(false, !!saved); family = next;
+    if (!deviceRole) {
+      pendingEntry = { familyId: next.id, saved: saved || null, taskId: taskId || null };
+      view = 'role-select'; render(); return;
+    }
+    view = 'loading-family'; render();
     request('GET', '/api/state', null, function (status, result) {
       if (status !== 200 || !result.state || !Array.isArray(result.state.tasks) || typeof result.revision !== 'number') { view = 'family-error'; message = errorText(status || 0, result); render(); return; }
       ready = true; view = 'business'; message = ''; resume = null;
@@ -183,7 +190,7 @@
   function probeSession() {
     if (!started || logoutLock || checking || probing || document.hidden || suspended || !user) return;
     probing = true;
-    var expected = { userId: user.id, csrf: csrf, verified: !!user.verified, familyId: family && family.id, role: family && family.role };
+    var expected = { userId: user.id, csrf: csrf, verified: !!user.verified, deviceRole: deviceRole, familyId: family && family.id, role: family && family.role };
     request('GET', '/api/session', null, function (status, result) {
       probing = false;
       if (status !== 200) { hide(); view = 'error'; message = errorText(status, result); render(); return; }
@@ -194,7 +201,7 @@
   }
   function screen(next, note) { view = next; message = note || ''; confirmation = null; render(); }
   function leaveBusiness(next) { boundary(false); view = next; render(); }
-  function openSettings() { if (ready) leaveBusiness('account'); }
+  function openSettings() { if (ready && deviceRole !== 'child') leaveBusiness('account'); }
   function logout() {
     if (busy) return;
     var refresh = logoutLock || !csrf, operation = uid(), credential = csrf;
@@ -225,7 +232,7 @@
       busy = false;
       if (status >= 200 && status < 300) success(result);
       else { message = errorText(status, result); render(); }
-    }, { auth: url.indexOf('/api/auth/') === 0 && url !== '/api/auth/change-password' && url !== '/api/auth/delete-account' });
+    }, { auth: url.indexOf('/api/auth/') === 0 && url !== '/api/auth/change-password' && url !== '/api/auth/delete-account' && url !== '/api/auth/role' });
   }
   function listMembers(nextView) {
     if (!family) { screen('families'); return; }
@@ -261,7 +268,16 @@
     var connecting = view === 'checking' || view === 'loading-family';
     if (connecting || view === 'logout') { title = connecting ? '连接中' : '退出中'; }
     else if (view === 'error') { title = '连接未完成'; body = button('retry-session', '重试', true); }
-    else if (view === 'family-error') { title = '家庭加载未完成'; body = button('retry-family', '重试', true) + button('families', '选择家庭') + button('logout', '退出登录'); }
+    else if (view === 'role-select' && family) {
+      title = '选择使用身份';
+      message = message || '家庭：' + family.name;
+      body = '<div class="saas-role-grid">' +
+        '<button type="button" class="saas-role-card is-parent" data-saas="select-role" data-id="parent"' + (busy ? ' disabled' : '') + '><span class="saas-role-badge">家长</span><span class="saas-role-copy"><strong>我是家长</strong><small>直接加分与兑换、审批孩子的申请、使用家长助手</small></span></button>' +
+        '<button type="button" class="saas-role-card is-child" data-saas="select-role" data-id="child"' + (busy ? ' disabled' : '') + '><span class="saas-role-badge">孩子</span><span class="saas-role-copy"><strong>我是孩子</strong><small>查看积分与心愿目标、申请加分和兑换、打卡每日提醒</small></span></button>' +
+        '</div>';
+      footer = (families.length > 1 ? button('families', '切换家庭') : '') + button('logout', '退出登录');
+    }
+    else if (view === 'family-error') { title = '家庭加载未完成'; body = button('retry-family', '重试', true) + (deviceRole === 'child' ? '' : button('families', '选择家庭')) + button('logout', '退出登录'); }
     else if (view === 'logout-error' || view === 'logout-wait') { title = view === 'logout-wait' ? '退出处理中' : '退出未完成'; body = button('logout', '重试退出', true); }
     else if (view === 'login') {
       title = '登录'; body = formMarkup('login', email() + password('密码', 'password', true), '登录');
@@ -314,6 +330,19 @@
     if (logoutLock) return;
     if (action === 'retry-session') { checkSession(); return; }
     if (action === 'retry-family') { if (family) enterFamily(family.id, resume); else screen('families'); return; }
+    if (action === 'select-role' && (id === 'parent' || id === 'child')) {
+      var entry = pendingEntry;
+      submitRequest('/api/auth/role', { role: id }, function (result) {
+        pendingEntry = null;
+        deviceRole = result.deviceRole || id;
+        signal();
+        var targetId = (entry && entry.familyId) || (family && family.id);
+        if (targetId && chosen(targetId)) enterFamily(targetId, entry && entry.saved, entry && entry.taskId);
+        else adoptSession(result);
+      });
+      return;
+    }
+    if (deviceRole === 'child' && ['account', 'families', 'create', 'join', 'members', 'family-settings', 'rename-family', 'transfer-owner', 'delete-family', 'leave-family', 'password', 'delete-account'].indexOf(action) >= 0) return;
     if (['family-settings', 'rename-family', 'transfer-owner', 'delete-family', 'leave-family'].indexOf(action) >= 0) {
       if (!family || !user || !user.verified) return;
       if (['rename-family', 'transfer-owner', 'delete-family'].indexOf(action) >= 0 && family.role !== 'owner') return;
@@ -372,8 +401,24 @@
     if (!started || suspended) return;
     // Logout screens contain no private DOM; let their authentication request settle.
     if (logoutLock) { suspended = true; return; }
-    if (!resume) resume = { userId: user && user.id, familyId: family && family.id, role: family && family.role, csrf: csrf, verified: !!(user && user.verified), view: view, form: JSON.parse(JSON.stringify(form)), createId: createId, business: ready && hooks && hooks.suspend ? hooks.suspend() : null };
+    if (!resume) resume = { userId: user && user.id, familyId: family && family.id, role: family && family.role, deviceRole: deviceRole, csrf: csrf, verified: !!(user && user.verified), view: view, form: JSON.parse(JSON.stringify(form)), createId: createId, business: ready && hooks && hooks.suspend ? hooks.suspend() : null };
     boundary(true, true); suspended = true; view = 'checking'; render();
+  }
+  function canGoBack() {
+    if (ready) return false;
+    if ((view === 'families' || view === 'onboarding') && !family) return false;
+    if (view === 'families' && deviceRole === 'child') return false;
+    return ['account', 'families', 'onboarding', 'members', 'family-settings', 'rename-family', 'transfer-owner', 'leave-family', 'delete-family', 'delete-account', 'password', 'confirm', 'create', 'join', 'register', 'forgot'].indexOf(view) >= 0;
+  }
+  function goBack() {
+    if (!canGoBack() || busy) return false;
+    if (view === 'account') { if (family && deviceRole) act('retry-family'); else act('families'); return true; }
+    if (view === 'families' || view === 'onboarding') { if (family) { act('account'); return true; } return false; }
+    if (['rename-family', 'transfer-owner', 'leave-family', 'delete-family'].indexOf(view) >= 0) { act('family-settings'); return true; }
+    if (view === 'confirm') { act('members'); return true; }
+    if (['register', 'forgot'].indexOf(view) >= 0) { act('login'); return true; }
+    if (['family-settings', 'members', 'password', 'delete-account', 'create', 'join'].indexOf(view) >= 0) { act('back'); return true; }
+    return false;
   }
   root.FamilySaas = {
     start: function (adapter) {
@@ -390,9 +435,27 @@
     capture: capture, current: current, owns: owns, track: track, request: request,
     ready: function () { return ready && !suspended && !document.hidden; },
     isOwner: function () { return !!family && family.role === 'owner'; },
+    deviceRole: function () { return deviceRole; },
+    setRole: function (nextRole, passwordValue, callback) {
+      if (!started || busy) { if (callback) callback(0, {}); return; }
+      busy = true;
+      var payload = { role: nextRole };
+      if (passwordValue != null) payload.password = passwordValue;
+      request('POST', '/api/auth/role', payload, function (status, result) {
+        busy = false;
+        if (status === 200 && result.deviceRole) {
+          deviceRole = result.deviceRole;
+          signal();
+          if (hooks && hooks.roleChanged) hooks.roleChanged(deviceRole);
+        }
+        if (callback) callback(status, result);
+      });
+    },
+    canGoBack: canGoBack,
+    goBack: goBack,
     identity: function () { return { user: user, family: family }; },
     openSettings: openSettings, recheck: checkSession, logout: logout,
-    status: function () { return { epoch: epoch, ready: ready && !suspended, view: view, userId: user ? user.id : null, familyId: family ? family.id : null, pending: requests.length }; }
+    status: function () { return { epoch: epoch, ready: ready && !suspended, view: view, userId: user ? user.id : null, familyId: family ? family.id : null, deviceRole: deviceRole, pending: requests.length }; }
   };
   document.addEventListener('click', function (event) { var el = event.target; while (el && el !== document) { if (el.getAttribute && el.getAttribute('data-saas')) { event.preventDefault(); act(el.getAttribute('data-saas'), el.getAttribute('data-id')); return; } el = el.parentNode; } });
   document.addEventListener('submit', function (event) { if (event.target.id === 'saas-form') { event.preventDefault(); submit(event.target); } });

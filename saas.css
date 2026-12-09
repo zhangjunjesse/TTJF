@@ -25,5 +25,26 @@
 .saas-list strong, .saas-list small { display: block; overflow-wrap: anywhere; }
 .saas-list small { margin-top: 3px; font-size: 14px; color: #5c636e; }
 .saas-list .btn { flex: 0 0 auto; max-width: 45%; padding: 10px 14px; }
+.saas-role-grid { display: grid; gap: 12px; margin-top: 4px; }
+.saas-role-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px;
+  width: 100%; min-height: 92px; padding: 16px; border: 1px solid #d5d0c7; border-radius: 18px;
+  background: #ffffff; color: #1e242e; text-align: left; font: inherit; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent; transition: border-color .15s ease, background-color .15s ease;
+}
+.saas-role-badge {
+  display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px;
+  border-radius: 14px; font-size: 15px; font-weight: 700; letter-spacing: -.01em;
+}
+.saas-role-card.is-parent .saas-role-badge { color: #2a5182; background: #edf2f8; border: 1px solid #d2dde9; }
+.saas-role-card.is-child .saas-role-badge { color: #8c5c26; background: #faf1e2; border: 1px solid #ead8bc; }
+.saas-role-copy { display: grid; gap: 4px; min-width: 0; }
+.saas-role-copy strong { font-size: 17px; font-weight: 650; line-height: 24px; color: #1e242e; }
+.saas-role-copy small { font-size: 13px; line-height: 19px; color: #5c636e; overflow-wrap: anywhere; }
+@media (hover: hover) {
+  .saas-role-card:enabled:hover { border-color: #2e578b; background: #f8fafe; }
+}
+.saas-role-card:enabled:active { background: #edf2f8; border-color: #2e578b; }
+.saas-role-card:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
 @media (max-width: 360px) { .saas-main { padding-left: 12px; padding-right: 12px; } .saas-card { padding: 18px; margin: 0 auto; } }
 @media (max-height: 620px) { .saas-card { margin-top: 0; margin-bottom: 0; } .saas-main { padding-top: 12px; padding-bottom: 12px; } }

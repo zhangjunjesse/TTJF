@@ -27,12 +27,12 @@ const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
   '.webmanifest': 'application/manifest+json; charset=utf-8' });
-const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css',
+const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/edge-swipe.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css',
   '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/farm-world.css', '/home-points.js', '/home-points.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
   '/partner-game-entry.js', '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
 const OPERATOR_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.wav', '.ogg']);
-const BUSINESS = new Set(['/api/state', '/api/meta', '/api/parent/device', '/api/parent/challenge', '/api/parent/verify', '/api/action', '/api/assistant',
+const BUSINESS = new Set(['/api/state', '/api/meta', '/api/action', '/api/assistant',
   '/api/assistant/chat/read', '/api/assistant/chat/turn', '/api/assistant/chat/clear', '/api/partner-game', '/api/award-photos', '/api/award-photos/discard', '/api/award-photos/read', TICKET_PATH,
   '/api/push/config', '/api/push/status', '/api/push/subscribe', '/api/push/unsubscribe']);
 
@@ -233,6 +233,7 @@ async function createSaasServer(options = {}) {
         case '/api/auth/register': return auth.register(ctx, body);
         case '/api/auth/login': return auth.login(ctx, body);
         case '/api/auth/logout': return auth.logout(ctx);
+        case '/api/auth/role': return auth.setRole(ctx, body);
         case '/api/auth/change-password': return auth.changePassword(ctx, body);
         case '/api/auth/delete-account': return lifecycle.removeAccount(ctx, body);
         case '/api/auth/verify-email': return auth.consumeEmail(ctx, body, 'verify');
@@ -264,7 +265,7 @@ async function createSaasServer(options = {}) {
       return section === 'members' ? families.members(ctx, familyId) : ctx.method === 'GET' ? families.invitations(ctx, familyId) : families.invite(ctx, familyId, body);
     }
     if (BUSINESS.has(p)) {
-      requireMethod(ctx, p === '/api/parent/device' ? ['GET', 'POST'] : ['/api/state', '/api/meta', '/api/partner-game', '/api/push/config'].includes(p) ? ['GET'] : ['POST']);
+      requireMethod(ctx, ['/api/state', '/api/meta', '/api/partner-game', '/api/push/config'].includes(p) ? ['GET'] : ['POST']);
       switch (p) {
         case '/api/push/config': return subscriptions.config(ctx);
         case '/api/push/status': return subscriptions.status(ctx, body);
@@ -273,9 +274,6 @@ async function createSaasServer(options = {}) {
         case '/api/state': return business.state(ctx);
         case '/api/meta': return business.meta(ctx);
         case '/api/partner-game': return partnerSelection(ctx);
-        case '/api/parent/device': return business.device(ctx, body);
-        case '/api/parent/challenge': return business.challenge(ctx, body);
-        case '/api/parent/verify': return business.verify(ctx, body);
         case '/api/action': return business.action(ctx, body);
         case '/api/assistant': return business.interpret(ctx, body);
         case '/api/assistant/chat/read': return business.chatRead(ctx, body);
@@ -310,7 +308,7 @@ async function createSaasServer(options = {}) {
         body = await readJson(request, ctx.pathname === '/api/award-photos' ? MAX_UPLOAD_JSON_BYTES : maxBodyBytes);
         // Public auth routes remain usable with an expired cookie, but a live
         // authenticated browser must send its session-bound CSRF token too.
-        if (ctx.rawToken && ctx.pathname.startsWith('/api/auth/') && !['/api/auth/logout', '/api/auth/change-password', '/api/auth/delete-account'].includes(ctx.pathname)) {
+        if (ctx.rawToken && ctx.pathname.startsWith('/api/auth/') && !['/api/auth/logout', '/api/auth/change-password', '/api/auth/delete-account', '/api/auth/role'].includes(ctx.pathname)) {
           try { await store.transaction(client => auth.identity(client, ctx)); }
           catch (error) { if (!(error instanceof S.HttpError) || error.status !== 401) { throw error; } }
         }

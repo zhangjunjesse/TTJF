@@ -71,8 +71,8 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
 }
 .header-date-center { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .header-date-center .date-label { margin: 0; color: #5c636e; font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; }
-.home-header .home-profile { min-height: 48px; }
-.home-header .header-tools { justify-self: end; }
+.home-header .home-profile { grid-column: 1; min-height: 48px; }
+.home-header .header-tools { grid-column: 3; justify-self: end; }
 .home-mode-switch {
   display: flex; align-items: stretch;
 }

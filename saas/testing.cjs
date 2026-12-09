@@ -80,40 +80,39 @@ function mailToken(f, email, purpose) {
   assert.ok(message, 'expected captured ' + purpose + ' mail');
   return new RegExp('/#' + purpose + '=([A-Za-z0-9_-]{43})').exec(message.text)[1];
 }
-async function login(f, email, password = PASSWORD, server = f.server) {
+async function login(f, email, password = PASSWORD, server = f.server, options = {}) {
   const result = await request(server, 'POST', '/api/auth/login', { email, password });
   assert.equal(result.status, 200, result.body.code);
-  return { email, password, cookie: result.headers['set-cookie'][0].split(';')[0], csrfToken: result.body.csrfToken,
+  const user = { email, password, cookie: result.headers['set-cookie'][0].split(';')[0], csrfToken: result.body.csrfToken,
     userId: result.body.user.id, session: result.body };
+  if (options.role !== null) {
+    const roleRes = await request(server, 'POST', '/api/auth/role', { role: options.role || 'parent' }, user);
+    assert.equal(roleRes.status, 200, roleRes.body.code);
+    user.session = roleRes.body;
+  }
+  return user;
 }
-async function register(f, email, verified = true) {
+async function register(f, email, verified = true, options = {}) {
   const result = await request(f.server, 'POST', '/api/auth/register', { email, password: PASSWORD });
   assert.equal(result.status, 202, result.body.code);
   if (verified) {
     const verifiedResponse = await request(f.server, 'POST', '/api/auth/verify-email', { token: mailToken(f, email, 'verify') });
     assert.equal(verifiedResponse.status, 200, verifiedResponse.body.code);
   }
-  return login(f, email);
+  return login(f, email, PASSWORD, f.server, options);
 }
 async function family(f, user, name = '测试家庭', childName = '测试孩子', requestId = crypto.randomUUID()) {
   const response = await request(f.server, 'POST', '/api/families', { name, childName, requestId }, user);
   assert.equal(response.status, 200, response.body.code);
   return { ...user, familyId: response.body.family.id };
 }
-async function setup(f, user, method = 'pin', server = f.server) {
-  const response = await request(server, 'POST', '/api/action', { revision: 1, action: { id: 'setup', type: 'parent.setup', method,
-    ...(method === 'pin' ? { pin: PIN, confirmPin: PIN } : {}) } }, user);
+async function setup(f, user, _method = 'pin', server = f.server) {
+  const response = await request(server, 'GET', '/api/state', undefined, user);
   assert.equal(response.status, 200, response.body.code); return response;
 }
 function credit(id, points = 5) { return { id, type: 'points.add', name: '阅读', points, reason: '主动分享故事' }; }
-async function grant(f, user, action, revision = 2, server = f.server) {
-  const challenge = await request(server, 'POST', '/api/parent/challenge', { revision, action }, user);
-  assert.equal(challenge.status, 200, challenge.body.code);
-  const numbers = challenge.body.question && challenge.body.question.match(/\d+/g);
-  const answer = numbers ? String(Number(numbers[0]) + Number(numbers[1])) : PIN;
-  const verified = await request(server, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId, answer }, user);
-  assert.equal(verified.status, 200, verified.body.code);
-  return verified.body.grant;
+async function grant() {
+  return undefined;
 }
 async function invite(f, owner, member) {
   const sent = await request(f.server, 'POST', '/api/families/' + owner.familyId + '/invitations', { email: member.email }, owner);

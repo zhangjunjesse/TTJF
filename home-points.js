@@ -142,6 +142,25 @@
   function summaryFor(options) { return options.summary || analyze(options); }
   function amountClass(value) { return String(value).length > 7 ? ' points-amount-long' : ''; }
 
+  function pendingBanner(options, state) {
+    var pointReqs = (state && state.pointRequests || []).filter(function (row) { return row.status === 'pending'; });
+    var giftReqs = (state && state.requests || []).filter(function (row) { return row.status === 'pending'; });
+    var total = pointReqs.length + giftReqs.length;
+    if (!total) return '';
+    var latestPoint = pointReqs.length ? pointReqs[pointReqs.length - 1] : null;
+    var latestGift = giftReqs.length ? giftReqs[giftReqs.length - 1] : null;
+    var preview = latestPoint
+      ? latestPoint.name + ' +' + latestPoint.points + ' 分'
+      : latestGift.name + ' −' + latestGift.points + ' 分';
+    var badge = latestPoint && Array.isArray(latestPoint.photoIds) && latestPoint.photoIds.length
+      ? photoBadge(options, latestPoint.photoIds.length)
+      : '';
+    var title = total === 1 ? '待审批申请' : total + ' 份孩子申请待审批';
+    return button(options, 'home-inbox',
+      '<span class="points-pending-copy"><span class="points-pending-head"><span class="points-pending-dot" aria-hidden="true"></span><strong>' + title + '</strong></span><span class="points-pending-detail"><small>' + esc(preview) + '</small>' + badge + '</span></span>' +
+      '<span class="points-pending-cta">去审批' + draw(options, 'chevron') + '</span>',
+      'points-pending-banner', '', title + '，' + preview + '，打开审批中心');
+  }
   function wallet(options, summary) {
     var total = summary.totals;
     var balances = '<span class="points-balance-row"><span>历史总积分</span><strong class="points-total" data-testid="earned-points">' + total.earned + '</strong></span>' +
@@ -153,7 +172,8 @@
     return '<section class="points-wallet points-paper" aria-label="积分操作"><div class="points-wallet-values">' + today +
       button(options, 'records', balances, 'points-balance-entry', '', label) + '</div><div class="points-main-actions">' +
       button(options, 'add-points', draw(options, 'plus') + '<span>加分</span>', 'btn primary points-add', '', '加分') +
-      button(options, 'jump-rewards', draw(options, 'gift') + '<span>兑换礼品</span>', 'btn points-redeem', '', '礼品兑换') + '</div></section>';
+      button(options, 'jump-rewards', draw(options, 'gift') + '<span>兑换礼品</span>', 'btn points-redeem', '', '礼品兑换') + '</div>' +
+      pendingBanner(options, options.state) + '</section>';
   }
   function axisNumber(n) {
     if (n >= 1e12) return n / 1e12 + '万亿';
@@ -369,10 +389,90 @@
     });
     return labels;
   }
+  function wishlistGoal(options, state, available) {
+    var enabled = (state && state.rewards || []).filter(function (r) { return r.enabled; });
+    if (!enabled.length) return '';
+    var preferredId = state && state.settings && state.settings.preferredReward;
+    var target = preferredId && enabled.find(function (r) { return r.id === preferredId; });
+    if (!target) {
+      var sorted = enabled.slice().sort(function (a, b) { return a.points - b.points; });
+      target = sorted.find(function (r) { return r.points > available; }) || sorted[sorted.length - 1];
+    }
+    var gap = Math.max(0, target.points - available);
+    var pct = target.points > 0 ? Math.max(available > 0 ? 6 : 0, Math.min(100, Math.round(available / target.points * 100))) : 100;
+    var hint = gap > 0 ? '还差 ' + gap + ' 分就能换「' + target.name + '」' : '积分够啦，可以去申请「' + target.name + '」';
+    return button(options, 'redeem',
+      '<div class="child-goal-top"><span class="child-goal-tag">心愿目标</span><span class="child-goal-cost">' + available + ' / ' + target.points + ' 分</span></div>' +
+      '<div class="child-goal-track" aria-hidden="true"><span class="child-goal-fill" style="width:' + pct + '%"></span></div>' +
+      '<p class="child-goal-hint">' + esc(hint) + '</p>',
+      'child-goal-card' + (gap === 0 ? ' is-ready' : ''), target.id, hint);
+  }
+  function childRequestsSection(options, summary) {
+    var state = options.state, zone = summary.zone;
+    var items = [], creditedById = Object.create(null);
+    (state && state.points || []).forEach(function (row) { if (row && row.id) creditedById[row.id] = row; });
+    (state && state.pointRequests || []).forEach(function (row) {
+      if (row.status === 'cancelled') return;
+      var updatedDay = M.dateKey(row.updatedAt, zone);
+      if (row.status !== 'pending' && updatedDay < summary.from) return;
+      var credited = row.status === 'approved' && row.pointId ? creditedById[row.pointId] : null;
+      items.push({ kind: 'point', id: row.id, name: credited ? credited.name : row.name, points: credited ? credited.points : row.points, status: row.status,
+        reviewNote: row.reviewNote || '', photoCount: Array.isArray(row.photoIds) ? row.photoIds.length : 0,
+        at: new Date(row.updatedAt).getTime() });
+    });
+    (state && state.requests || []).forEach(function (row) {
+      if (row.status === 'cancelled') return;
+      var updatedDay = M.dateKey(row.updatedAt, zone);
+      if (row.status !== 'pending' && updatedDay < summary.from) return;
+      items.push({ kind: 'gift', id: row.id, name: row.name, points: row.points, quantity: row.quantity || 1,
+        status: row.status, reviewNote: '', photoCount: 0, at: new Date(row.updatedAt).getTime() });
+    });
+    items.sort(function (a, b) {
+      var ap = a.status === 'pending' ? 0 : 1, bp = b.status === 'pending' ? 0 : 1;
+      return ap - bp || b.at - a.at;
+    });
+    var visible = items.slice(0, 5);
+    var pendingCount = items.filter(function (row) { return row.status === 'pending'; }).length;
+    var statusText = { pending: '等家长审批', approved: '已通过', rejected: '未通过' };
+    var rows = visible.map(function (item) {
+      var sign = item.kind === 'point' ? '+' : '−';
+      var title = item.name + (item.kind === 'gift' && item.quantity > 1 ? ' × ' + item.quantity : '');
+      var pill = '<span class="request-status-pill is-' + esc(item.status) + '">' + (statusText[item.status] || '') + '</span>';
+      var cancelAction = item.status === 'pending'
+        ? button(options, item.kind === 'point' ? 'point-request-cancel' : 'redemption-cancel', '撤销', 'child-req-cancel', item.id, '撤销' + title)
+        : '';
+      var detailBody = '<span class="child-req-copy"><span class="child-req-title-row"><strong>' + esc(title) + '</strong>' +
+        photoBadge(options, item.photoCount) + pill + '</span>' +
+        (item.reviewNote ? '<small class="child-req-note">家长回复：' + esc(item.reviewNote) + '</small>' : '') +
+        '</span><b class="child-req-points ' + (item.kind === 'point' ? 'is-earned' : 'is-spent') + '">' + sign + item.points + '<small> 分</small></b>';
+      var main = item.kind === 'point'
+        ? button(options, 'point-request-detail', detailBody + draw(options, 'chevron'), 'child-req-open', item.id, title + '，' + (statusText[item.status] || ''))
+        : '<div class="child-req-open is-static">' + detailBody + '</div>';
+      return '<li class="child-request-row is-' + esc(item.status) + '">' + main + cancelAction + '</li>';
+    }).join('');
+    var heading = '<div class="points-section-heading"><h2 id="child-requests-heading">我的申请' +
+      (pendingCount ? '<span class="child-req-count">' + pendingCount + '</span>' : '') + '</h2>' +
+      button(options, 'records', '历史记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看积分和兑换记录') + '</div>';
+    return '<section class="child-requests-card points-paper" data-testid="child-requests" aria-labelledby="child-requests-heading">' + heading +
+      (rows ? '<ul class="child-request-list">' + rows + '</ul>' : '<p class="child-requests-empty">完成了好习惯？点上方「申请加分」告诉家长吧</p>') + '</section>';
+  }
   function render(options) {
     var summary = summaryFor(options);
     return '<section class="points-home" data-home-mode="points" aria-label="积分首页"><h1 class="points-home-title">成长积分册</h1>' +
       wallet(options, summary) + categoryTrend(Object.assign({}, options, { summary: summary })) + recent(options, summary) + '</section>';
+  }
+  function renderChild(options) {
+    var summary = summaryFor(options), total = summary.totals;
+    var balanceStats = '<button type="button" class="child-balance-strip" data-action="records" aria-label="可兑换积分' + total.available + '，今日获得' + summary.todayEarned + '分，累计总分' + total.earned + '，查看明细">' +
+      '<div class="child-balance-hero"><span>可兑换积分</span><strong data-testid="available-points">' + total.available + '<small>分</small></strong></div>' +
+      '<div class="child-balance-pills"><span>今日 <b>+' + summary.todayEarned + '</b></span><span>累计 <b data-testid="earned-points">' + total.earned + '</b></span></div></button>';
+    var actions = '<div class="points-main-actions">' +
+      button(options, 'child-point-request', draw(options, 'plus') + '<span>申请加分</span>', 'btn primary points-add', '', '申请加分') +
+      button(options, 'jump-rewards', draw(options, 'gift') + '<span>申请兑换</span>', 'btn points-redeem', '', '申请兑换礼品') + '</div>';
+    var walletCard = '<section class="child-wallet-card points-wallet points-paper" aria-label="我的积分">' +
+      balanceStats + wishlistGoal(options, options.state, total.available) + actions + '</section>';
+    return '<section class="points-home child-home" data-home-mode="points" aria-label="我的成长积分"><h1 class="points-home-title">我的成长积分</h1>' +
+      walletCard + childRequestsSection(options, summary) + recent(options, summary) + '</section>';
   }
   function categorySection(report, options, summary) {
     var rows = report.rows;
@@ -525,5 +625,5 @@
       '<p class="points-summary-footnote">仅统计加分记录</p>' + button(options, 'records', draw(options, 'list') + '<span>查看全部积分记录</span>', 'btn outline full points-summary-records') + '</div>';
   }
 
-  return { analyze: analyze, render: render, categoryTrend: categoryTrend, summaryBody: summaryBody, templateCategoryLabels: templateCategoryLabels };
+  return { analyze: analyze, render: render, renderChild: renderChild, categoryTrend: categoryTrend, summaryBody: summaryBody, templateCategoryLabels: templateCategoryLabels };
 }));

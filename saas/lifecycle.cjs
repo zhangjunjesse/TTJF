@@ -14,6 +14,7 @@ function createLifecycle({ store, auth, now }) {
     await auth.limit(ctx, 'family-rename', 30);
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const family = await store.family(client, who, familyId, { owner: true });
       await client.query('UPDATE saas_families SET name=$2,updated_at=$3 WHERE id=$1', [family.id, name, at()]);
       return { status: 200, body: { family: { id: family.id, name, role: family.role } } };
@@ -23,6 +24,7 @@ function createLifecycle({ store, auth, now }) {
     await auth.limit(ctx, 'family-leave', 30);
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const family = await store.family(client, who, familyId);
       if (family.role === 'owner') { S.fail(409, 'OWNER_MUST_TRANSFER', '请先移交家庭所有权'); }
       await client.query('DELETE FROM saas_memberships WHERE family_id=$1 AND user_id=$2', [family.id, who.user.id]);
@@ -38,6 +40,7 @@ function createLifecycle({ store, auth, now }) {
     await auth.limit(ctx, 'family-transfer', 20);
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const family = await store.family(client, who, familyId, { owner: true });
       const target = (await client.query(`SELECT m.role,u.verified_at FROM saas_memberships m JOIN saas_users u ON u.id=m.user_id
         WHERE m.family_id=$1 AND m.user_id=$2`, [family.id, targetId])).rows[0];
@@ -57,6 +60,7 @@ function createLifecycle({ store, auth, now }) {
     await auth.limit(ctx, 'family-delete', 20);
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const family = await store.family(client, who, familyId, { owner: true });
       if (typeof body.name !== 'string' || body.name !== family.name) { S.fail(400, 'CONFIRMATION_MISMATCH', '家庭名称不匹配'); }
       await password(who, body.currentPassword);
@@ -70,6 +74,7 @@ function createLifecycle({ store, auth, now }) {
       // The database transaction serializes identity, ownership checks and
       // deletion with every membership change in this application process.
       const who = await auth.identity(client, ctx);
+      auth.requireParentRole(who);
       if (typeof body.email !== 'string' || body.email.trim().toLowerCase() !== who.user.email) {
         S.fail(400, 'CONFIRMATION_MISMATCH', '邮箱不匹配');
       }

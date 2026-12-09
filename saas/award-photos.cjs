@@ -62,8 +62,12 @@ function decodeJpeg(dataUrl) {
 function dataUrl(data) { return PREFIX + Buffer.from(data).toString('base64'); }
 
 function createAwardPhotos({ run, at, rate }) {
+  function requireSessionRole(who) {
+    if (!who.session || !who.session.device_role) S.fail(403, 'ROLE_REQUIRED', '请先选择家长或孩子身份');
+  }
   async function upload(ctx, body) {
     return run(ctx, async (client, who, family) => {
+      requireSessionRole(who);
       await rate(client, who, family, 'award-photo-request', 72);
       if (Object.keys(body).some(key => !['dataUrl', 'photoId'].includes(key)) ||
           (S.own(body, 'photoId') && (typeof body.photoId !== 'string' || !S.UUID.test(body.photoId)))) invalidPhoto();
@@ -94,6 +98,7 @@ function createAwardPhotos({ run, at, rate }) {
   }
   async function discard(ctx, body) {
     return run(ctx, async (client, who, family) => {
+      requireSessionRole(who);
       if (Object.keys(body).some(key => key !== 'photoIds') || !Array.isArray(body.photoIds) || body.photoIds.length > 12 ||
           body.photoIds.some(id => typeof id !== 'string' || !S.UUID.test(id))) invalidPhoto();
       const sampled = at(), entries = [];
@@ -119,11 +124,16 @@ function createAwardPhotos({ run, at, rate }) {
     });
   }
   async function read(ctx, body) {
-    return run(ctx, async (client, _who, family) => {
+    return run(ctx, async (client, who, family) => {
+      requireSessionRole(who);
       if (Object.keys(body).some(key => key !== 'photoId') || typeof body.photoId !== 'string' || !S.UUID.test(body.photoId)) invalidPhoto();
       const row = (await client.query('SELECT data,action_id FROM saas_award_photos WHERE family_id=$1 AND id=$2 AND action_id IS NOT NULL', [family.id, body.photoId])).rows[0];
-      const record = row && family.state.points.find(point => point.id === 'points-' + row.action_id);
-      if (!record || !Array.isArray(record.photoIds) || !record.photoIds.some(id => id.toLowerCase() === body.photoId.toLowerCase())) {
+      const pid = body.photoId.toLowerCase();
+      const record = row && (
+        (family.state.points || []).find(point => point.id === 'points-' + row.action_id) ||
+        (family.state.pointRequests || []).find(req => req.id === 'preq-' + row.action_id)
+      );
+      if (!record || !Array.isArray(record.photoIds) || !record.photoIds.some(id => id.toLowerCase() === pid)) {
         S.fail(404, 'PHOTO_NOT_FOUND', '照片不存在或尚未提交');
       }
       return { status: 200, body: { dataUrl: dataUrl(row.data) } };

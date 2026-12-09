@@ -19,20 +19,22 @@ test('whole database backup reopens consistently and restore preserves business 
   const owner = await H.family(f, await H.register(f, 'snapshot-owner@example.test'));
   await H.setup(f, owner);
   const action = H.credit('snapshot-real-credit', 17);
-  const authorization = await H.grant(f, owner, action);
-  const committed = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: authorization }, owner);
+  const committed = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(committed.status, 200);
-  await H.grant(f, owner, H.credit('snapshot-pending-credit'), 3);
-  const challenge = await H.request(f.server, 'POST', '/api/parent/challenge', { revision: 3, action: H.credit('snapshot-pending-challenge') }, owner);
-  assert.equal(challenge.status, 200);
   const invitation = await H.request(f.server, 'POST', '/api/families/' + owner.familyId + '/invitations', { email: 'snapshot-invitee@example.test' }, owner);
   assert.equal(invitation.status, 200);
   const sessionHash = S.digest(owner.cookie.split('=')[1]);
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/device', { enabled: true, credential: H.PIN }, owner)).status, 200);
+  const expireAt = new Date(f.clock.value + 60000);
+  await f.database.query('INSERT INTO saas_parent_devices(session_hash,family_id,user_id,created_at) VALUES($1,$2,$3,$4)',
+    [sessionHash, owner.familyId, owner.userId, new Date(f.clock.value)]);
+  await f.database.query('INSERT INTO saas_parent_grants(token_hash,family_id,user_id,session_hash,revision,action_receipt,expires_at) VALUES($1,$2,$3,$4,2,$5,$6)',
+    [S.digest('grant'), owner.familyId, owner.userId, sessionHash, { digest: 'grant' }, expireAt]);
+  await f.database.query("INSERT INTO saas_parent_challenges(token_hash,family_id,user_id,session_hash,revision,action_receipt,method,expires_at) VALUES($1,$2,$3,$4,2,$5,'math',$6)",
+    [S.digest('challenge'), owner.familyId, owner.userId, sessionHash, { digest: 'challenge' }, expireAt]);
   await f.database.query('INSERT INTO saas_assistant_leases(id,family_id,user_id,session_hash,expires_at) VALUES($1,$2,$3,$4,$5)',
-    [crypto.randomUUID(), owner.familyId, owner.userId, sessionHash, new Date(f.clock.value + 60000)]);
+    [crypto.randomUUID(), owner.familyId, owner.userId, sessionHash, expireAt]);
   await f.database.query('INSERT INTO saas_award_photo_discards(family_id,id,uploaded_by,expires_at) VALUES($1,$2,$3,$4)',
-    [owner.familyId, crypto.randomUUID(), owner.userId, new Date(f.clock.value + 60000)]);
+    [owner.familyId, crypto.randomUUID(), owner.userId, expireAt]);
   const transient = ['saas_sessions', 'saas_email_tokens', 'saas_invitations', 'saas_parent_devices', 'saas_parent_grants', 'saas_parent_challenges', 'saas_assistant_leases', 'saas_award_photo_discards'];
   for (const table of transient) assert.ok(await count(f.database, table) > 0, table + ' was populated by real workflows');
   const permanent = (await f.database.query('SELECT * FROM saas_families WHERE id=$1', [owner.familyId])).rows[0];
@@ -64,8 +66,8 @@ test('whole database backup reopens consistently and restore preserves business 
     const fresh = { ...await H.login(f, owner.email, H.PASSWORD, server), familyId: owner.familyId };
     const state = await H.request(server, 'GET', '/api/state', undefined, fresh);
     assert.equal(state.status, 200); assert.deepEqual(state.body.state, permanent.state);
-    const replay = await H.request(server, 'POST', '/api/action', { revision: 3, action }, fresh);
-    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 3, 'permanent action receipt still prevents a duplicate award');
+    const replay = await H.request(server, 'POST', '/api/action', { revision: 1, action }, fresh);
+    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 2, 'permanent action receipt still prevents a duplicate award');
     await server.closeSaas();
   } finally { await database.close(); }
 });
@@ -95,13 +97,13 @@ test('version 3 backups restore through a private upgraded copy without modifyin
   const f = await H.fixture(t), owner = await H.family(f, await H.register(f, 'v3-restore@example.test'));
   await H.setup(f, owner);
   const action = H.credit('v3-permanent-credit', 19), grant = await H.grant(f, owner, action);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, owner)).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner)).status, 200);
   const families = (await f.database.query('SELECT * FROM saas_families')).rows;
   const receipts = (await f.database.query('SELECT * FROM saas_action_receipts ORDER BY action_id')).rows;
   await f.server.closeSaas();
-  // Migrations 4 through 7 add only these tables and indexes. Removing them and
-  // their versions recreates v3 with real account and ledger API data.
-  await f.database.exec('DROP TABLE saas_push_deliveries; DROP TABLE saas_push_subscriptions; DROP INDEX saas_push_session_user_idx; ' +
+  // Migrations 4 through 9 add only these tables, columns and indexes. Removing them
+  // and their versions recreates v3 with real account and ledger API data.
+  await f.database.exec('ALTER TABLE saas_sessions DROP COLUMN device_role; DROP TABLE saas_push_deliveries; DROP TABLE saas_push_subscriptions; DROP INDEX saas_push_session_user_idx; ' +
     'DROP TABLE saas_partner_game_settings; DROP TABLE saas_award_photo_discards; DROP TABLE saas_award_photos; DROP TABLE saas_parent_devices; DELETE FROM saas_schema_migrations WHERE version>=4;');
   const directory = path.dirname(f.databasePath), source = path.join(directory, 'historical-v3.sqlite');
   const output = path.join(directory, 'restored-current.sqlite');
@@ -111,17 +113,16 @@ test('version 3 backups restore through a private upgraded copy without modifyin
   assert.deepEqual(fs.readFileSync(source), original, 'only the staging copy was migrated');
   const restored = await createStore({ databasePath: output, migrate: false });
   try {
-    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual((await restored.database.query('SELECT * FROM saas_families')).rows, families);
     assert.deepEqual((await restored.database.query('SELECT * FROM saas_action_receipts ORDER BY action_id')).rows, receipts);
     for (const table of ['saas_sessions', 'saas_parent_devices', 'saas_parent_challenges', 'saas_parent_grants']) assert.equal(await count(restored.database, table), 0);
     const server = await f.start({ database: restored.database });
-    assert.equal((await H.request(server, 'GET', '/api/parent/device', undefined, owner)).status, 401);
+    assert.equal((await H.request(server, 'GET', '/api/state', undefined, owner)).status, 401);
     const fresh = { ...await H.login(f, owner.email, H.PASSWORD, server), familyId: owner.familyId };
-    assert.deepEqual((await H.request(server, 'GET', '/api/parent/device', undefined, fresh)).body,
-      { enabled: false, familyId: owner.familyId, userId: owner.userId });
-    const replay = await H.request(server, 'POST', '/api/action', { revision: 2, action }, fresh);
-    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 3);
+    assert.equal((await H.request(server, 'GET', '/api/state', undefined, fresh)).body.revision, 2);
+    const replay = await H.request(server, 'POST', '/api/action', { revision: 1, action }, fresh);
+    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 2);
     await server.closeSaas();
   } finally { await restored.close(); }
   const incomplete = path.join(directory, 'incomplete-v3.sqlite');
@@ -166,7 +167,7 @@ test('version 4 parent-device backup restores its ledger to the current schema a
   assert.deepEqual(fs.readFileSync(source), original);
   const restored = await createStore({ databasePath: output, migrate: false });
   try {
-    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual((await restored.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual((await restored.database.query('SELECT state FROM saas_families WHERE id=$1', [familyId])).rows[0].state, state);
     for (const table of ['saas_sessions', 'saas_parent_devices', 'saas_parent_grants', 'saas_parent_challenges', 'saas_award_photos', 'saas_award_photo_discards']) {
       assert.equal(await count(restored.database, table), 0, table + ' must start empty after restoring v4');
@@ -175,11 +176,11 @@ test('version 4 parent-device backup restores its ledger to the current schema a
     const old = { cookie: 'ttjf_session=' + token, csrfToken, familyId };
     assert.equal((await H.request(server, 'GET', '/api/state', undefined, old)).status, 401);
     const fresh = { ...await H.login(f, email, H.PASSWORD, server), familyId };
-    assert.deepEqual((await H.request(server, 'GET', '/api/parent/device', undefined, fresh)).body, { enabled: false, familyId, userId });
     const replay = await H.request(server, 'POST', '/api/action', { revision: 1, action }, fresh);
     assert.equal(replay.status, 200); assert.equal(replay.body.revision, 2); assert.deepEqual(replay.body.state, state);
-    const untrusted = await H.request(server, 'POST', '/api/action', { revision: 2, action: H.credit('must-confirm-after-restore') }, fresh);
-    assert.equal(untrusted.body.code, 'PARENT_REQUIRED');
+    assert.equal((await H.request(server, 'POST', '/api/auth/role', { role: 'child' }, fresh)).status, 200);
+    const blockedChild = await H.request(server, 'POST', '/api/action', { revision: 2, action: H.credit('must-block-child') }, fresh);
+    assert.equal(blockedChild.body.code, 'PARENT_ROLE_REQUIRED');
     await server.closeSaas();
   } finally { await restored.close(); }
   const incomplete = path.join(directory, 'missing-v4-device-table.sqlite'), rejected = path.join(directory, 'rejected-v4.sqlite');
@@ -297,7 +298,7 @@ test('restore never removes an existing staging directory entry when exclusive c
 test('init creates private real SMTP settings and bootstrap provisions SQLite with the configured account', async t => {
   const f = await H.fixture(t), directory = path.join(path.dirname(f.databasePath), 'isolated-project');
   const project = path.resolve(__dirname, '..');
-  for (const file of ['tools/saas-local.cjs', 'saas/initial-account.cjs', 'saas/sqlite.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/migrations/001-initial.sql', 'saas/migrations/002-lifecycle.sql', 'saas/migrations/003-assistant-chat.sql', 'saas/migrations/004-parent-devices.sql', 'saas/migrations/005-award-photos.sql', 'saas/migrations/006-partner-game-settings.sql', 'saas/migrations/007-web-push.sql', 'saas/migrations/008-parent-device-scope.sql']) {
+  for (const file of ['tools/saas-local.cjs', 'saas/initial-account.cjs', 'saas/sqlite.cjs', 'saas/store.cjs', 'saas/security.cjs', 'saas/migrations/001-initial.sql', 'saas/migrations/002-lifecycle.sql', 'saas/migrations/003-assistant-chat.sql', 'saas/migrations/004-parent-devices.sql', 'saas/migrations/005-award-photos.sql', 'saas/migrations/006-partner-game-settings.sql', 'saas/migrations/007-web-push.sql', 'saas/migrations/008-parent-device-scope.sql', 'saas/migrations/009-device-role.sql']) {
     fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
     fs.copyFileSync(path.join(project, file), path.join(directory, file));
   }
@@ -331,7 +332,7 @@ test('init creates private real SMTP settings and bootstrap provisions SQLite wi
   assert.equal(result.databasePath, path.join(directory, 'data', 'ttjf.sqlite'));
   const raw = new DatabaseSync(result.databasePath, { readOnly: true });
   try {
-    assert.deepEqual(raw.prepare('SELECT version FROM saas_schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(raw.prepare('SELECT version FROM saas_schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     const account = raw.prepare('SELECT email,verified_at FROM saas_users').get();
     assert.equal(account.email, '391504704@qq.com');
     assert.ok(account.verified_at);

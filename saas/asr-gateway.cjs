@@ -95,6 +95,12 @@ function createAsrGateway({ store, auth, now, config, connect, getCookie, sameOr
   }
   async function authorize(client, ctx) {
     const who = await auth.identity(client, ctx, { verified: true });
+    if (!who.session || !who.session.device_role) {
+      S.fail(403, 'ROLE_REQUIRED', '请先选择家长或孩子身份');
+    }
+    if (who.session.device_role !== 'parent') {
+      S.fail(403, 'PARENT_ROLE_REQUIRED', '孩子身份暂不支持使用家长助手');
+    }
     const family = await store.family(client, who, ctx.familyId);
     return { userId: who.user.id, familyId: family.id, sessionHash: who.session.token_hash, sessionExpiresAt: +who.session.expires_at };
   }

@@ -10,7 +10,7 @@ const H = require('../saas/testing.cjs');
 test('real SQLite migration is queued/idempotent and family creation is atomic, empty and idempotent', async t => {
   const f = await H.fixture(t);
   await Promise.all([migrate(f.database), migrate(f.database)]);
-  assert.deepEqual((await f.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }]);
+  assert.deepEqual((await f.database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }]);
   const user = await H.register(f, 'create@example.test'), second = await f.start();
   const payload = { name: '新家', childName: '小新', requestId: 'same-create' };
   const responses = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/families', payload, user)));
@@ -27,51 +27,46 @@ test('real SQLite migration is queued/idempotent and family creation is atomic, 
   assert.deepEqual(members, [{ role: 'owner' }]);
 });
 
-test('real SQLite competing setup and action retries across request handlers commit one receipt and one business effect', async t => {
+test('real SQLite competing writes and action retries across request handlers commit one receipt and one business effect', async t => {
   const f = await H.fixture(t), second = await f.start();
   const owner = await H.family(f, await H.register(f, 'atomic@example.test'));
-  const setups = [{ id: 'setup-a', type: 'parent.setup', method: 'math' }, { id: 'setup-b', type: 'parent.setup', method: 'math' }];
-  const configured = await Promise.all([f.server, second].map((server, i) => H.request(server, 'POST', '/api/action', { revision: 1, action: setups[i] }, owner)));
-  assert.deepEqual(configured.map(r => r.status).sort(), [200, 409]);
+  const firstBatch = [H.credit('first-a', 2), H.credit('first-b', 3)];
+  const initial = await Promise.all([f.server, second].map((server, i) => H.request(server, 'POST', '/api/action', { revision: 1, action: firstBatch[i] }, owner)));
+  assert.deepEqual(initial.map(r => r.status).sort(), [200, 409]);
   const action = H.credit('same-credit');
-  const token = await H.grant(f, owner, action);
-  const commands = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/action', { revision: 2, action, grant: token }, owner)));
+  const commands = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/action', { revision: 2, action }, owner)));
   assert.deepEqual(commands.map(r => r.status), [200, 200]);
   assert.equal(commands[0].body.revision, 3); assert.equal(commands[1].body.revision, 3);
-  assert.equal(commands[0].body.state.points.length, 1);
+  assert.equal(commands[0].body.state.points.length, 2);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1', [owner.familyId])).rows[0].n, 2);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants')).rows[0].n, 0);
   const left = H.credit('race-left', 2), right = H.credit('race-right', 3);
-  const [leftGrant, rightGrant] = await Promise.all([H.grant(f, owner, left, 3), H.grant(f, owner, right, 3, second)]);
   const competing = await Promise.all([
-    H.request(f.server, 'POST', '/api/action', { revision: 3, action: left, grant: leftGrant }, owner),
-    H.request(second, 'POST', '/api/action', { revision: 3, action: right, grant: rightGrant }, owner)
+    H.request(f.server, 'POST', '/api/action', { revision: 3, action: left }, owner),
+    H.request(second, 'POST', '/api/action', { revision: 3, action: right }, owner)
   ]);
   assert.deepEqual(competing.map(r => r.status).sort(), [200, 409]);
   assert.equal(competing[0].body.revision, 4); assert.equal(competing[1].body.revision, 4);
   await f.server.closeSaas();
   const restarted = await f.start();
   const snapshot = await H.request(restarted, 'GET', '/api/state', undefined, owner);
-  assert.equal(snapshot.body.revision, 4); assert.equal(snapshot.body.state.points.length, 2);
+  assert.equal(snapshot.body.revision, 4); assert.equal(snapshot.body.state.points.length, 3);
 });
 
-test('real SQLite transaction failure rolls back ledger, receipt and consumed grant, then retry succeeds', async t => {
+test('real SQLite transaction failure rolls back ledger and receipt, then retry succeeds', async t => {
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'rollback@example.test'));
-  await H.setup(f, owner);
-  const action = H.credit('rollback-action'), token = await H.grant(f, owner, action);
+  const action = H.credit('rollback-action');
   const before = (await f.database.query('SELECT state,parent,revision FROM saas_families WHERE id=$1', [owner.familyId])).rows[0];
   // Real database fault at the last write, after the aggregate update. No SQL mock.
   await f.database.exec(`CREATE TRIGGER v13_fail_receipt BEFORE INSERT ON saas_action_receipts
     BEGIN SELECT RAISE(ABORT, 'v13 injected persistence failure'); END`);
-  const failed = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: token }, owner);
+  const failed = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(failed.status, 503); assert.equal(failed.body.state, undefined);
   const after = (await f.database.query('SELECT state,parent,revision FROM saas_families WHERE id=$1', [owner.familyId])).rows[0];
   assert.deepEqual(after, before);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants')).rows[0].n, 1);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts')).rows[0].n, 1);
+  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts')).rows[0].n, 0);
   await f.database.exec('DROP TRIGGER v13_fail_receipt');
-  const retried = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: token }, owner);
+  const retried = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(retried.status, 200); assert.equal(M.totals(retried.body.state).earned, 5);
 });
 
@@ -93,15 +88,13 @@ test('SQLite scoped counters isolate families and queued outsider requests retur
   const f = await H.fixture(t);
   const a = await H.family(f, await H.register(f, 'a@example.test'), 'A');
   const b = await H.family(f, await H.register(f, 'b@example.test'), 'B');
-  await H.setup(f, a); await H.setup(f, b);
   const second = await f.start();
-  for (let i = 0; i < 5; i++) {
-    const c = await H.request(i % 2 ? second : f.server, 'POST', '/api/parent/challenge', { revision: 2, action: H.credit('bad-' + i) }, a);
+  for (let i = 0; i < 12; i++) {
+    const c = await H.request(i % 2 ? second : f.server, 'POST', '/api/assistant', { text: '查一下 ' + i }, a);
     assert.equal(c.status, 200);
-    assert.equal((await H.request(second, 'POST', '/api/parent/verify', { challengeId: c.body.challengeId, answer: '000000' }, a)).status, 403);
   }
-  assert.equal((await H.request(second, 'POST', '/api/parent/challenge', { revision: 2, action: H.credit('locked') }, a)).status, 429);
-  assert.equal((await H.request(second, 'POST', '/api/parent/challenge', { revision: 2, action: H.credit('allowed') }, b)).status, 200);
+  assert.equal((await H.request(second, 'POST', '/api/assistant', { text: '超出限制' }, a)).status, 429);
+  assert.equal((await H.request(second, 'POST', '/api/assistant', { text: '另一个家庭可用' }, b)).status, 200);
   let unlock, entered;
   const held = new Promise(resolve => { unlock = resolve; });
   const started = new Promise(resolve => { entered = resolve; });

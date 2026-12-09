@@ -506,7 +506,9 @@
       bool(row.enabled, '启用状态');
     });
     var usedPhotos = Object.create(null);
+    var pointsById = Object.create(null);
     validateRows(state.points, '加分记录', function (row) {
+      pointsById[row.id] = row;
       text(row.name, '加分名称', true, 120);
       integer(row.points, '加分分值', 1);
       text(row.reason, '加分原因', false);
@@ -520,6 +522,37 @@
         });
       }
     });
+    var usedPointRequestPhotos = Object.create(null);
+    var pendingPointRequests = 0;
+    validateRows(state.pointRequests === undefined ? [] : state.pointRequests, '加分申请', function (row) {
+      optionalId(row.itemId, '加分项标识');
+      text(row.name, '加分名称', true, 120);
+      integer(row.points, '加分分值', 1);
+      text(row.reason, '加分原因', false);
+      checkStoredCategory(categoriesById, row.categoryId);
+      member(row.status, ['pending', 'approved', 'rejected', 'cancelled'], '加分申请状态');
+      storedTimestamp(row.createdAt);
+      storedTimestamp(row.updatedAt);
+      optionalId(row.pointId, '加分记录标识');
+      text(row.reviewNote, '审批备注', false, 500);
+      if (row.status === 'pending') { pendingPointRequests += 1; }
+      var linkedPoint = row.pointId ? pointsById[row.pointId] : null;
+      if (row.status === 'approved') {
+        if (!linkedPoint) { fail('已批准的加分申请缺少对应加分记录'); }
+      } else if (row.pointId) { fail('未批准的加分申请不能关联加分记录'); }
+      if (row.photoIds !== undefined) {
+        awardPhotoIds(row.photoIds).forEach(function (photoId) {
+          if (usedPointRequestPhotos[photoId]) { fail('照片不能重复用于多个加分申请'); }
+          usedPointRequestPhotos[photoId] = true;
+          if (row.status === 'approved') {
+            if (!linkedPoint || !Array.isArray(linkedPoint.photoIds) || linkedPoint.photoIds.indexOf(photoId) < 0) {
+              fail('已批准申请的照片须保留在加分记录中');
+            }
+          } else if (usedPhotos[photoId]) { fail('照片不能用于多次加分'); }
+        });
+      }
+    });
+    if (pendingPointRequests > 20) { fail('待审批的加分申请较多，请等待家长处理后再提交'); }
     validateRows(state.redemptions, '兑换记录', function (row) {
       id(row.rewardId, '奖励标识');
       text(row.name, '奖励名称', true, 120);
@@ -1062,6 +1095,7 @@
     var next = JSON.parse(JSON.stringify(state));
     if (next.childAvatar === undefined) { next.childAvatar = ''; }
     if (next.pet === undefined) { next.pet = { kind: 'plant', name: '芽芽' }; }
+    if (next.pointRequests === undefined) { next.pointRequests = []; }
     if (next.requests === undefined) { next.requests = []; }
     if (next.petPurchases === undefined) { next.petPurchases = []; }
     if (next.petCare === undefined) { next.petCare = []; }
@@ -1224,6 +1258,68 @@
         next.pointItems.push(template);
       }
       next.points.push(record);
+    } else if (action.type === 'points.request') {
+      actionFields(action, ['itemId', 'name', 'points', 'reason', 'categoryId', 'photoIds']);
+      if (next.pointRequests.filter(function (row) { return row.status === 'pending'; }).length >= 20) {
+        fail('待审批的加分申请较多，请等待家长处理后再提交');
+      }
+      key = optionalId(action.itemId, '加分项标识');
+      previous = key ? find(next.pointItems, key) : null;
+      if (key && !previous) { fail('加分项不存在'); }
+      if (previous && !previous.enabled) { fail('加分项已停用'); }
+      var pointReq = {
+        id: id('preq-' + action.id, '加分申请标识'),
+        itemId: previous ? previous.id : '',
+        name: text(own.call(action, 'name') ? action.name : (previous ? previous.name : ''), '加分名称', true, 120),
+        points: integer(own.call(action, 'points') ? action.points : (previous ? previous.points : undefined), '加分分值', 1),
+        reason: text(action.reason, '加分原因', false),
+        status: 'pending',
+        createdAt: at,
+        updatedAt: at,
+        pointId: '',
+        reviewNote: ''
+      };
+      if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, pointReq, action.categoryId); }
+      else if (previous && own.call(previous, 'categoryId') && (!previous.categoryId || !find(next.pointCategories, previous.categoryId).archived)) {
+        pointReq.categoryId = previous.categoryId;
+      }
+      if (own.call(action, 'photoIds')) { pointReq.photoIds = awardPhotoIds(action.photoIds); }
+      next.pointRequests.push(pointReq);
+    } else if (action.type === 'points.requestCancel') {
+      actionFields(action, ['requestId']);
+      var cancelReq = find(next.pointRequests, id(action.requestId, '申请标识'));
+      if (!cancelReq) { fail('加分申请不存在'); }
+      if (cancelReq.status !== 'pending') { fail('这条加分申请已处理，不能撤销'); }
+      cancelReq.status = 'cancelled'; cancelReq.updatedAt = at;
+    } else if (action.type === 'points.approve') {
+      actionFields(action, ['requestId', 'name', 'points', 'reason', 'categoryId', 'newCategoryName', 'reviewNote']);
+      var approveReq = find(next.pointRequests, id(action.requestId, '申请标识'));
+      if (!approveReq) { fail('加分申请不存在'); }
+      if (approveReq.status !== 'pending') { fail('这条加分申请已处理'); }
+      record = {
+        id: id('points-' + action.id, '加分记录标识'),
+        itemId: approveReq.itemId || '',
+        name: text(own.call(action, 'name') ? action.name : approveReq.name, '加分名称', true, 120),
+        points: integer(own.call(action, 'points') ? action.points : approveReq.points, '加分分值', 1),
+        reason: text(own.call(action, 'reason') ? action.reason : approveReq.reason, '加分原因', false),
+        at: at
+      };
+      if (own.call(action, 'newCategoryName')) { record.categoryId = awardCategoryByName(next.pointCategories, action).id; }
+      else if (own.call(action, 'categoryId')) { setPointCategory(next.pointCategories, record, action.categoryId); }
+      else if (own.call(approveReq, 'categoryId') && (!approveReq.categoryId || (find(next.pointCategories, approveReq.categoryId) && !find(next.pointCategories, approveReq.categoryId).archived))) {
+        record.categoryId = approveReq.categoryId;
+      }
+      if (Array.isArray(approveReq.photoIds) && approveReq.photoIds.length) { record.photoIds = approveReq.photoIds.slice(); }
+      next.points.push(record);
+      approveReq.status = 'approved'; approveReq.updatedAt = at; approveReq.pointId = record.id;
+      approveReq.reviewNote = text(action.reviewNote, '审批备注', false, 500);
+    } else if (action.type === 'points.reject') {
+      actionFields(action, ['requestId', 'reviewNote']);
+      var rejectReq = find(next.pointRequests, id(action.requestId, '申请标识'));
+      if (!rejectReq) { fail('加分申请不存在'); }
+      if (rejectReq.status !== 'pending') { fail('这条加分申请已处理'); }
+      rejectReq.status = 'rejected'; rejectReq.updatedAt = at;
+      rejectReq.reviewNote = text(action.reviewNote, '审批备注', false, 500);
     } else if (action.type === 'redemption.request') {
       key = id(action.rewardId, '奖励标识');
       var requestQuantity = own.call(action, 'quantity') ? integer(action.quantity, '兑换数量', 1) : 1;
@@ -1303,6 +1399,7 @@
       pointItems: [],
       rewards: [],
       points: [],
+      pointRequests: [],
       redemptions: [],
       requests: [],
       petPurchases: [],
@@ -1369,6 +1466,7 @@
         { id: 'seed-r3', rewardId: 'reward-pencil', name: '彩虹铅笔', points: 12, category: 'daily', note: '用来画新的故事', at: ago(3) },
         { id: 'seed-r4', rewardId: 'reward-eraser', name: '小熊橡皮', points: 8, category: 'daily', note: '认真保管新文具', at: ago(1) }
       ],
+      pointRequests: [],
       requests: [],
       petPurchases: [],
       petCare: [],

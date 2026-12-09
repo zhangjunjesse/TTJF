@@ -230,6 +230,10 @@ function pageCursor(value) {
 
 function createAssistantChats({ store, run, assistant, at, rate }) {
   const scope = (family, who) => [family.id, who.user.id];
+  function requireParentRole(who) {
+    if (!who.session || !who.session.device_role) S.fail(403, 'ROLE_REQUIRED', '请先选择家长或孩子身份');
+    if (who.session.device_role !== 'parent') S.fail(403, 'PARENT_ROLE_REQUIRED', '孩子身份暂不支持使用家长助手');
+  }
   async function getChat(client, family, who) {
     const ids = scope(family, who);
     let chat = (await client.query('SELECT * FROM saas_assistant_chats WHERE family_id=$1 AND user_id=$2', ids)).rows[0];
@@ -270,6 +274,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
   }
   async function read(ctx, body) {
     return run(ctx, async (client, who, family) => {
+      requireParentRole(who);
       if (Object.keys(body).some(key => !['generation','cursor'].includes(key)) || (body.generation !== undefined &&
           (typeof body.generation !== 'string' || !S.TOKEN.test(body.generation)))) return failure(400, 'VALIDATION_ERROR', '请使用有效会话标识');
       const page = pageCursor(body.cursor);
@@ -284,6 +289,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
   }
   async function clear(ctx, body) {
     return run(ctx, async (client, who, family) => {
+      requireParentRole(who);
       await rate(client, who, family, 'assistant-clear', 20);
       if (Object.keys(body).some(key => key !== 'generation') || typeof body.generation !== 'string' || !S.TOKEN.test(body.generation)) {
         return failure(400, 'VALIDATION_ERROR', '请使用当前会话');
@@ -393,6 +399,7 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
   async function turn(ctx, body) {
     let input, started;
     const initial = await run(ctx, async (client, who, family) => {
+      requireParentRole(who);
       input = turnInput(body); started = await begin(client, who, family, body, input);
       return started.reply || response({});
     });
@@ -402,11 +409,15 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       try { output = await generate(input, started); resultActions(output); }
       catch (_) { output = null; }
       // Re-authorize after model IO, before reading or returning any family data.
-      return await run(ctx, (client, who, family) => finish(client, who, family, input, started, output));
+      return await run(ctx, (client, who, family) => {
+        requireParentRole(who);
+        return finish(client, who, family, input, started, output);
+      });
     } finally { await store.database.query('DELETE FROM saas_assistant_leases WHERE id=$1', [started.leaseId]); }
   }
   async function authorize(client, who, family, body, { replay = false } = {}) {
     if (body.assistantDraft === undefined) return null;
+    requireParentRole(who);
     const ref = body.assistantDraft;
     if (!plain(ref) || Object.keys(ref).some(key => !['generation', 'turnId'].includes(key)) ||
         typeof ref.generation !== 'string' || !S.TOKEN.test(ref.generation) || typeof ref.turnId !== 'string' || !S.UUID.test(ref.turnId)) {

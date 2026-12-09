@@ -12,21 +12,19 @@ test('real SQLite all business endpoints, replays and conflicts are tenant-autho
   await H.setup(f, a); await H.setup(f, b);
   const action = H.credit('same-object-action', 7);
   for (const user of [a, b]) {
-    const token = await H.grant(f, user, action);
-    const applied = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: token }, user);
+    const applied = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, user);
     assert.equal(applied.status, 200); assert.equal(applied.body.familyId, user.familyId); assert.equal(applied.body.userId, user.userId);
   }
   for (const user of [a, b]) {
-    const replay = await H.request(second, 'POST', '/api/action', { revision: 2, action }, user);
-    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 3);
+    const replay = await H.request(second, 'POST', '/api/action', { revision: 1, action }, user);
+    assert.equal(replay.status, 200); assert.equal(replay.body.revision, 2);
     assert.equal(M.totals(replay.body.state).earned, 7); assert.equal(replay.body.state.childName, user === a ? 'A孩子' : 'B孩子');
-    const conflict = await H.request(second, 'POST', '/api/action', { revision: 2, action: H.credit('new-' + user.userId) }, user);
+    const conflict = await H.request(second, 'POST', '/api/action', { revision: 1, action: H.credit('new-' + user.userId) }, user);
     assert.equal(conflict.status, 409); assert.equal(conflict.body.familyId, user.familyId); assert.equal(conflict.body.userId, user.userId);
   }
-  const routes = [['GET', '/api/state'], ['GET', '/api/meta'], ['POST', '/api/action', { revision: 2, action }],
+  const routes = [['GET', '/api/state'], ['GET', '/api/meta'], ['POST', '/api/action', { revision: 1, action }],
     ['POST', '/api/action', { revision: 1, action: H.credit('conflict') }],
-    ['POST', '/api/parent/challenge', { revision: 1, action: H.credit('challenge') }],
-    ['POST', '/api/parent/verify', { challengeId: S.token(), answer: H.PIN }], ['POST', '/api/assistant', { text: '积分多少' }]];
+    ['POST', '/api/assistant', { text: '积分多少' }]];
   for (const [method, route, body] of routes) {
     const denied = await H.request(second, method, route, body, { ...a, familyId: b.familyId });
     assert.equal(denied.status, 403, route); assert.equal(denied.body.code, 'FAMILY_FORBIDDEN');
@@ -35,12 +33,10 @@ test('real SQLite all business endpoints, replays and conflicts are tenant-autho
     const anonymous = await H.request(second, method, route, body, null, { headers: { 'X-Family-ID': b.familyId } });
     assert.equal(anonymous.status, 401, route); assert.equal(anonymous.body.state, undefined);
   }
-  const altered = await H.request(second, 'POST', '/api/action', { revision: 3, action: { ...action, points: 900 } }, a);
+  const altered = await H.request(second, 'POST', '/api/action', { revision: 2, action: { ...action, points: 900 } }, a);
   assert.equal(altered.body.code, 'ACTION_ID_REUSED');
   const secret = JSON.stringify((await H.request(f.server, 'GET', '/api/state', undefined, a)).body);
   for (const key of ['salt', 'hash', 'receipt', H.PIN]) { assert.ok(!secret.includes('"' + key + '"')); }
-  const privateReceipt = (await f.database.query("SELECT receipt FROM saas_action_receipts WHERE family_id=$1 AND action_id='setup'", [a.familyId])).rows[0].receipt;
-  assert.equal(privateReceipt.algorithm, 'scrypt'); assert.equal(privateReceipt.n, 32768);
 });
 
 test('real SQLite new-template assistant context requires no target and leaves durable family state unchanged', async t => {
@@ -85,10 +81,10 @@ test('real SQLite assistant metadata exposes only the true form-only capability 
   }
 });
 
-test('real SQLite optional credit reasons keep grants, idempotency and durable empty ledger text', async t => {
+test('real SQLite optional credit reasons keep idempotency and durable empty ledger text', async t => {
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'optional-reason@example.test'));
-  await H.setup(f, owner, 'math');
+  const child = { ...(await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' })), familyId: owner.familyId };
   const independent = await f.openDatabase();
   const second = await f.start({ database: independent });
   const commands = [
@@ -96,32 +92,30 @@ test('real SQLite optional credit reasons keep grants, idempotency and durable e
     { id: 'optional-null', type: 'points.add', name: '专心练习', points: 3, reason: null },
     { id: 'optional-whitespace', type: 'points.add', name: '整理文具', points: 3, reason: ' \t\n ', saveAsTemplate: true }
   ];
-  let revision = 2;
+  let revision = 1;
   for (const action of commands) {
-    const denied = await H.request(f.server, 'POST', '/api/action', { revision, action }, owner);
+    const denied = await H.request(f.server, 'POST', '/api/action', { revision, action }, child);
     assert.equal(denied.status, 403);
-    assert.equal(denied.body.code, 'PARENT_REQUIRED');
-    const grant = await H.grant(f, owner, action, revision);
-    const changed = await H.request(second, 'POST', '/api/action', {
-      revision, action: { ...action, reason: '后来补充的原因' }, grant
-    }, owner);
-    assert.equal(changed.status, 403);
-    assert.equal(changed.body.code, 'GRANT_INVALID');
-    const applied = await H.request(f.server, 'POST', '/api/action', { revision, action, grant }, owner);
+    assert.equal(denied.body.code, 'PARENT_ROLE_REQUIRED');
+    const applied = await H.request(f.server, 'POST', '/api/action', { revision, action }, owner);
     assert.equal(applied.status, 200);
     assert.equal(applied.body.revision, revision + 1);
     assert.equal(applied.body.state.points.at(-1).reason, '');
     const replay = await H.request(second, 'POST', '/api/action', { revision, action }, owner);
     assert.equal(replay.status, 200);
     assert.deepEqual(replay.body, applied.body);
-    assert.equal(replay.body.state.points.length, revision - 1);
+    assert.equal(replay.body.state.points.length, revision);
+    const altered = await H.request(second, 'POST', '/api/action', {
+      revision, action: { ...action, reason: '后来补充的原因' }
+    }, owner);
+    assert.equal(altered.status, 400);
+    assert.equal(altered.body.code, 'ACTION_ID_REUSED');
     revision += 1;
   }
   const stored = (await independent.query('SELECT state,revision FROM saas_families WHERE id=$1', [owner.familyId])).rows[0];
   assert.deepEqual(stored.state.points.map(row => row.reason), ['', '', '']);
   assert.equal(stored.state.pointItems.at(-1).reason, '');
   assert.deepEqual(M.totals(stored.state), { earned: 9, spent: 0, available: 9 });
-  assert.equal((await independent.query('SELECT count(*) AS n FROM saas_parent_grants WHERE family_id=$1', [owner.familyId])).rows[0].n, 0);
   await f.server.closeSaas();
   const reloaded = await H.request(second, 'GET', '/api/state', undefined, owner);
   assert.equal(reloaded.status, 200);
@@ -129,45 +123,36 @@ test('real SQLite optional credit reasons keep grants, idempotency and durable e
   assert.deepEqual(reloaded.body.state, stored.state);
 });
 
-test('real SQLite point template deletion preserves its ledger and enforces parent, family, grant and revision boundaries', async t => {
+test('real SQLite point template deletion preserves its ledger and enforces parent, family and revision boundaries', async t => {
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'delete-template-owner@example.test'));
   const parent = await H.invite(f, owner, await H.register(f, 'delete-template-parent@example.test'));
   const outsider = await H.family(f, await H.register(f, 'delete-template-other@example.test'));
-  await H.setup(f, owner, 'math');
   const award = { id: 'template-delete-award', type: 'points.add', name: '整理书包', points: 7, reason: '独立整理', saveAsTemplate: true };
-  const awardGrant = await H.grant(f, owner, award);
-  const awarded = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: award, grant: awardGrant }, owner);
+  const awarded = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: award }, owner);
   assert.equal(awarded.status, 200);
   const templateId = awarded.body.state.pointItems[0].id;
   const another = { id: 'another-template', type: 'pointItem.save', item: { id: 'another-template', name: '阅读', points: 3 } };
-  const anotherGrant = await H.grant(f, owner, another, 3);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 3, action: another, grant: anotherGrant }, owner)).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action: another }, owner)).status, 200);
   const before = (await H.request(f.server, 'GET', '/api/state', undefined, parent)).body;
   const action = { id: 'delete-used-template', type: 'pointItem.delete', itemId: templateId };
-  const command = { revision: 4, action };
-  const denied = await H.request(f.server, 'POST', '/api/action', command, parent);
+  const command = { revision: 3, action };
+  const child = { ...(await H.login(f, parent.email, H.PASSWORD, f.server, { role: 'child' })), familyId: owner.familyId };
+  const denied = await H.request(f.server, 'POST', '/api/action', command, child);
   assert.equal(denied.status, 403);
-  assert.equal(denied.body.code, 'PARENT_REQUIRED');
-  const crossFamily = await H.request(f.server, 'POST', '/api/parent/challenge', command, { ...outsider, familyId: owner.familyId });
+  assert.equal(denied.body.code, 'PARENT_ROLE_REQUIRED');
+  const crossFamily = await H.request(f.server, 'POST', '/api/action', command, { ...outsider, familyId: owner.familyId });
   assert.equal(crossFamily.status, 403);
   assert.equal(crossFamily.body.code, 'FAMILY_FORBIDDEN');
   assert.equal(crossFamily.body.state, undefined);
-  const grant = await H.grant(f, parent, action, 4);
   const independent = await f.openDatabase(), second = await f.start({ database: independent });
-  const wrongMember = await H.request(second, 'POST', '/api/action', { ...command, grant }, owner);
-  assert.equal(wrongMember.status, 403);
-  assert.equal(wrongMember.body.code, 'GRANT_INVALID');
-  const changed = await H.request(second, 'POST', '/api/action', { ...command, action: { ...action, itemId: 'another-template' }, grant }, parent);
-  assert.equal(changed.status, 403);
-  assert.equal(changed.body.code, 'GRANT_INVALID');
-  const stale = await H.request(second, 'POST', '/api/action', { ...command, revision: 3, grant }, parent);
+  const stale = await H.request(second, 'POST', '/api/action', { ...command, revision: 2 }, parent);
   assert.equal(stale.status, 409);
   assert.deepEqual(stale.body, before);
-  const applied = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/action', { ...command, grant }, parent)));
+  const applied = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/action', command, parent)));
   for (const response of applied) {
     assert.equal(response.status, 200);
-    assert.equal(response.body.revision, 5);
+    assert.equal(response.body.revision, 4);
     assert.deepEqual(response.body.state.pointItems, before.state.pointItems.filter(item => item.id !== templateId));
     assert.deepEqual(response.body.state.points, before.state.points);
     assert.deepEqual(response.body.state.redemptions, before.state.redemptions);
@@ -180,19 +165,18 @@ test('real SQLite point template deletion preserves its ledger and enforces pare
   const changedReplay = await H.request(second, 'POST', '/api/action', { ...command, action: { ...action, itemId: 'another-template' } }, parent);
   assert.equal(changedReplay.status, 400);
   assert.equal(changedReplay.body.code, 'ACTION_ID_REUSED');
-  const missing = await H.request(second, 'POST', '/api/parent/challenge', { revision: 5, action: { ...action, id: 'repeat-delete' } }, parent);
+  const missing = await H.request(second, 'POST', '/api/action', { revision: 4, action: { ...action, id: 'repeat-delete' } }, parent);
   assert.equal(missing.status, 400);
   assert.equal(missing.body.code, 'VALIDATION_ERROR');
-  const obsoleteAward = await H.request(second, 'POST', '/api/parent/challenge', {
-    revision: 5, action: { id: 'award-deleted-template', type: 'points.add', itemId: templateId, name: '整理书包', points: 7 }
+  const obsoleteAward = await H.request(second, 'POST', '/api/action', {
+    revision: 4, action: { id: 'award-deleted-template', type: 'points.add', itemId: templateId, name: '整理书包', points: 7 }
   }, parent);
   assert.equal(obsoleteAward.status, 400);
   assert.equal(obsoleteAward.body.code, 'VALIDATION_ERROR');
   const stored = (await independent.query('SELECT state,revision FROM saas_families WHERE id=$1', [owner.familyId])).rows[0];
   assert.deepEqual(stored.state, applied[0].body.state);
-  assert.equal(Number(stored.revision), 5);
+  assert.equal(Number(stored.revision), 4);
   assert.equal((await independent.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1 AND action_id=$2', [owner.familyId, action.id])).rows[0].n, 1);
-  assert.equal((await independent.query('SELECT count(*) AS n FROM saas_parent_grants WHERE family_id=$1', [owner.familyId])).rows[0].n, 0);
   const otherState = (await H.request(second, 'GET', '/api/state', undefined, outsider)).body;
   assert.equal(otherState.revision, 1);
   assert.deepEqual(otherState.state.pointItems, []);
@@ -203,31 +187,19 @@ test('real SQLite point template deletion preserves its ledger and enforces pare
   assert.deepEqual(reloaded.body, applied[0].body);
 });
 
-test('real SQLite challenges and grants bind family, user, session, full action and revision across request handlers', async t => {
+test('real SQLite sessions enforce deviceRole and family boundaries across request handlers', async t => {
   const f = await H.fixture(t), second = await f.start();
   const owner = await H.family(f, await H.register(f, 'grants-owner@example.test'));
   const parent = await H.invite(f, owner, await H.register(f, 'grants-parent@example.test'));
   const otherFamily = await H.family(f, owner, '其他家');
-  await H.setup(f, owner); await H.setup(f, otherFamily);
-  const session2 = { ...await H.login(f, owner.email), familyId: owner.familyId };
+  const childSession = { ...await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' }), familyId: owner.familyId };
   const action = H.credit('bind-action');
-  const challenge = await H.request(f.server, 'POST', '/api/parent/challenge', { revision: 2, action }, owner);
-  assert.equal(challenge.status, 200);
-  for (const outsider of [parent, session2, otherFamily]) {
-    const response = await H.request(second, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId, answer: H.PIN }, outsider);
-    assert.equal(response.status, 410);
+  for (const [method, url] of [['POST', '/api/parent/challenge'], ['POST', '/api/parent/verify'], ['GET', '/api/parent/device']]) {
+    assert.equal((await H.request(second, method, url, {}, owner)).status, 404);
   }
-  const verify = await H.request(second, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId, answer: H.PIN }, owner);
-  assert.equal(verify.status, 200);
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId, answer: H.PIN }, owner)).status, 410);
-  for (const outsider of [parent, session2, otherFamily]) {
-    assert.equal((await H.request(second, 'POST', '/api/action', { revision: 2, action, grant: verify.body.grant }, outsider)).body.code, 'GRANT_INVALID');
-  }
-  assert.equal((await H.request(second, 'POST', '/api/action', { revision: 2, action: { ...action, points: 50 }, grant: verify.body.grant }, owner)).body.code, 'GRANT_INVALID');
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: verify.body.grant }, owner)).status, 200);
-  const later = H.credit('expired-grant'), token = await H.grant(f, owner, later, 3);
-  f.clock.value += 60001;
-  assert.equal((await H.request(second, 'POST', '/api/action', { revision: 3, action: later, grant: token }, owner)).body.code, 'GRANT_EXPIRED');
+  assert.equal((await H.request(second, 'POST', '/api/action', { revision: 1, action }, childSession)).body.code, 'PARENT_ROLE_REQUIRED');
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, parent)).status, 200);
+  assert.equal((await H.request(second, 'POST', '/api/action', { revision: 1, action: H.credit('other-family') }, otherFamily)).status, 200);
 });
 
 test('real SQLite invitations are owner-only, email-bound, expiring, revocable and consumed atomically once', async t => {
@@ -242,26 +214,16 @@ test('real SQLite invitations are owner-only, email-bound, expiring, revocable a
   const accepted = await Promise.all([f.server, second].map(server => H.request(server, 'POST', '/api/invitations/accept', { token }, target)));
   assert.deepEqual(accepted.map(r => r.status).sort(), [200, 400]);
   const parent = { ...target, familyId: owner.familyId };
-  const setup = await H.request(second, 'POST', '/api/action', { revision: 1, action: { id: 'parent-setup', type: 'parent.setup', method: 'math' } }, parent);
-  assert.equal(setup.body.code, 'OWNER_REQUIRED');
+  assert.equal((await H.request(second, 'PATCH', '/api/families/' + owner.familyId, { name: '无权改名' }, parent)).body.code, 'OWNER_REQUIRED');
   assert.equal((await H.request(second, 'POST', url, { email: wrong.email }, parent)).body.code, 'OWNER_REQUIRED');
   assert.equal((await H.request(second, 'GET', url, undefined, parent)).body.code, 'OWNER_REQUIRED');
   assert.equal((await H.request(second, 'DELETE', '/api/families/' + owner.familyId + '/members/' + owner.userId, {}, owner)).body.code, 'OWNER_PROTECTED');
-  await H.setup(f, owner, 'math');
   const action = H.credit('parent-credit');
-  const grant = await H.grant(f, parent, action);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, parent)).status, 200);
-  const unusedAction = H.credit('unused-after-removal');
-  const unusedGrant = await H.grant(f, parent, unusedAction, 3);
-  const pending = await H.request(f.server, 'POST', '/api/parent/challenge', { revision: 3, action: H.credit('pending') }, parent);
-  assert.equal(pending.status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, parent)).status, 200);
   const removed = await H.request(second, 'DELETE', '/api/families/' + owner.familyId + '/members/' + target.userId, {}, owner);
   assert.equal(removed.status, 200);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE user_id=$1', [target.userId])).rows[0].n, 0);
-  for (const [path, body] of [['/api/action', { revision: 1, action, grant }], ['/api/action', { revision: 3, action: unusedAction, grant: unusedGrant }], ['/api/parent/verify', { challengeId: pending.body.challengeId, answer: '1' }]]) {
-    const denied = await H.request(second, 'POST', path, body, parent);
-    assert.equal(denied.body.code, 'FAMILY_FORBIDDEN'); assert.equal(denied.body.state, undefined);
-  }
+  const denied = await H.request(second, 'POST', '/api/action', { revision: 2, action: H.credit('after-remove') }, parent);
+  assert.equal(denied.body.code, 'FAMILY_FORBIDDEN'); assert.equal(denied.body.state, undefined);
   assert.equal((await H.request(second, 'GET', '/api/state', undefined, parent)).body.code, 'FAMILY_FORBIDDEN');
   const resent = await H.request(f.server, 'POST', url, { email: target.email }, owner);
   const revokedToken = H.mailToken(f, target.email, 'invite');
@@ -339,7 +301,9 @@ test('real HTTP business loop keeps farm welcome gift, eight-hour crop timing an
   const matured = await apply({ id: 'grown', type: 'farm.harvest', plotIds: ['p1'] });
   assert.equal(matured.body.state.farm.inventory.carrot, 6); assert.equal(matured.body.familyDay, '2026-11-17');
   assert.deepEqual(M.totals(matured.body.state), { earned: 0, spent: 0, available: 0 });
-  assert.equal((await apply(H.credit('forged-points'))).body.code, 'PARENT_SETUP_REQUIRED');
+  assert.equal((await apply(H.credit('forged-points'))).status, 200);
+  const child = { ...(await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' })), familyId: owner.familyId };
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision, action: H.credit('child-points') }, child)).body.code, 'PARENT_ROLE_REQUIRED');
   assert.equal((await apply({ id: 'forged-plant', type: 'farm.plant', cropId: 'carrot', points: 900 })).status, 400);
 });
 
@@ -375,24 +339,19 @@ test('assistant concurrency leases are shared across request handlers, family sc
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_assistant_leases')).rows[0].n, 0);
 });
 
-test('PIN-changing challenges, grants and receipts never introduce a fast PIN fingerprint', async t => {
+test('parent role rejection and password changes never store or leak raw credentials', async t => {
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'pin-change@example.test'));
-  await H.setup(f, owner);
-  const action = { id: 'new-pin', type: 'parent.configure', method: 'pin', pin: '135790', confirmPin: '135790' };
-  const challenge = await H.request(f.server, 'POST', '/api/parent/challenge', { revision: 2, action }, owner);
-  assert.equal(challenge.status, 200);
-  const storedChallenge = (await f.database.query('SELECT action_receipt FROM saas_parent_challenges')).rows[0].action_receipt;
-  assert.equal(storedChallenge.algorithm, 'scrypt'); assert.equal(storedChallenge.n, 32768);
-  assert.ok(!JSON.stringify(storedChallenge).includes(action.pin));
-  const verify = await H.request(f.server, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId, answer: H.PIN }, owner);
-  assert.equal(verify.status, 200);
-  const storedGrant = (await f.database.query('SELECT action_receipt FROM saas_parent_grants')).rows[0].action_receipt;
-  assert.deepEqual(storedGrant, storedChallenge);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant: verify.body.grant }, owner)).status, 200);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action }, owner)).status, 200);
-  const receipt = (await f.database.query("SELECT receipt FROM saas_action_receipts WHERE action_id='new-pin'")).rows[0].receipt;
-  assert.equal(receipt.algorithm, 'scrypt'); assert.notEqual(receipt.salt, storedChallenge.salt);
+  const rejected = await H.request(f.server, 'POST', '/api/action', {
+    revision: 1, action: { id: 'new-pin', type: 'parent.configure', method: 'pin', pin: '135790', confirmPin: '135790' }
+  }, owner);
+  assert.equal(rejected.status, 400);
+  assert.equal((await H.request(f.server, 'POST', '/api/auth/change-password', {
+    currentPassword: H.PASSWORD, password: 'Updated-Password-13'
+  }, owner)).status, 200);
+  const storedUser = (await f.database.query('SELECT password_hash FROM saas_users WHERE id=$1', [owner.userId])).rows[0].password_hash;
+  assert.equal(storedUser.algorithm, 'scrypt');
+  assert.ok(!JSON.stringify(storedUser).includes('Updated-Password-13'));
 });
 
 test('SaaS static runtime, no-store, origin and CSRF enforcement expose no private resources', async t => {

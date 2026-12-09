@@ -30,7 +30,13 @@ function createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie, 
   async function sessionView(client, who) {
     const families = who.user.verified_at ? (await client.query(`SELECT f.id, f.name, m.role
       FROM saas_memberships m JOIN saas_families f ON f.id=m.family_id WHERE m.user_id=$1 ORDER BY f.created_at, f.id`, [who.user.id])).rows : [];
-    return { authenticated: true, user: userView(who.user), families, csrfToken: S.csrf(who.rawToken) };
+    const deviceRole = who.session && (who.session.device_role === 'parent' || who.session.device_role === 'child') ? who.session.device_role : null;
+    return { authenticated: true, user: userView(who.user), families, deviceRole, csrfToken: S.csrf(who.rawToken) };
+  }
+  function requireParentRole(who) {
+    if (who.session && who.session.device_role === 'child') {
+      S.fail(403, 'PARENT_ROLE_REQUIRED', '当前为孩子身份，请先切换到家长身份');
+    }
   }
   async function session(ctx) {
     if (!ctx.rawToken) { return { status: 200, body: { authenticated: false } }; }
@@ -115,7 +121,7 @@ function createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie, 
       const rawToken = S.token(), sampled = at();
       await client.query(`INSERT INTO saas_sessions(token_hash,user_id,csrf_hash,created_at,expires_at) VALUES($1,$2,$3,$4,$5)`,
         [S.digest(rawToken), user.id, S.digest(S.csrf(rawToken)), sampled, new Date(+sampled + SESSION_MS)]);
-      return { status: 200, body: await sessionView(client, { user, rawToken }), headers: { 'Set-Cookie': cookie(rawToken) } };
+      return { status: 200, body: await sessionView(client, { user, session: { device_role: null }, rawToken }), headers: { 'Set-Cookie': cookie(rawToken) } };
     });
   }
   async function logout(ctx) {
@@ -131,6 +137,7 @@ function createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie, 
     const newHash = await S.hashPassword(S.password(body.password));
     return store.transaction(async client => {
       const who = await identity(client, ctx);
+      requireParentRole(who);
       if (typeof body.currentPassword !== 'string' || body.currentPassword.length > 128 ||
           !await S.checkPassword(body.currentPassword, who.user.password_hash)) { S.fail(403, 'PASSWORD_INVALID', '当前密码不正确'); }
       await client.query('UPDATE saas_users SET password_hash=$2 WHERE id=$1', [who.user.id, newHash]);
@@ -143,6 +150,32 @@ function createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie, 
       return { status: 200, body: { ok: true } };
     });
   }
-  return { identity, session, register, login, logout, changePassword, requestEmail, consumeEmail, limit, clearCookie: () => cookie('') };
+  async function setRole(ctx, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => !['role', 'password'].includes(key)) ||
+        !['parent', 'child'].includes(body.role) ||
+        (S.own(body, 'password') && (typeof body.password !== 'string' || body.password.length > 128))) {
+      S.fail(400, 'VALIDATION_ERROR', '身份类型无效');
+    }
+    await limit(ctx, 'role-switch', 30);
+    return store.transaction(async client => {
+      const who = await identity(client, ctx);
+      const currentRole = who.session.device_role || null;
+      if (currentRole === 'child' && body.role === 'parent') {
+        const checked = await store.rate('role-switch-parent:' + who.user.id, 10, 15 * 60000, at(), client);
+        if (!checked.allowed) {
+          const retryAfter = Math.max(1, Math.ceil((+checked.until - +at()) / 1000));
+          return { status: 429, body: { code: 'RATE_LIMITED', error: '尝试次数较多，请稍后再试', retryAfter }, headers: { 'Retry-After': String(retryAfter) } };
+        }
+        if (typeof body.password !== 'string' || body.password.length > 128 ||
+            !await S.checkPassword(body.password, who.user.password_hash)) {
+          return { status: 403, body: { code: 'PASSWORD_INVALID', error: '账号密码不正确' } };
+        }
+      }
+      await client.query('UPDATE saas_sessions SET device_role=$2 WHERE token_hash=$1', [who.session.token_hash, body.role]);
+      return { status: 200, body: await sessionView(client, { ...who, session: { ...who.session, device_role: body.role } }) };
+    });
+  }
+  return { identity, session, register, login, logout, changePassword, setRole, requireParentRole, requestEmail, consumeEmail, limit, clearCookie: () => cookie('') };
 }
 module.exports = { createAuth };

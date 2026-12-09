@@ -390,17 +390,10 @@ async function verifyHomeEntryRoutes(page, state) {
   report.checks.push('Real home actions open the behavior picker, gift catalog, ledger and weekly details; each returns without saving');
 }
 let env, page, familyId, sequence = 0;
-async function fixtureAction(input, protectedAction = true) {
+async function fixtureAction(input) {
   const current = await env.api(page, '/api/state'); assert.equal(current.status, 200);
   const action = { ...input, id: 'home-visual-' + (++sequence) };
-  let grant;
-  if (protectedAction) {
-    const challenge = await env.api(page, '/api/parent/challenge', 'POST', { revision: current.body.revision, action });
-    assert.equal(challenge.status, 200, JSON.stringify(challenge.body));
-    const verified = await env.api(page, '/api/parent/verify', 'POST', { challengeId: challenge.body.challengeId, answer: Q.PIN });
-    assert.equal(verified.status, 200, JSON.stringify(verified.body)); grant = verified.body.grant;
-  }
-  const result = await env.api(page, '/api/action', 'POST', { revision: current.body.revision, action, grant });
+  const result = await env.api(page, '/api/action', 'POST', { revision: current.body.revision, action });
   assert.equal(result.status, 200, JSON.stringify(result.body));
 }
 async function scenario() {
@@ -414,7 +407,6 @@ async function scenario() {
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await Q.registerAndVerify(page, 'points-visual-' + run + '@example.test');
   familyId = await Q.createFamily(page, '合成视觉核对家庭', lightFamily ? '小米' : '小宝');
-  await fixtureAction({ type: 'parent.setup', method: 'pin', pin: Q.PIN, confirmPin: Q.PIN }, false);
   const habits = lightFamily ? [['独立阅读', '', 5]] : [
     ['阅读十分钟', '安静读完了一本故事书'], ['整理书包', '主动把学习用品放整齐'],
     ['按时起床', '闹钟响后自己起床'], ['主动分享', '把喜欢的玩具分享给朋友']
@@ -490,7 +482,8 @@ async function scenario() {
   await verifyRecentRecords(page, summary, session);
   if (acceptance === 'final') await verifyHomePresentation(session);
   assert.equal(report.initial.horizontalOverflow, false, 'No horizontal overflow');
-  for (const action of acceptance === 'final' ? ['add-points', 'jump-rewards', 'preferences', 'home-view', 'profile-edit', 'nav', 'assistant-open'] : []) {
+  assert.equal(report.initial.controls.some(node => node.action === 'home-view'), false, 'SaaS mode hides the companion view switch');
+  for (const action of acceptance === 'final' ? ['add-points', 'jump-rewards', 'preferences', 'profile-edit', 'nav', 'assistant-open'] : []) {
     const targets = report.initial.controls.filter(node => node.action === action);
     assert.ok(targets.length, 'Required control exists: ' + action);
     for (const target of targets) assert.ok(target.inViewport && target.reachable && target.width >= 47.9 && target.height >= 47.9,

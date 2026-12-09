@@ -348,11 +348,14 @@
     zoom.onclick = function () { setZoom(!stage.classList.contains('zoomed')); };
     stage.ondblclick = function (event) { if (!zoom.disabled) { event.preventDefault(); setZoom(!stage.classList.contains('zoomed')); } };
     var touch = null;
-    stage.ontouchstart = function (event) { touch = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null; };
+    stage.ontouchstart = function (event) {
+      if (dialog.dataset) delete dialog.dataset.edgeSwiping;
+      touch = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+    };
     stage.ontouchcancel = function () { touch = null; };
     stage.ontouchend = function (event) {
       var start = touch; touch = null;
-      if (!start || event.touches.length || stage.classList.contains('zoomed') || window.visualViewport && window.visualViewport.scale > 1.01) return;
+      if ((dialog.dataset && dialog.dataset.edgeSwiping === '1') || !start || event.touches.length || stage.classList.contains('zoomed') || window.visualViewport && window.visualViewport.scale > 1.01) return;
       var end = event.changedTouches[0], dx = end.clientX - start.x, dy = end.clientY - start.y;
       if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
     };

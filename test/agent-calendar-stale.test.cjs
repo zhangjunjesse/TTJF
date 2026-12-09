@@ -88,13 +88,7 @@ test('an open task form cannot promote stale fields into a newly confirmed remin
   const task=draft.result.action.payload.task;
   const action={id:draft.actions[0].actionId,type:'task.save',task};
   const body={action,revision:draft.sourceRevision,assistantDraft:{generation:draft.generation,turnId:draft.turnId}};
-  const challenge=await H.request(f.server,'POST','/api/parent/challenge',body,owner);
-  assert.equal(challenge.status,200,challenge.body.code);
-  const [a,b]=challenge.body.question.match(/\d+/g);
-  const checked=await H.request(f.server,'POST','/api/parent/verify',
-    {challengeId:challenge.body.challengeId,answer:String(+a + +b)},owner);
-  assert.equal(checked.status,200,checked.body.code);
-  const saved=await H.request(f.server,'POST','/api/action',{...body,grant:checked.body.grant},owner);
+  const saved=await H.request(f.server,'POST','/api/action',body,owner);
   assert.equal(saved.status,200,saved.body.code);
   const actual=(await ledger()).state.tasks.find(row=>row.id===id);
   assert.deepEqual([actual.note,actual.date,actual.time],['带新泳衣','2026-11-17','11:00']);

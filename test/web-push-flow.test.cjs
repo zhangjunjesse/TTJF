@@ -50,8 +50,7 @@ test('after restart a saved family reminder reaches the HTTPS transport as a sig
   const subscribed = await api('/api/push/subscribe', { subscription });
   assert.equal(subscribed.status, 200, subscribed.body.code);
   const action = { id: 'new-reminder', type: 'task.save', task: { title: '带上水杯', type: 'task', date: '2026-11-16', time: '22:31' } };
-  const grant = await H.grant(fixture, parent, action);
-  const saved = await api('/api/action', { revision: 2, grant, action });
+  const saved = await api('/api/action', { revision: 1, action });
   assert.equal(saved.status, 200, saved.body.code);
   await fixture.server.closeSaas();
   fixture.clock.value += 61000;

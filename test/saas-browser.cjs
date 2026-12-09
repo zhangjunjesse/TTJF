@@ -178,15 +178,32 @@ async function logout(page) {
   if ((await status(page)).ready || !await visible(page, sa('logout'))) await account(page);
   await click(page, sa('logout')); await waitView(page, 'login');
 }
-async function login(page, email, password = PASSWORD, familyId) {
+async function selectRole(page, role = 'parent') {
+  await page.waitForFunction(() => {
+    const s = window.FamilySaas && window.FamilySaas.status();
+    return s && !['checking', 'loading-family'].includes(s.view);
+  }, { timeout: 12000 });
+  if (role && (await status(page)).view === 'role-select') {
+    await click(page, sa('select-role', role));
+    await page.waitForFunction(() => !['role-select', 'loading-family', 'checking'].includes(window.FamilySaas.status().view), { timeout: 12000 });
+  }
+}
+async function login(page, email, password = PASSWORD, familyId, role = 'parent') {
   if ((await status(page)).view !== 'login') await click(page, sa('login'));
   await fillSaas(page, { email, password }); await click(page, submit);
   await page.waitForFunction(() => !['login', 'checking'].includes(window.FamilySaas.status().view), { timeout: 12000 });
-  if (familyId && (await status(page)).view === 'families') { await click(page, sa('select-family', familyId)); await ready(page, familyId); }
+  if (familyId && (await status(page)).view === 'families') { await click(page, sa('select-family', familyId)); }
+  if (role) await selectRole(page, role);
+  if (familyId && role) await ready(page, familyId);
 }
-async function createFamily(page, name, childName) {
+async function createFamily(page, name, childName, role = 'parent') {
   if ((await status(page)).ready) { await account(page); await click(page, sa('families')); }
-  await click(page, sa('create')); await fillSaas(page, { name, childName }); await click(page, submit); await ready(page);
+  await click(page, sa('create')); await fillSaas(page, { name, childName }); await click(page, submit);
+  await page.waitForFunction(() => {
+    const s = window.FamilySaas && window.FamilySaas.status();
+    return s && (s.ready || s.view === 'role-select');
+  }, { timeout: 15000 });
+  if (role) { await selectRole(page, role); await ready(page); }
   return (await status(page)).familyId;
 }
 async function assertCleared(page, forbidden = []) {
@@ -367,7 +384,7 @@ async function registerAndVerify(page, email) {
   assert.equal(new URL(page.url()).hash, ''); await click(page, sa('verify')); await waitView(page, 'login');
   await login(page, email); await waitView(page, 'onboarding');
 }
-async function signInFixture(page, email) {
+async function signInFixture(page, email, role = 'parent') {
   const signup = await env.request('/api/auth/register', { method: 'POST', body: { email, password: PASSWORD } });
   assert.equal(signup.status, 202);
   const token = new URL(env.mailLink(email, 'verify')).hash.slice('#verify='.length);
@@ -377,7 +394,12 @@ async function signInFixture(page, email) {
   assert.equal(login.status, 200);
   const cookie = login.headers['set-cookie'].split(';')[0], [name, value] = cookie.split('=');
   await page.browserContext().setCookie({ name, value, domain: '127.0.0.1', path: '/', httpOnly: true, sameSite: 'Lax' });
-  return { Cookie: cookie, 'X-CSRF-Token': login.body.csrfToken };
+  const headers = { Cookie: cookie, 'X-CSRF-Token': login.body.csrfToken };
+  if (role) {
+    const switched = await env.request('/api/auth/role', { method: 'POST', headers, body: { role } });
+    assert.equal(switched.status, 200);
+  }
+  return headers;
 }
 async function fixtureFamily(headers, name, childName) {
   const family = await env.request('/api/families', { method: 'POST', headers,
@@ -474,21 +496,22 @@ async function run() {
     assert.equal((await env.database.query('SELECT count(*) AS count FROM saas_memberships WHERE family_id=$1', [familyA])).rows[0].count, 1);
     assert.equal(response.body.parent.configured, false); await shot(page, 'new-family-zero-history');
   });
-  await check('Owner sets PIN; wrong PIN cannot award points; fresh operation-bound verification commits exactly500', async () => {
+  await check('Parent awards 500 directly without PIN setup or challenge dialogs', async () => {
     await pointsHome(page);
-    await click(page, action('preferences')); await click(page, action('parent-config'));
-    await type(page, '#editor-form [name="pin"]', PIN); await type(page, '#editor-form [name="confirmPin"]', PIN); await click(page, save);
-    await page.waitForFunction(() => window.FamilyDemo.getUI().parentConfigured === true); await home(page);
+    await click(page, action('preferences'));
+    assert.equal(await page.$(action('parent-config')), null, 'PIN config entry is removed for parent role');
+    await home(page);
     await B.homeView(page, 'points'); await click(page, action('add-points'));
     await type(page, '#editor-form [name="name"]', '合成真实核验加分'); await type(page, '#editor-form [name="points"]', 500); await type(page, '#editor-form [name="reason"]', '仅隔离数据库测试');
-    await click(page, save); await B.confirmPoints(page); await page.waitForSelector('#parent-form [name="answer"]'); assert.equal((await totals(page)).earned, 0);
-    await type(page, '#parent-form [name="answer"]', '000000'); await click(page, parentSubmit);
-    await page.waitForFunction(() => { const e = document.querySelector('#parent-error'); return e && !e.hidden && e.textContent; });
-    assert.equal((await totals(page)).earned, 0);
-    await type(page, '#parent-form [name="answer"]', PIN); await click(page, parentSubmit); await B.noSheet(page); await settled(page);
+    const marker = env.calls.length;
+    await click(page, save);
+    assert.equal(await page.$('#parent-form'), null, 'Parent action submits without PIN prompt');
+    await B.noSheet(page); await settled(page);
     assert.deepEqual(await totals(page), { earned: 500, spent: 0, available: 500 });
-    assert.equal((await snapshot(page)).points.length, 1); assert.equal(env.calls.filter(row => row.action && row.action.type === 'points.add').at(-1).action.hasGrant, true);
-    await shot(page, 'pin-verified-points');
+    assert.equal((await snapshot(page)).points.length, 1);
+    assert.equal(env.calls.slice(marker).some(row => row.path === '/api/parent/challenge'), false);
+    assert.equal(env.calls.filter(row => row.action && row.action.type === 'points.add').at(-1).action.hasGrant, false);
+    await shot(page, 'parent-direct-award-points');
   });
   await check('Archived farm HTTP/SQLite data stays backward-compatible without exposing 3D UI links', async () => {
     const ledger = await totals(page);
@@ -565,12 +588,12 @@ async function run() {
     parentPage = activePage = await env.newPage(); await registerAndVerify(parentPage, parentEmail);
     parentId = (await status(parentPage)).userId;
     await parentPage.goto(inviteLink, { waitUntil: 'load' }); await waitView(parentPage, 'invite'); assert.equal(new URL(parentPage.url()).hash, '');
-    await click(parentPage, sa('accept-invite')); await ready(parentPage, familyA);
+    await click(parentPage, sa('accept-invite')); await selectRole(parentPage, 'parent'); await ready(parentPage, familyA);
     assert.equal((await snapshot(parentPage)).childName, childA); assert.equal((await totals(parentPage)).earned, 500);
     assert.equal((await snapshot(parentPage)).farm.inventory.carrot, 3);
     await parentPage.goto(inviteLink, { waitUntil: 'load' }); await waitView(parentPage, 'invite'); await click(parentPage, sa('accept-invite'));
     await parentPage.waitForFunction(() => document.querySelector('#saas-status').textContent.length > 0); assert.equal((await status(parentPage)).view, 'invite');
-    await click(parentPage, sa('dismiss-invite')); await click(parentPage, sa('select-family', familyA)); await ready(parentPage, familyA);
+    await click(parentPage, sa('dismiss-invite')); await click(parentPage, sa('select-family', familyA)); await selectRole(parentPage, 'parent'); await ready(parentPage, familyA);
     await shot(parentPage, 'invited-parent-shared-family');
   });
   await check('Owner member removal blocks retained cookies/old page; revoked email invitation cannot be accepted', async () => {
@@ -714,7 +737,7 @@ async function execute(scenario = run) {
 }
 module.exports = { B, M, ROOT, OUT, RUN, PIN, PASSWORD, NEW_PASSWORD, report, execute, initialize, check, shot, audit, configureSelection, includesPhase,
   sa, submit, save, parentSubmit, action, snapshot, status, ui, totals, waitView, ready, settled, visible, emptyPartnerHome, click, type,
-  fillSaas, home, pointsHome, seedLegacyFarm, account, switchFamily, logout, login, createFamily, registerAndVerify, signInFixture, fixtureFamily, assertEmpty, assertCleared,
+  fillSaas, home, pointsHome, seedLegacyFarm, account, switchFamily, logout, selectRole, login, createFamily, registerAndVerify, signInFixture, fixtureFamily, assertEmpty, assertCleared,
   phase(value) { phase = value; }, active(page) { activePage = page; },
   fail(error, label) { report.failed.push({ phase, check: label, message: cleanError(error.message), stack: cleanError(error.stack) }); process.exitCode = 1; }
 };

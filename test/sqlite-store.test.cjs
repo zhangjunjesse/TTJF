@@ -242,7 +242,7 @@ test('SQLite UUID comparisons, foreign keys and unique identities preserve case-
 test('SQLite migrations are queued/idempotent, preserve supplied databases and refuse unrelated schemas', async t => {
   const f = fixture(t), database = await f.open();
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows, [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }]);
   const supplied = await f.store({ database });
   await supplied.close();
   assert.equal((await database.query('SELECT 1 AS value')).rows[0].value, 1);
@@ -251,7 +251,7 @@ test('SQLite migrations are queued/idempotent, preserve supplied databases and r
   await other.exec('CREATE TABLE unrelated(value TEXT) STRICT;');
   await assert.rejects(migrate(other), /another schema/);
   assert.deepEqual((await other.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows, [{ name: 'unrelated' }]);
-  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(9)');
+  await database.query('INSERT INTO saas_schema_migrations(version) VALUES(10)');
   await assert.rejects(migrate(database), /unsupported/);
 });
 
@@ -281,7 +281,7 @@ test('SQLite version 3 upgrades to current schema without changing existing acco
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.deepEqual((await database.query('SELECT * FROM saas_users')).rows, accounts);
   assert.deepEqual((await database.query('SELECT * FROM saas_families')).rows, families);
   assert.deepEqual((await database.query('SELECT * FROM saas_parent_devices')).rows, []);
@@ -313,9 +313,10 @@ test('SQLite version 4 gains photos while retaining the existing family, session
   await assert.rejects(assertDatabaseSchema(database), /unsupported/);
   await assertDatabaseSchema(database, { allowOlder: true });
   await Promise.all([migrate(database), migrate(database)]);
-  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual((await database.query('SELECT version FROM saas_schema_migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const legacyDevice = before[tables.indexOf('saas_parent_devices')][0];
   legacyDevice.scope_version = 1;
+  before[tables.indexOf('saas_sessions')][0].device_role = null;
   for (let index = 0; index < tables.length; index++) {
     assert.deepEqual((await database.query('SELECT * FROM ' + tables[index])).rows, before[index], tables[index] + ' survives the upgrade');
   }
