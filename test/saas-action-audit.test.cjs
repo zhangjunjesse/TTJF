@@ -13,8 +13,9 @@ const OUTPUT = path.join(OUTPUT_DIRECTORY, 'v15-action-audit.json');
 const COMMAND = 'node --test --test-reporter=spec test/saas-action-audit.test.cjs';
 const EXPECTED_TYPES = [
   'farm.animalCare', 'farm.exchange', 'farm.harvest', 'farm.place', 'farm.plant', 'farm.start',
-  'parent.configure', 'parent.setup', 'pet.buy', 'pet.care', 'pet.configure', 'pet.scene',
-  'pointCategory.save', 'pointItem.delete', 'pointItem.save', 'points.add', 'points.categorize', 'profile.update', 'redemption.approve', 'redemption.cancel',
+  'pet.buy', 'pet.care', 'pet.configure', 'pet.scene',
+  'pointCategory.save', 'pointItem.delete', 'pointItem.save', 'points.add', 'points.approve', 'points.categorize',
+  'points.reject', 'points.request', 'points.requestCancel', 'profile.update', 'redemption.approve', 'redemption.cancel',
   'redemption.request', 'reward.redeem', 'reward.save', 'settings.update', 'task.ack',
   'task.delete', 'task.restore', 'task.save', 'task.snooze', 'task.toggle'
 ];
@@ -38,7 +39,7 @@ const initialSourceHashes = sourceHashes();
 const H = require('../saas/testing.cjs');
 const M = require('../model.js');
 
-test('independent SaaS audit: all 30 action types and 101 variants persist, authorize and replay correctly', async t => {
+test('independent SaaS audit: all 32 action types and all variants persist, enforce role isolation and replay correctly', async t => {
   const report = {
     schemaVersion: 1,
     startedAt: new Date().toISOString(),
@@ -64,18 +65,19 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
     report.httpAddress = { host: '127.0.0.1', port: f.server.address().port };
     report.clockStart = new Date(f.clock.value).toISOString();
     const owner = await H.family(f, await H.register(f, 'audit-full-owner@example.test'));
+    const child = { ...(await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' })), familyId: owner.familyId };
     const outsider = await H.family(f, await H.register(f, 'audit-full-other@example.test'));
     let revision = 1, counter = 0, state;
     const seen = new Set(), protectedSeen = new Set();
 
-    async function commit(label, input, protectedAction = false, check = () => {}) {
+    async function commit(label, input, protectedAction = false, check = () => {}, actor = owner) {
       // Keep authentication/session time real within the fixture, while giving
       // each scenario its own rate window. Rate-limit behavior has separate tests.
       f.clock.value += 61000;
       const action = { id: 'audit-' + (++counter), ...input };
       const beforeRevision = revision;
       const entry = { index: counter, label, type: action.type, actionId: action.id,
-        needsGrant: protectedAction, revisionBefore: beforeRevision, checks: [], result: 'running' };
+        parentOnly: protectedAction, revisionBefore: beforeRevision, checks: [], result: 'running' };
       report.variants.push(entry);
       const forged = await H.request(f.server, 'POST', '/api/action', { revision, action },
         { ...outsider, familyId: owner.familyId });
@@ -84,14 +86,13 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
       for (const field of ['state', 'parent', 'revision']) assert.equal(forged.body[field], undefined, label + ': no ' + field);
       entry.checks.push('cross-family request denied without private projection');
       if (protectedAction) {
-        const denied = await H.request(f.server, 'POST', '/api/action', { revision, action }, owner);
-        assert.equal(denied.body.code, 'PARENT_REQUIRED', label + ': missing grant');
+        const denied = await H.request(f.server, 'POST', '/api/action', { revision, action }, child);
+        assert.equal(denied.body.code, 'PARENT_ROLE_REQUIRED', label + ': child blocked');
         assert.equal(denied.status, 403);
         protectedSeen.add(action.type);
-        entry.checks.push('sensitive action denied without one-use grant');
+        entry.checks.push('parent-only action denied for child role');
       }
-      const grant = protectedAction ? await H.grant(f, owner, action, revision) : undefined;
-      const response = await H.request(f.server, 'POST', '/api/action', { revision, action, grant }, owner);
+      const response = await H.request(f.server, 'POST', '/api/action', { revision, action }, actor);
       assert.equal(response.status, 200, label + ': ' + response.body.error);
       assert.equal(response.body.revision, beforeRevision + 1, label + ': one revision');
       assert.equal(response.body.familyId, owner.familyId);
@@ -101,13 +102,13 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
       assert.equal(state.appliedActions.filter(id => id === action.id).length, 1);
       check(state, action, response.body);
       entry.checks.push('authorized command accepted with bound identity and one revision');
-      const replay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
+      const replay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, actor);
       assert.equal(replay.status, 200, label + ': replay');
       assert.deepEqual(replay.body.state, state, label + ': replay state');
       assert.equal(replay.body.revision, revision, label + ': replay revision');
       entry.checks.push('same-content replay at stale revision has no second effect');
       const altered = await H.request(f.server, 'POST', '/api/action',
-        { revision, action: { ...action, auditTamper: true } }, owner);
+        { revision, action: { ...action, auditTamper: true } }, actor);
       assert.equal(altered.status, 400);
       assert.equal(altered.body.code, 'ACTION_ID_REUSED', label + ': changed receipt payload');
       entry.checks.push('same action ID with altered content rejected');
@@ -115,19 +116,19 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
       assert.deepEqual(row.state, state, label + ': persisted state');
       assert.equal(Number(row.revision), revision, label + ': persisted revision');
       entry.checks.push('SQLite state and revision exactly match accepted response');
-      if (protectedAction) {
-        assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE family_id=$1',
-          [owner.familyId])).rows[0].n, 0, label + ': grant consumed');
-        entry.checks.push('one-use grant consumed after commit');
-      }
       seen.add(action.type);
       entry.revisionAfter = revision;
       entry.result = 'passed';
       return { action, state };
     }
 
-    await commit('Owner initially configures PIN', { type: 'parent.setup', method: 'pin', pin: H.PIN, confirmPin: H.PIN },
-      false, (_s, _a, body) => assert.equal(body.parent.method, 'pin'));
+    for (const obsolete of [
+      { id: 'audit-reject-setup', type: 'parent.setup', method: 'pin', pin: H.PIN, confirmPin: H.PIN },
+      { id: 'audit-reject-cfg', type: 'parent.configure', method: 'math' }
+    ]) {
+      const rej = await H.request(f.server, 'POST', '/api/action', { revision, action: obsolete }, owner);
+      assert.equal(rej.status, 400, obsolete.type);
+    }
     const item = (await commit('Create point template',
       { type: 'pointItem.save', item: { name: '审查阅读', points: 5, reason: '原预设', enabled: true } }, true)).state.pointItems[0];
     await commit('Disable point template', { type: 'pointItem.save', item: { id: item.id, enabled: false } },
@@ -154,11 +155,11 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
     await commit('Select unlocked old scene', { type: 'pet.scene', sceneId: 'home' }, false, s => assert.equal(s.petScene, 'home'));
     const task = (await commit('Create near-term reminder', { type: 'task.save', task: { title: '今天事项',
       date: M.dateKey(new Date(f.clock.value)), time: '23:40', type: 'task', note: '备注', remindDays: 0 } }, true)).state.tasks[0];
-    await commit('Acknowledge reminder', { type: 'task.ack', taskId: task.id }, false, s => assert.ok(s.tasks[0].ackAt));
+    await commit('Acknowledge reminder', { type: 'task.ack', taskId: task.id }, true, s => assert.ok(s.tasks[0].ackAt));
     await commit('Snooze reminder exactly ten minutes', { type: 'task.snooze', taskId: task.id, minutes: 10 },
-      false, s => assert.equal(Date.parse(s.tasks[0].snoozeUntil) - f.clock.value, 600000));
-    await commit('Complete task', { type: 'task.toggle', taskId: task.id }, false, s => assert.equal(s.tasks[0].done, true));
-    await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, false, s => assert.equal(s.tasks[0].done, false));
+      true, s => assert.equal(Date.parse(s.tasks[0].snoozeUntil) - f.clock.value, 600000));
+    await commit('Complete task', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, true));
+    await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, false));
     await commit('Soft delete task', { type: 'task.delete', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, true));
     await commit('Restore task', { type: 'task.restore', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, false));
     await commit('Edit task title and note', { type: 'task.save', task: { id: task.id, title: '已编辑', note: '编辑备注' } },
@@ -186,10 +187,18 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
     await commit('Update child name and synthetic image', { type: 'profile.update', childName: '头像审查',
       childAvatar: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY3sAAAAASUVORK5CYII=' },
       true, s => { assert.equal(s.childName, '头像审查'); assert.match(s.childAvatar, /^data:image\/png/); });
-    await commit('Change PIN verification to arithmetic', { type: 'parent.configure', method: 'math' },
-      true, (_s, _a, body) => assert.equal(body.parent.method, 'math'));
-    await commit('Change arithmetic verification back to PIN', { type: 'parent.configure', method: 'pin', pin: H.PIN, confirmPin: H.PIN },
-      true, (_s, _a, body) => assert.equal(body.parent.method, 'pin'));
+    const firstPtReq = (await commit('Child requests points (to cancel)', { type: 'points.request', name: '自觉刷牙', points: 4 },
+      false, s => assert.equal(s.pointRequests[0].status, 'pending'), child)).state.pointRequests[0];
+    await commit('Child cancels own point request', { type: 'points.requestCancel', requestId: firstPtReq.id },
+      false, s => assert.equal(s.pointRequests[0].status, 'cancelled'), child);
+    const secondPtReq = (await commit('Child submits second point request', { type: 'points.request', name: '大声朗读', points: 3 },
+      false, s => assert.equal(s.pointRequests[1].status, 'pending'), child)).state.pointRequests[1];
+    await commit('Parent rejects child point request', { type: 'points.reject', requestId: secondPtReq.id, reviewNote: '声音再大一点' },
+      true, s => assert.equal(s.pointRequests[1].status, 'rejected'));
+    const thirdPtReq = (await commit('Child submits third point request', { type: 'points.request', name: '整理桌面', points: 5 },
+      false, s => assert.equal(s.pointRequests[2].status, 'pending'), child)).state.pointRequests[2];
+    await commit('Parent approves child point request', { type: 'points.approve', requestId: thirdPtReq.id, name: '整理桌面', points: 5, reviewNote: '很整洁' },
+      true, s => { assert.equal(s.pointRequests[2].status, 'approved'); assert.equal(M.totals(s).earned, 605); });
     await commit('Start farm and receive one welcome batch', { type: 'farm.start' },
       false, s => assert.equal(s.farm.welcomeGift.harvestedAt, null));
     await commit('Harvest welcome batch', { type: 'farm.harvest', plotIds: ['p1'] }, false, s => assert.equal(s.farm.inventory.carrot, 3));
@@ -221,10 +230,10 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
         assert.deepEqual(M.totals(s), totalsBeforeDeletion);
       });
     assert.equal(state.farm.houseLevel, 3);
-    assert.deepEqual(M.totals(state), { earned: 600, spent: 16, available: 584 });
+    assert.deepEqual(M.totals(state), { earned: 605, spent: 16, available: 589 });
     assert.deepEqual([...seen].sort(), EXPECTED_TYPES);
-    assert.equal(counter, 101);
-    assert.equal(protectedSeen.size, 15);
+    assert.equal(counter, 104);
+    assert.equal(protectedSeen.size, 19);
     const receiptCount = (await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1',
       [owner.familyId])).rows[0].n;
     assert.equal(receiptCount, counter);
@@ -233,7 +242,7 @@ test('independent SaaS audit: all 30 action types and 101 variants persist, auth
     assert.deepEqual(M.totals(otherState.state), { earned: 0, spent: 0, available: 0 });
     assert.equal(otherState.state.appliedActions.length, 0);
     report.summary = { uniqueActionTypes: seen.size, committedVariants: counter,
-      protectedTypes: protectedSeen.size, protectedVariants: report.variants.filter(row => row.needsGrant).length,
+      protectedTypes: protectedSeen.size, protectedVariants: report.variants.filter(row => row.parentOnly).length,
       checks: report.variants.reduce((sum, row) => sum + row.checks.length, 0),
       receiptCount, finalRevision: revision, otherFamilyUnchanged: true,
       allThreeCrops: true, allPaidFarmCatalogItems: true, houseLevel: state.farm.houseLevel,

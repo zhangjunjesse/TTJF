@@ -13,6 +13,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
     await auth.limit(ctx, 'create-family', 30);
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const digest = S.digest(S.canonical({ name, childName }));
       const prior = (await client.query('SELECT * FROM saas_family_requests WHERE user_id=$1 AND request_id=$2', [who.user.id, body.requestId])).rows[0];
       if (prior) {
@@ -31,6 +32,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
   async function members(ctx, familyId) {
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       await store.family(client, who, familyId);
       const members = (await client.query(`SELECT m.user_id AS "userId", u.email, m.role FROM saas_memberships m
         JOIN saas_users u ON u.id=m.user_id WHERE m.family_id=$1 ORDER BY m.role,m.created_at`, [familyId])).rows;
@@ -40,6 +42,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
   async function invitations(ctx, familyId) {
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       await store.family(client, who, familyId, { owner: true });
       const rows = (await client.query('SELECT id,email,expires_at,consumed_at,revoked_at FROM saas_invitations WHERE family_id=$1 ORDER BY created_at DESC', [familyId])).rows;
       return { status: 200, body: { invitations: rows.map(row => ({ id: row.id, email: row.email,
@@ -52,6 +55,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
     const raw = S.token();
     const result = await store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       await store.family(client, who, familyId, { owner: true });
       const existing = await client.query(`SELECT 1 FROM saas_memberships m JOIN saas_users u ON u.id=m.user_id WHERE m.family_id=$1 AND u.email=$2`, [familyId, email]);
       if (existing.rowCount) { S.fail(400, 'ALREADY_MEMBER', '此邮箱已是家庭成员'); }
@@ -76,6 +80,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
   async function revoke(ctx, familyId, invitationId) {
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       await store.family(client, who, familyId, { owner: true });
       if (!S.UUID.test(invitationId)) { S.fail(404, 'INVITATION_INVALID', '未找到邀请'); }
       const result = await client.query('UPDATE saas_invitations SET revoked_at=COALESCE(revoked_at,$3) WHERE id=$1 AND family_id=$2 AND consumed_at IS NULL', [invitationId, familyId, at()]);
@@ -88,6 +93,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
     if (typeof body.token !== 'string' || !S.TOKEN.test(body.token)) { S.fail(400, 'INVITATION_INVALID', '邀请无效或已使用'); }
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       const hash = S.digest(body.token);
       const entry = (await client.query('SELECT * FROM saas_invitations WHERE token_hash=$1', [hash])).rows[0];
       if (!entry || entry.revoked_at || entry.consumed_at || +entry.expires_at <= +at() || entry.email !== who.user.email) {
@@ -105,6 +111,7 @@ function createFamilies({ store, auth, mail, now, publicOrigin }) {
   async function remove(ctx, familyId, userId) {
     return store.transaction(async client => {
       const who = await auth.identity(client, ctx, { verified: true });
+      auth.requireParentRole(who);
       await store.family(client, who, familyId, { owner: true });
       if (!S.UUID.test(userId) || userId === who.user.id) { S.fail(400, 'OWNER_PROTECTED', '不能移除家庭所有者'); }
       const result = await client.query("DELETE FROM saas_memberships WHERE family_id=$1 AND user_id=$2 AND role='parent' RETURNING user_id", [familyId, userId]);

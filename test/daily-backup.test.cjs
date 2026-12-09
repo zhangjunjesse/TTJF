@@ -16,7 +16,7 @@ test('daily backup of a live family restores the owner, ledger and award receipt
   await H.setup(f, owner);
   const action = H.credit('daily-backup-reading', 19);
   const grant = await H.grant(f, owner, action);
-  const awarded = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, owner);
+  const awarded = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(awarded.status, 200);
   const before = await H.request(f.server, 'GET', '/api/state', undefined, owner);
   assert.equal(before.status, 200);
@@ -39,9 +39,9 @@ test('daily backup of a live family restores the owner, ledger and award receipt
       assert.equal(restored.status, 200);
       assert.equal(restored.body.familyId, owner.familyId);
       assert.deepEqual(restored.body.state, before.body.state);
-      const replay = await H.request(server, 'POST', '/api/action', { revision: 3, action }, fresh);
+      const replay = await H.request(server, 'POST', '/api/action', { revision: 2, action }, fresh);
       assert.equal(replay.status, 200);
-      assert.equal(replay.body.revision, 3);
+      assert.equal(replay.body.revision, 2);
     } finally { await server.closeSaas(); }
   } finally { await database.close(); }
 });
@@ -177,9 +177,8 @@ test('daily backup completes alongside active write transactions without locking
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'concurrent-owner@example.test'));
   await H.setup(f, owner);
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/device', { enabled: true, credential: H.PIN }, owner)).status, 200);
   const initialAction = H.credit('concurrent-initial', 10);
-  const initialRes = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: initialAction }, owner);
+  const initialRes = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: initialAction }, owner);
   assert.equal(initialRes.status, 200);
 
   // 1) A write transaction holding BEGIN IMMEDIATE must not block read-only dailyBackup.
@@ -242,7 +241,7 @@ test('daily backup completes alongside active write transactions without locking
         assert.ok(state.body.revision >= initialRes.body.revision);
         assert.ok(state.body.revision <= revision);
         assert.equal(state.body.state.points[0].reason, '主动分享故事');
-        assert.equal(state.body.state.points.length, state.body.revision - 2);
+        assert.equal(state.body.state.points.length, state.body.revision - 1);
       } finally { await server.closeSaas(); }
     } finally { await recoveredDb.close(); }
   } finally {

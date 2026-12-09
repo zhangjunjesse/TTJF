@@ -4,7 +4,7 @@ const path = require('node:path');
 const S = require('./security.cjs');
 const { createDatabase } = require('./sqlite.cjs');
 
-const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql', '007-web-push.sql', '008-parent-device-scope.sql'];
+const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql', '007-web-push.sql', '008-parent-device-scope.sql', '009-device-role.sql'];
 const REQUIRED_COLUMNS = {
   saas_schema_migrations: ['version', 'applied_at'],
   saas_users: ['id', 'email', 'password_hash', 'verified_at', 'created_at'],
@@ -51,7 +51,9 @@ async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   if (requiredTables.some(([name]) => !names.has(name))) throw new Error('SQLite schema is missing or incomplete. Start the application once to initialize it, or select a complete existing SQLite database.');
   for (const [table, required] of requiredTables) {
     const columns = new Set((await database.query('PRAGMA table_info(' + table + ')')).rows.map(row => row.name));
-    const expected = table === 'saas_parent_devices' && prefix >= 8 ? [...required, 'scope_version'] : required;
+    let expected = required;
+    if (table === 'saas_parent_devices' && prefix >= 8) expected = [...expected, 'scope_version'];
+    if (table === 'saas_sessions' && prefix >= 9) expected = [...expected, 'device_role'];
     if (expected.some(column => !columns.has(column))) throw new Error('SQLite schema is missing required columns in ' + table + '. Use a complete matching backup.');
   }
   if ((await database.query('PRAGMA foreign_key_check')).rowCount) throw new Error('SQLite database contains broken foreign key relationships. Restore a consistent private backup.');
@@ -91,7 +93,7 @@ async function migrate(database) {
     }
     const names = new Set(tables.map(row => row.name));
     const version = versions.length, prefix = officialPrefix(names, version);
-    if (version >= 4 && version < 8) await assertDatabaseSchema(client, { allowOlder: true });
+    if (version >= 4 && version < MIGRATIONS.length) await assertDatabaseSchema(client, { allowOlder: true });
     if (prefix < version) {
       if (prefix === 3 && version === 5) await client.exec(migrationSql('legacy-garden/006-partner-seed-policies.sql'));
       // Only version markers are replaced. Keep garden saves, policies and the

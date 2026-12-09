@@ -718,22 +718,21 @@ test('app.js card controls, draft presentation and confirm apply stay consistent
   for (const id of ['app','toast','main','sheet-title','parent-error','form-error']) elements.set(id,makeEl(id));
   const docListeners={}, doc={hidden:false,body:makeEl('body'),documentElement:{style:{setProperty(){}},classList:{toggle(){}}},activeElement:null,
     addEventListener(name,fn){(docListeners[name]||(docListeners[name]=[])).push(fn);},getElementById:id=>elements.get(id)||null,querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>makeEl()};
-  const challenges=[];
+  const submittedActions=[];
   const win={__TTJF_SAAS__:true,FamilyModel:M,FamilyHomePoints:Home,innerWidth:390,innerHeight:844,
     performance:{now:()=>0},localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
     location:{protocol:'https:',hash:'',pathname:'/',search:''},history:{replaceState(){}},
     addEventListener(){},requestAnimationFrame(){},matchMedia:()=>({matches:false}),getComputedStyle:()=>({getPropertyValue:()=>''}),
-    FamilySaas:{ready:()=>true,owns:()=>true,isOwner:()=>true,capture:()=>({}),current:()=>true,track:()=>()=>{},
+    FamilySaas:{ready:()=>true,owns:()=>true,isOwner:()=>true,deviceRole:()=>'parent',capture:()=>({}),current:()=>true,track:()=>()=>{},
       request(method,url,body,cb){
-        if (url==='/api/parent/device') return cb(200,{enabled:false});
-        if (url==='/api/parent/challenge') { challenges.push(body); return cb(200,{challengeId:'c1',method:'pin',expiresAt:new Date(now.getTime()+60000).toISOString()}); }
+        if (url==='/api/action') submittedActions.push(body);
       },
       start(opts){enter=opts.enter;}},
     FamilyAssistantPanel:{init(cfg){chatConfig=cfg;},isOpen:()=>false,open(){}}};
   const ctx={window:win,document:doc,location:win.location,localStorage:win.localStorage,Date,console,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}};
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8'),ctx);
-  enter({state:structuredClone(state),revision:1,familyDay:'2026-11-22',serverNow:now.toISOString(),parent:{configured:true,method:'pin'}});
+  enter({state:structuredClone(state),revision:1,familyDay:'2026-11-22',serverNow:now.toISOString(),deviceRole:'parent',parent:{configured:false,method:null}});
 
   const copy=value=>JSON.parse(JSON.stringify(value));
   const activeCard=T.executeTool('draft_award',{itemId:'story-active'},state,now);
@@ -766,8 +765,8 @@ test('app.js card controls, draft presentation and confirm apply stay consistent
   const blankSuggestion={kind:'action',suggestedCategoryName:'   ',action:{type:'points.add',payload:{name:'读书',points:3,categoryId:''}}};
   assert.deepEqual(copy(chatConfig.cardControls(blankSuggestion)),{category:true,confirm:'按未分类加 3 分'});
   assert.equal(chatConfig.applyResult(blankSuggestion,{draft,index:0,mode:'confirm'}),true);
-  assert.equal(challenges.length,1);
-  assert.equal(challenges[0].action.categoryId,'');
-  assert.equal(challenges[0].action.newCategoryName,undefined);
+  assert.equal(submittedActions.length,1);
+  assert.equal(submittedActions[0].action.categoryId,'');
+  assert.equal(submittedActions[0].action.newCategoryName,undefined);
   assert.equal(elements.get('form-error').textContent,'');
 });

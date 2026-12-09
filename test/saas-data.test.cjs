@@ -196,8 +196,7 @@ test('family backup restores the photos on each award and excludes unfinished up
   await setup(f, first);
   const photoId = attached.body.photoId;
   const action = { id: 'book-photo', type: 'points.add', name: '完成作业', points: 5, photoIds: [photoId] };
-  const approval = await grant(f, first, action);
-  const award = await request(f.server, 'POST', '/api/action', { revision: 2, action, grant: approval }, first);
+  const award = await request(f.server, 'POST', '/api/action', { revision: 1, action }, first);
   assert.equal(award.status, 200);
   const output = path.join(temporary(t), 'family-with-photo.json');
   await backupFamily(f.server.store, { familyId: first.familyId, ownerEmail: user.email, output });
@@ -209,7 +208,7 @@ test('family backup restores the photos on each award and excludes unfinished up
   const restored = await request(f.server, 'POST', '/api/award-photos/read', { photoId }, second);
   assert.equal(restored.status, 200);
   assert.equal(restored.body.dataUrl, dataUrl);
-  const replay = await request(f.server, 'POST', '/api/action', { revision: 2, action }, second);
+  const replay = await request(f.server, 'POST', '/api/action', { revision: 1, action }, second);
   assert.equal(replay.status, 200);
   assert.equal(replay.body.state.points.length, 1);
 });

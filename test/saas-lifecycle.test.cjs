@@ -71,8 +71,7 @@ test('v14 family deletion requires exact name/password and cascades only the con
   await H.setup(f, a); await H.setup(f, b);
   const action = H.credit('same-ledger-action');
   for (const user of [a, b]) {
-    const grant = await H.grant(f, user, action);
-    assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, user)).status, 200);
+    assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, user)).status, 200);
   }
   const beforeB = (await H.request(f.server, 'GET', '/api/state', undefined, b)).body;
   await f.database.query('INSERT INTO saas_family_imports(family_id,source_sha256,source_revision,imported_at) VALUES($1,$2,1,$3)', [a.familyId, 'a'.repeat(64), new Date(f.clock.value)]);
@@ -86,7 +85,7 @@ test('v14 family deletion requires exact name/password and cascades only the con
   for (const table of ['saas_memberships', 'saas_family_requests', 'saas_invitations', 'saas_family_imports', 'saas_action_receipts', 'saas_parent_challenges', 'saas_parent_grants', 'saas_assistant_leases']) {
     assert.equal((await f.database.query('SELECT count(*) n FROM ' + table + ' WHERE family_id=$1', [a.familyId])).rows[0].n, 0, table);
   }
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action }, a)).body.code, 'FAMILY_FORBIDDEN');
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, a)).body.code, 'FAMILY_FORBIDDEN');
   assert.equal((await H.request(f.server, 'DELETE', route(a), { name: '保留家庭', currentPassword: H.PASSWORD }, a)).body.code, 'FAMILY_FORBIDDEN');
   const afterB = (await H.request(f.server, 'GET', '/api/state', undefined, b)).body;
   assert.deepEqual(afterB.state, beforeB.state); assert.equal(M.totals(afterB.state).earned, 5);
@@ -205,7 +204,7 @@ test('v14 mutually invited former owners can concurrently delete accounts throug
 test('v14 synthetic deletion failures roll back whole family cascades and account invitation revocation', async t => {
   const f = await H.fixture(t);
   const owner = await H.family(f, await H.register(f, 'rollback-delete-owner@example.test'));
-  await H.setup(f, owner);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action: H.credit('before-delete-rollback') }, owner)).status, 200);
   const before = (await f.database.query('SELECT * FROM saas_families')).rows;
   await f.database.exec(`CREATE TRIGGER fail_delete_v14 BEFORE DELETE ON saas_action_receipts
     BEGIN SELECT RAISE(ABORT, 'synthetic deletion failure'); END`);

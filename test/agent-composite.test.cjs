@@ -107,12 +107,6 @@ async function verifyConfirmations(t,scenario) {
     const action = {id:item.actionId,type:item.type,...draft.result.steps[index].action.payload};
     const body = {revision:draft.sourceRevision,action,assistantDraft:{generation:draft.generation,turnId:draft.turnId}};
     assert.equal(body.revision,before.revision+index);
-    if (index===1) {
-      const pending = await ledger();
-      assert.equal((await post('action',body)).status,403);
-      assert.deepEqual(await ledger(),pending);
-      body.grant = await H.grant(f,user,action,body.revision);
-    }
     const saved = await ok('action',body);
     const after = await ledger();
     assert.deepEqual((await ok('action',body)).state,saved.state);

@@ -37,10 +37,9 @@ test('a protected reschedule delivers once at the new time and a protected cance
   const f = await fixture(t);
   await H.setup(f, f.owner);
   await f.addDevice('calendar');
-  let revision = 2;
+  let revision = 1;
   async function change(action) {
-    const grant = await H.grant(f, f.owner, action, revision);
-    const response = await H.request(f.server, 'POST', '/api/action', { action, revision, grant }, f.owner);
+    const response = await H.request(f.server, 'POST', '/api/action', { action, revision }, f.owner);
     assert.equal(response.status, 200, response.body.code);
     revision = response.body.revision;
   }

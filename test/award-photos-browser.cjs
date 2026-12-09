@@ -74,18 +74,11 @@ async function storedPhotos(pending, committed = []) {
   } while (Date.now() < until);
   assert.deepEqual(actual, expected, 'SQLite contains exactly the selected and committed photos');
 }
-async function fixtureAction(input, protectedAction = true) {
+async function fixtureAction(input) {
   const response = await env.api(page, '/api/state');
   assert.equal(response.status, 200);
   const action = { ...input, id: 'award-photo-fixture-' + (++sequence) };
-  let grant;
-  if (protectedAction) {
-    const challenge = await env.api(page, '/api/parent/challenge', 'POST', { revision: response.body.revision, action });
-    assert.equal(challenge.status, 200, JSON.stringify(challenge.body));
-    const verified = await env.api(page, '/api/parent/verify', 'POST', { challengeId: challenge.body.challengeId, answer: PIN });
-    assert.equal(verified.status, 200, JSON.stringify(verified.body)); grant = verified.body.grant;
-  }
-  const result = await env.api(page, '/api/action', 'POST', { revision: response.body.revision, action, grant });
+  const result = await env.api(page, '/api/action', 'POST', { revision: response.body.revision, action });
   assert.equal(result.status, 200, JSON.stringify(result.body));
 }
 async function reload() {
@@ -124,7 +117,6 @@ async function setup() {
   });
   await Q.registerAndVerify(page, 'award-photo-' + CASE + '-' + Q.RUN + '@example.test');
   familyId = await Q.createFamily(page, '合成照片家庭-' + CASE, CHILD);
-  await fixtureAction({ type: 'parent.setup', method: 'pin', pin: PIN, confirmPin: PIN }, false);
   await fixtureAction({ type: 'pointItem.save', item: { id: 'photo-common', name: COMMON, points: 5, reason: '', enabled: true } });
   await reload();
   const images = await page.evaluate(() => {
@@ -254,19 +246,14 @@ async function viewer(selector, multiple = false) {
   await Q.shot(page, 'photo-viewer-' + CASE + '-' + (++viewerSequence));
   await click(page, VIEWER + ' [data-photo-close]'); await page.waitForSelector(VIEWER, { hidden: true });
 }
-async function commit(before, ids, { trusted = false, submit = Q.save, changedLedger = false } = {}) {
+async function commit(before, ids, { submit = Q.save, changedLedger = false } = {}) {
   await thumbnails(PREVIEW, ids.length);
   assert.deepEqual(await sql(), before, 'selecting photos never commits a score');
   const marker = env.calls.length;
   await click(page, submit);
-  if (changedLedger && !(await ui(page)).auth) {
+  if (changedLedger && (await ui(page)).form) {
     assert.match(await page.$eval('#form-error', node => node.textContent), /记录已更新 · 待确认/);
     assert.deepEqual(await sql(), before); await click(page, submit);
-  }
-  if (!trusted) {
-    await page.waitForSelector('#parent-form [name="answer"]', { visible: true });
-    assert.deepEqual(await sql(), before, 'requesting a PIN leaves the ledger unchanged');
-    await B.fill(page, '#parent-form [name="answer"]', PIN); await click(page, Q.parentSubmit);
   }
   await page.waitForFunction(() => { const current = window.FamilyDemo.getUI(); return !current.auth && !current.pending && !current.form; });
   const after = await sql(), row = after.state.points.at(-1);
@@ -275,8 +262,8 @@ async function commit(before, ids, { trusted = false, submit = Q.save, changedLe
   assert.equal(new Set(row.photoIds || []).size, ids.length);
   assert.doesNotMatch(JSON.stringify(after.state), /data:image\/(?:jpeg|png);base64,/, 'the shared ledger stores references rather than image bytes');
   const writes = env.calls.slice(marker).filter(call => call.path === '/api/action' && call.action?.type === 'points.add');
-  assert.equal(writes.length, 1); assert.equal(writes[0].action.hasGrant, !trusted);
-  if (trusted) assert.equal(env.calls.slice(marker).some(call => call.path === '/api/parent/challenge'), false);
+  assert.equal(writes.length, 1); assert.equal(writes[0].action.hasGrant, false);
+  assert.equal(env.calls.slice(marker).some(call => call.path === '/api/parent/challenge'), false);
   assert.deepEqual(await snapshot(page), after.state); return row;
 }
 async function history(count, name = CUSTOM) {
@@ -1036,17 +1023,14 @@ async function controls() {
 async function detail() {
   const legacyName = '合成旧记录：独立整理书包';
   const originalNow = env.now();
-  const trusted = await env.api(page, '/api/parent/device', 'POST', { enabled: true, credential: PIN });
-  assert.equal(trusted.status, 200);
   await env.setClock(originalNow - 86400000);
   for (let index = 0; index < 5; index++) {
     progress('Creating real photo-less history fixture ' + (index + 1));
-    await fixtureAction({ type: 'points.add', name: '合成往日练习 ' + (index + 1), points: 1, reason: '用于检查完整记录列表滚动返回，保留原来记录的原因和分数' }, false);
+    await fixtureAction({ type: 'points.add', name: '合成往日练习 ' + (index + 1), points: 1, reason: '用于检查完整记录列表滚动返回，保留原来记录的原因和分数' });
   }
-  await fixtureAction({ type: 'points.add', name: legacyName, points: 3, reason: '按课表整理并核对书本，无照片的旧记录' }, false);
+  await fixtureAction({ type: 'points.add', name: legacyName, points: 3, reason: '按课表整理并核对书本，无照片的旧记录' });
   const oldRecords = (await sql()).state.points, legacy = oldRecords.at(-1), oldest = oldRecords[0];
   assert.equal(Object.hasOwn(legacy, 'photoIds'), false, 'the old fixture uses the existing photo-less persisted shape');
-  const untrusted = await env.api(page, '/api/parent/device', 'POST', { enabled: false }); assert.equal(untrusted.status, 200);
   await env.setClock(originalNow); await reload();
   const beforeAward = await sql(); await openCustom();
   const first = await pick('album', files.png, 1), second = await pick('camera', files.jpeg, 2), third = await pick('album', files.third, 3);

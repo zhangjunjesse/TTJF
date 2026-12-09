@@ -53,13 +53,8 @@ function command(draft, index = 0) {
   return { revision: draft.sourceRevision, action: { id: item.actionId, type: item.type, ...result.action.payload },
     assistantDraft: { generation: draft.generation, turnId: draft.turnId } };
 }
-async function grant(f, user, body) {
-  const challenge = await H.request(f.server, 'POST', '/api/parent/challenge', body, user);
-  assert.equal(challenge.status, 200, JSON.stringify(challenge.body));
-  const numbers = challenge.body.question && challenge.body.question.match(/\d+/g);
-  const verified = await H.request(f.server, 'POST', '/api/parent/verify', { challengeId: challenge.body.challengeId,
-    answer: numbers ? String(+numbers[0] + +numbers[1]) : H.PIN }, user);
-  assert.equal(verified.status, 200); return verified.body.grant;
+async function grant() {
+  return undefined;
 }
 
 test('disabled and failed models cannot create local drafts or answer from the ledger', async t => {
@@ -113,10 +108,20 @@ test('the model alone chooses the tool and its arguments while the family still 
   assert.equal(query.messages.at(-1).result.data.available,0);
   const proposal = (await turn(f,owner,generation,'阅读加5分')).body.draft;
   assert.equal(proposal.result.source,'model');
+  assert.deepEqual(await ledger(),before);
   const body = command(proposal);
   assert.deepEqual([body.action.name,body.action.points,body.action.categoryId],['整理书包',3,'habits']);
-  assert.equal((await H.request(f.server,'POST','/api/action',body,owner)).status,403);
+  await H.request(f.server,'POST','/api/auth/role',{role:'child'},owner);
+  const denied = await H.request(f.server,'POST','/api/action',body,owner);
+  assert.equal(denied.status,403);
+  assert.equal(denied.body.code,'PARENT_ROLE_REQUIRED');
+  assert.equal((await ledger()).revision,before.revision);
+  assert.deepEqual((await ledger()).state,before.state);
+  await H.request(f.server,'POST','/api/auth/role',{role:'parent',password:H.PASSWORD},owner);
   assert.deepEqual(await ledger(),before);
+  const confirmed = await H.request(f.server,'POST','/api/action',body,owner);
+  assert.equal(confirmed.status,200);
+  assert.equal(confirmed.body.state.points[0].name,'整理书包');
 });
 
 test('family chat uses the saved template choice and reads behavior and category totals from its ledger', async t => {
@@ -322,7 +327,7 @@ test('assistant edited award receipt reflects the actual ledger, rolls back with
   await f.database.exec("CREATE TRIGGER reject_edited_chat BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'injected chat failure'); END");
   assert.equal((await H.request(f.server, 'POST', '/api/action', authorized, owner)).status, 503);
   const rolledBack = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
-  assert.equal(rolledBack.revision, 2); assert.equal(rolledBack.state.points.length, 0); assert.equal(rolledBack.state.pointItems.length, 0);
+  assert.equal(rolledBack.revision, 1); assert.equal(rolledBack.state.points.length, 0); assert.equal(rolledBack.state.pointItems.length, 0);
   assert.equal((await read(f, owner)).body.draft.result.action.payload.points, 5);
   await f.database.exec('DROP TRIGGER reject_edited_chat');
   const applied = await H.request(f.server, 'POST', '/api/action', authorized, owner);
@@ -362,23 +367,21 @@ test('an assistant award and its named category share authorization, rollback, r
   const initial = (await H.request(f.server,'GET','/api/state',undefined,user)).body;
   const create = command((await turn(f,user,generation,'独立分类')).body.draft);
   const rename = {...create, action:{...create.action, category:{id:'habits',name:'共同生活'}}};
-  assert.equal((await request('/api/parent/challenge', rename)).status, 400);
-  const separate = await request('/api/action', {...create,grant:await grant(f,user,create)});
+  assert.equal((await request('/api/action', rename)).status, 400);
+  const separate = await request('/api/action', create);
   assert.equal(separate.status, 200);
   assert.equal(separate.body.state.points.length, 0);
   assert.equal((await read(f,user)).body.messages.at(-1).result.action.payload.category.name, '共同生活');
   const draft = command((await turn(f,user,generation,'餐后收拾加5分')).body.draft);
   const body = {...draft, action:{...draft.action,name:'餐后收拾',newCategoryName:'饮食习惯'}};
-  const approval = await grant(f,user,body);
-  assert.equal((await request('/api/action', {...body, grant:approval, action:{...body.action,newCategoryName:'其他'}})).status, 403);
   await f.database.exec("CREATE TRIGGER reject_chat_category BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'category rollback'); END");
-  assert.equal((await request('/api/action', {...body,grant:approval})).status, 503);
+  assert.equal((await request('/api/action', body)).status, 503);
   const beforeRetry = (await H.request(f.server,'GET','/api/state',undefined,user)).body;
   assert.equal(beforeRetry.revision, separate.body.revision);
   assert.deepEqual(beforeRetry.state.pointCategories, separate.body.state.pointCategories);
   assert.deepEqual(beforeRetry.state.points, []);
   await f.database.exec('DROP TRIGGER reject_chat_category');
-  const saved = await request('/api/action', {...body,grant:approval});
+  const saved = await request('/api/action', body);
   assert.equal(saved.status, 200);
   const state = saved.body.state, category = state.pointCategories.find(row => row.name === '饮食习惯');
   assert.equal(state.points.length, 1);
@@ -393,10 +396,8 @@ test('申请 refreshes a pending redemption against the current ledger after ano
   const f = await H.fixture(t, { assistantService: scriptedModel(t, newGift('书',2,2), newGift('书',2,2)) });
   const owner = await H.family(f, await H.register(f, 'refresh-redemption@example.test'));
   await H.setup(f, owner);
-  const enabled = await H.request(f.server, 'POST', '/api/parent/device', {enabled:true,scopeVersion:2,credential:H.PIN}, owner);
-  assert.equal(enabled.status, 200);
   const fund = (revision, id) => H.request(f.server, 'POST', '/api/action', {revision,action:H.credit(id, 3)}, owner);
-  const start = await fund(2, 'fund-books');
+  const start = await fund(1, 'fund-books');
   assert.equal(start.status, 200);
   const { generation } = (await read(f, owner)).body;
   const first = (await turn(f, owner, generation, '新增并兑换书两本减2分')).body.draft;
@@ -417,14 +418,12 @@ test('assistant direct redemption creates a gift and spends its batch total in o
   const owner = await H.family(f, await H.register(f, 'chat-two-books@example.test'));
   await H.setup(f, owner, 'math');
   const credit = H.credit('starting-points', 2);
-  const funded = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: credit, grant: await H.grant(f, owner, credit) }, owner);
+  const funded = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: credit }, owner);
   assert.equal(funded.status, 200);
   const initial = (await read(f, owner)).body;
   const proposed = await turn(f, owner, initial.generation, '兑换书两本，减2分');
   const body = command(proposed.body.draft);
-  const denied = await H.request(f.server, 'POST', '/api/action', body, owner);
-  assert.equal(denied.status, 403);
-  const authorized = { ...body, grant: await grant(f, owner, body) };
+  const authorized = body;
   await f.database.exec("CREATE TRIGGER reject_book_receipt BEFORE UPDATE OF result ON saas_assistant_turns BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END");
   assert.equal((await H.request(f.server, 'POST', '/api/action', authorized, owner)).status, 503);
   const rolledBack = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
@@ -476,10 +475,8 @@ test('a gift price reply completes the original redemption and confirmation can 
   assert.equal(body.action.rewardName, '书');
   assert.equal(body.action.quantity ?? 1, 1);
   assert.equal(body.action.expectedPoints, 1);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', body, owner)).status, 403);
-  assert.deepEqual(await ledger(), funded.body);
 
-  const applied = await H.request(f.server, 'POST', '/api/action', { ...body, grant: await grant(f, owner, body) }, owner);
+  const applied = await H.request(f.server, 'POST', '/api/action', body, owner);
   assert.equal(applied.status, 200, JSON.stringify(applied.body));
   assert.equal(applied.body.revision, funded.body.revision + 1);
   const { rewards, redemptions } = applied.body.state;
@@ -504,8 +501,6 @@ test('seven consecutive gift instructions keep the same family, active cards and
   const f=await H.fixture(t,{assistantService});
   const owner=await H.family(f,await H.register(f,'gift-conversation@example.test'));
   const setup=await H.setup(f,owner);
-  const device=await H.request(f.server,'POST','/api/parent/device',{enabled:true,scopeVersion:2,credential:H.PIN},owner);
-  assert.equal(device.status,200);
   const credit=await H.request(f.server,'POST','/api/action',{revision:setup.body.revision,action:H.credit('initial-gift-credit',30)},owner);
   assert.equal(credit.status,200);
   const {generation}=(await read(f,owner)).body;
@@ -551,7 +546,7 @@ test('assistant committed receipt snapshots every supported action from the subm
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });
   const owner = await H.family(f, await H.register(f, 'chat-receipt-types@example.test'));
   await H.setup(f, owner, 'math');
-  let revision = 2, state;
+  let revision = 1, state;
   const pick = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]));
   async function direct(action, protectedAction = true) {
     const body = { revision, action: { id: crypto.randomUUID(), ...action } };
@@ -732,93 +727,22 @@ test('assistant partial receipts retain authoritative step indexes after a new d
   assert.deepEqual((await read(f, loggedIn, second)).body, replaced.body);
 });
 
-const resumeRef = (draft, index = 0) => {
-  const entry = draft.actions.find(item => item.index === index);
-  return { generation: draft.generation, turnId: draft.turnId, actionId: entry.actionId, type: entry.type };
-};
-const setupBody = (draft, index = 0) => ({ revision: draft.sourceRevision,
-  action: { id: crypto.randomUUID(), type: 'parent.setup', method: 'pin', pin: H.PIN, confirmPin: H.PIN },
-  assistantResume: resumeRef(draft, index) });
-
-test('assistant first parent setup resumes only its bound draft atomically and returns the same proof for the exact setup replay', async t => {
-  const f = await H.fixture(t, { assistantService: adapter(async () => ({ kind: 'steps', steps: [award(5), award(2)] })) });
-  const owner = await H.family(f, await H.register(f, 'chat-resume-owner@example.test'));
-  const parent = await H.invite(f, owner, await H.register(f, 'chat-resume-parent@example.test'));
-  const other = await H.family(f, owner, '另一家庭');
-  const initial = (await read(f, owner)).body, parentChat = (await read(f, parent)).body, otherChat = (await read(f, other)).body;
-  const proposed = await turn(f, owner, initial.generation, '首次加分'), draft = proposed.body.draft, body = setupBody(draft);
-  await turn(f, parent, parentChat.generation, '另一个家长草稿');
-  await turn(f, other, otherChat.generation, '另一个家庭草稿');
-  assert.equal((await H.request(f.server, 'POST', '/api/action', body, parent)).status, 403);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', body, other)).status, 409);
-  for (const ref of [{ ...body.assistantResume, actionId: crypto.randomUUID() }, { ...body.assistantResume, type: 'reward.save' },
-    { ...body.assistantResume, turnId: crypto.randomUUID() }, { ...body.assistantResume, generation: S.token() }]) {
-    const rejected = await H.request(f.server, 'POST', '/api/action', { ...body, assistantResume: ref }, owner);
-    assert.equal(rejected.status, 409); assert.equal(rejected.body.code, 'ASSISTANT_DRAFT_STALE');
-    assert.equal(rejected.body.parent.configured, false);
-  }
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { ...body,
-    assistantResume: { ...body.assistantResume, pin: H.PIN } }, owner)).status, 400);
-  await f.database.exec("CREATE TRIGGER reject_setup_resume BEFORE UPDATE OF draft ON saas_assistant_chats BEGIN SELECT RAISE(ABORT,'injected resume failure'); END");
-  assert.equal((await H.request(f.server, 'POST', '/api/action', body, owner)).status, 503);
-  const rolledBack = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
-  assert.equal(rolledBack.revision, 1); assert.equal(rolledBack.parent.configured, false);
-  assert.equal(rolledBack.state.appliedActions.includes(body.action.id), false);
-  assert.equal((await read(f, owner)).body.draft.sourceRevision, 1);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1 AND action_id=$2', [owner.familyId, body.action.id])).rows[0].n, 0);
-  await f.database.exec('DROP TRIGGER reject_setup_resume');
-  const applied = await H.request(f.server, 'POST', '/api/action', body, owner);
-  assert.equal(applied.status, 200, JSON.stringify(applied.body)); assert.equal(applied.body.revision, 2);
-  assert.deepEqual(applied.body.assistantResume, { ...body.assistantResume, sourceRevision: 2, familyDay: draft.familyDay });
-  const resumed = (await read(f, owner)).body;
-  assert.equal(resumed.draft.sourceRevision, 2); assert.equal(resumed.draft.stale, undefined);
-  assert.deepEqual(resumed.draft.result, draft.result); assert.deepEqual(resumed.draft.actions, draft.actions);
-  assert.equal((await read(f, parent)).body.draft.sourceRevision, 1); assert.equal((await read(f, parent)).body.draft.stale, true);
-  assert.equal((await read(f, other)).body.draft.sourceRevision, 1); assert.equal((await read(f, other)).body.draft.stale, undefined);
-  const replay = await H.request(f.server, 'POST', '/api/action', body, owner);
-  assert.equal(replay.status, 200); assert.deepEqual(replay.body.assistantResume, applied.body.assistantResume);
-  assert.equal(replay.body.revision, 2); assert.deepEqual((await read(f, owner)).body, resumed);
-  const switched = await H.request(f.server, 'POST', '/api/action', { ...body, assistantResume: resumeRef(resumed.draft, 1) }, owner);
-  assert.equal(switched.status, 409); assert.equal(switched.body.code, 'ASSISTANT_DRAFT_STALE');
-  const changed = await H.request(f.server, 'POST', '/api/action', { ...body,
-    action: { ...body.action, pin: '135790', confirmPin: '135790' } }, owner);
-  assert.equal(changed.status, 400); assert.equal(changed.body.code, 'ACTION_ID_REUSED');
-  const saved = (await f.database.query('SELECT draft,context_result FROM saas_assistant_chats WHERE family_id=$1 AND user_id=$2', [owner.familyId, owner.userId])).rows[0];
-  assert.equal(JSON.stringify(saved).includes(H.PIN), false); assert.equal(JSON.stringify(saved).includes('confirmPin'), false);
-  const commandBody = command(resumed.draft); commandBody.action.points = 7;
-  const committed = await H.request(f.server, 'POST', '/api/action', { ...commandBody, grant: await grant(f, owner, commandBody) }, owner);
-  assert.equal(committed.status, 200); assert.equal(M.totals(committed.body.state).earned, 7);
-  const staleReplay = await H.request(f.server, 'POST', '/api/action', body, owner);
-  assert.equal(staleReplay.status, 409); assert.equal(staleReplay.body.parent.configured, true);
-  assert.equal(staleReplay.body.revision, 3);
-});
-
-test('assistant first parent setup never rebases a cleared, replaced, expired or business-stale draft, or an unbound setup receipt', async t => {
-  for (const scenario of ['clear', 'replace', 'day', 'state', 'unbound']) await t.test(scenario, async t => {
-    const f = await H.fixture(t, { assistantService: adapter(async () => award(5)) });
-    const owner = await H.family(f, await H.register(f, 'chat-resume-' + scenario + '@example.test'));
-    const initial = (await read(f, owner)).body, proposed = await turn(f, owner, initial.generation, '保留草稿'), body = setupBody(proposed.body.draft);
-    if (scenario === 'clear') await clear(f, owner, initial.generation);
-    if (scenario === 'replace') await turn(f, owner, initial.generation, '替换草稿');
-    if (scenario === 'day') f.clock.value += 86400000;
-    if (scenario === 'state') {
-      const changed = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: { id: crypto.randomUUID(), type: 'farm.start' } }, owner);
-      assert.equal(changed.status, 200); body.revision = changed.body.revision;
-    }
-    if (scenario === 'unbound') {
-      const { assistantResume: _ignored, ...manualSetup } = body;
-      const setup = await H.request(f.server, 'POST', '/api/action', manualSetup, owner);
-      assert.equal(setup.status, 200); assert.equal(setup.body.assistantResume, undefined);
-      const next = await turn(f, owner, initial.generation, '设置后新草稿');
-      body.assistantResume = resumeRef(next.body.draft);
-    }
-    const before = (await read(f, owner)).body, current = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
-    const denied = await H.request(f.server, 'POST', '/api/action', body, owner);
-    assert.equal(denied.status, 409); assert.equal(denied.body.code, 'ASSISTANT_DRAFT_STALE');
-    assert.equal(denied.body.parent.configured, scenario === 'unbound');
-    assert.deepEqual((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body, current);
-    assert.deepEqual((await read(f, owner)).body, before);
-  });
+test('assistant turns and drafts require parent role and enforce strict scope, day and clear boundaries', async t => {
+  const f = await H.fixture(t, { assistantService: adapter(async () => award(5)) });
+  const owner = await H.family(f, await H.register(f, 'chat-role-scope@example.test'));
+  const parent = await H.invite(f, owner, await H.register(f, 'chat-role-parent@example.test'));
+  const childSession = { ...await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' }), familyId: owner.familyId };
+  const initial = (await read(f, owner)).body;
+  assert.equal((await read(f, childSession)).body.code, 'PARENT_ROLE_REQUIRED');
+  assert.equal((await turn(f, childSession, initial.generation, '给我加5分')).body.code, 'PARENT_ROLE_REQUIRED');
+  const proposed = await turn(f, owner, initial.generation, '阅读加5分');
+  assert.equal(proposed.status, 200);
+  const body = command(proposed.body.draft);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', body, childSession)).body.code, 'PARENT_ROLE_REQUIRED');
+  assert.equal((await H.request(f.server, 'POST', '/api/action', body, parent)).body.code, 'ASSISTANT_DRAFT_STALE');
+  const committed = await H.request(f.server, 'POST', '/api/action', body, owner);
+  assert.equal(committed.status, 200);
+  assert.equal(M.totals(committed.body.state).earned, 5);
 });
 
 test('assistant legacy receipt projection recovers immutable awards in history, current draft and context without rewriting SQLite', async t => {
@@ -860,7 +784,7 @@ test('assistant legacy receipt projection recovers immutable awards in history, 
 });
 
 test('assistant legacy direct-redemption receipt uses the immutable redeemed target and note after reward edits', async t => {
-  let proposal, revision = 2;
+  let proposal, revision = 1;
   const f = await H.fixture(t, { assistantService: adapter(async () => proposal) });
   const owner = await H.family(f, await H.register(f, 'chat-legacy-redemption@example.test')); await H.setup(f, owner, 'math');
   async function direct(action) {
@@ -979,7 +903,9 @@ test('assistant chat discards stale state or family-day model output and allows 
   const owner = await H.family(f, await H.register(f, 'chat-state@example.test'));
   const initial = (await read(f, owner)).body, id = crypto.randomUUID();
   const pending = turn(f, owner, initial.generation, '阅读加分', id); await entered.promise;
-  await H.setup(f, owner, 'math'); f.clock.value += 86400000; release.resolve();
+  const changed = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: { id: 'mid-' + crypto.randomUUID(), type: 'pointItem.save', item: { name: '跳绳', points: 2 } } }, owner);
+  assert.equal(changed.status, 200);
+  f.clock.value += 86400000; release.resolve();
   const stale = await pending; assert.equal(stale.status, 409); assert.equal(stale.body.code, 'ASSISTANT_STATE_CHANGED');
   assert.equal(stale.body.messages.length, 1); assert.equal(stale.body.messages[0].failed, true);
   assert.equal(stale.body.retryTurn.turnId, id); assert.equal(stale.body.draft, undefined);
@@ -999,18 +925,18 @@ test('assistant draft confirmation binds current scope, action ID/type, revision
   await H.setup(f, owner, 'math');
   const initial = (await read(f, owner)).body;
   const first = await turn(f, owner, initial.generation, '阅读加5分'), body = command(first.body.draft);
-  const wrongScope = await H.request(f.server, 'POST', '/api/parent/challenge', body, parent);
+  const wrongScope = await H.request(f.server, 'POST', '/api/action', body, parent);
   assert.equal(wrongScope.status, 409); assert.equal(wrongScope.body.code, 'ASSISTANT_DRAFT_STALE');
   for (const action of [{ ...body.action, id: crypto.randomUUID() }, { ...body.action, type: 'pointItem.delete' }]) {
-    const wrong = await H.request(f.server, 'POST', '/api/parent/challenge', { ...body, action }, owner);
+    const wrong = await H.request(f.server, 'POST', '/api/action', { ...body, action }, owner);
     assert.equal(wrong.status, 409); assert.equal(wrong.body.code, 'ASSISTANT_DRAFT_STALE');
   }
-  const authorized = { ...body, grant: await grant(f, owner, body) };
+  const authorized = body;
   await f.database.exec("CREATE TRIGGER reject_chat_receipt BEFORE INSERT ON saas_action_receipts BEGIN SELECT RAISE(ABORT,'injected chat failure'); END");
   const failed = await H.request(f.server, 'POST', '/api/action', authorized, owner);
   assert.equal(failed.status, 503);
   assert.equal((await read(f, owner)).body.draft.actions[0].status, 'pending');
-  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 2);
+  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 1);
   await f.database.exec('DROP TRIGGER reject_chat_receipt');
   const applied = await H.request(f.server, 'POST', '/api/action', authorized, owner);
   assert.equal(applied.status, 200, JSON.stringify(applied.body)); assert.equal(M.totals(applied.body.state).earned, 5);
@@ -1023,12 +949,12 @@ test('assistant draft confirmation binds current scope, action ID/type, revision
   assert.equal(calls.at(-1).options.draftStatus.actions[0].status, 'committed');
   const second = await turn(f, owner, initial.generation, '再加5分'), replaced = command(second.body.draft);
   const third = await turn(f, owner, initial.generation, '重新核对5分');
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/challenge', replaced, owner)).status, 409);
-  const current = command(third.body.draft), currentGrant = await grant(f, owner, current);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', replaced, owner)).status, 409);
+  const current = command(third.body.draft);
   const cleared = await clear(f, owner, initial.generation); assert.equal(cleared.status, 200);
-  const afterClear = await H.request(f.server, 'POST', '/api/action', { ...current, grant: currentGrant }, owner);
+  const afterClear = await H.request(f.server, 'POST', '/api/action', current, owner);
   assert.equal(afterClear.status, 409); assert.equal(afterClear.body.code, 'ASSISTANT_DRAFT_STALE');
-  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 3);
+  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 2);
 });
 
 test('assistant multi-step drafts retain only remaining steps after each committed receipt and expire on date/state changes', async t => {
@@ -1038,16 +964,16 @@ test('assistant multi-step drafts retain only remaining steps after each committ
   const proposed = await turn(f, owner, initial.generation, '分两次加分');
   assert.deepEqual(proposed.body.draft.actions.map(item => item.index), [0, 2]);
   const first = command(proposed.body.draft, 0);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { ...first, grant: await grant(f, owner, first) }, owner)).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', first, owner)).status, 200);
   const partial = (await read(f, owner)).body;
-  assert.equal(partial.draft.sourceRevision, 3); assert.deepEqual(partial.draft.actions.map(item => item.status), ['committed', 'pending']);
-  const last = command(partial.draft, 2), lastGrant = await grant(f, owner, last);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { ...last, grant: lastGrant }, owner)).status, 200);
+  assert.equal(partial.draft.sourceRevision, 2); assert.deepEqual(partial.draft.actions.map(item => item.status), ['committed', 'pending']);
+  const last = command(partial.draft, 2);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', last, owner)).status, 200);
   const done = (await read(f, owner)).body; assert.equal(done.draft, undefined); assert.equal(done.messages.at(-1).committed, true);
   const proposedAgain = await turn(f, owner, initial.generation, '再核对'), old = command(proposedAgain.body.draft);
   f.clock.value += 86400000;
   assert.equal((await read(f, owner)).body.draft.stale, true);
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/challenge', old, owner)).status, 409);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', old, owner)).status, 409);
   const refreshed = await turn(f, owner, initial.generation, '按最新记录重新核对');
   assert.equal(refreshed.body.draft.stale, undefined); assert.equal(refreshed.body.draft.familyDay, '2026-11-17');
 });
@@ -1147,7 +1073,7 @@ test('assistant deferred reward qualification is recomputed with the committed l
   }] })) });
   const owner = await H.family(f, await H.register(f, 'chat-followup@example.test')); await H.setup(f, owner, 'math');
   const reward = { id: 'chat-create-five-reward', type: 'reward.save', reward: { id: 'gift-five', name: '五分礼品', points: 5, category: 'daily', icon: 'pencil', enabled: true } };
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action: reward, grant: await H.grant(f, owner, reward, 2) }, owner)).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action: reward }, owner)).status, 200);
   const initial = (await read(f, owner)).body;
   const proposed = await turn(f, owner, initial.generation, '阅读加5分，加完看看够不够换五分礼品');
   assert.equal(proposed.status, 200); assert.equal(proposed.body.draft.result.steps[1].deferred, true);
@@ -1192,10 +1118,10 @@ test('assistant clarification and read-only steps preserve the current draft and
   assert.equal(cancelled.body.messages.at(-1).result.steps[0].cancelDraft, true);
   const cleared = (await f.database.query('SELECT context_result FROM saas_assistant_chats WHERE family_id=$1 AND user_id=$2', [owner.familyId, owner.userId])).rows[0];
   assert.equal(cleared.context_result, null);
-  const stale = await H.request(f.server, 'POST', '/api/parent/challenge', command(original), owner);
+  const stale = await H.request(f.server, 'POST', '/api/action', command(original), owner);
   assert.equal(stale.status, 409); assert.equal(stale.body.code, 'ASSISTANT_DRAFT_STALE');
   const unchanged = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
-  assert.equal(unchanged.revision, 2); assert.equal(M.totals(unchanged.state).earned, 0);
+  assert.equal(unchanged.revision, 1); assert.equal(M.totals(unchanged.state).earned, 0);
   assert.equal(cancelled.body.messages.length, 10, 'cancellation preserves all conversation originals');
 });
 
@@ -1315,7 +1241,6 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
     const f = await H.fixture(t,{assistantService:scriptedModel(t,...redemptionReplies(scenario))});
     const owner = await H.family(f,await H.register(f,scenario+'@example.test'));
     let revision = (await H.setup(f,owner)).body.revision;
-    assert.equal((await H.request(f.server,'POST','/api/parent/device',{enabled:true,scopeVersion:2,credential:H.PIN},owner)).status,200);
     async function apply(action, body = {revision,action}) {
       const res = await H.request(f.server,'POST','/api/action',body,owner);
       assert.equal(res.status,200,JSON.stringify(res.body));
@@ -1566,8 +1491,7 @@ test('calendar chat binds a parent-edited schedule to the committed task and edi
   const state=async()=>(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state;
   assert.equal((await state()).tasks.length,0);
   body.action.task.title='幼儿园家长会'; // The parent refined the title while reviewing the form.
-  const save=async body=>H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner);
-  assert.equal((await H.request(f.server,'POST','/api/action',body,owner)).status,403);
+  const save=async body=>H.request(f.server,'POST','/api/action',body,owner);
   assert.equal((await save(body)).status,200);
   const created=(await state()).tasks[0];
   assert.equal(created.time,'15:00');
@@ -1578,7 +1502,7 @@ test('calendar chat binds a parent-edited schedule to the committed task and edi
   assert.equal(update.action.task.id,created.id); assert.equal(update.action.task.title,created.title);
   assert.equal(update.action.task.time,'16:00'); assert.equal(update.action.task.date,'2026-11-27');
   const changedTarget={...update,action:{...update.action,task:{...update.action.task,id:'another-task'}}};
-  assert.equal((await H.request(f.server,'POST','/api/parent/challenge',changedTarget,owner)).status,409);
+  assert.equal((await H.request(f.server,'POST','/api/action',changedTarget,owner)).status,409);
   assert.equal((await state()).tasks[0].time,'15:00');
   assert.equal((await save(update)).status,200);
   const replay=await H.request(f.server,'POST','/api/action',update,owner); assert.equal(replay.status,200);

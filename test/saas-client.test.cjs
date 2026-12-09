@@ -96,8 +96,8 @@ function harness(options = {}) {
   function click(action, id, business) { const el = element(); el.tagName = 'BUTTON'; el.attributes[business ? 'data-action' : 'data-saas'] = action; if (id) el.attributes['data-id'] = id; emit(documentEvents, 'click', { target: el, preventDefault() {} }); }
   function submit(kind, values) { const el = element('saas-form'); el.attributes['data-saas-form'] = kind; el.elements = Object.entries(values).map(([name, value]) => ({ name, value })); el.checkValidity = () => true; emit(documentEvents, 'submit', { target: el, preventDefault() {} }); }
   function pending(url, method) { return xhrs.filter(x => x.url === url && (!method || x.method === method)).at(-1); }
-  function session(verified = true, list = FAMILIES, userId = USER.id, token = 'csrf-' + userId) { pending('/api/session').respond(200, { authenticated: true, user: { ...USER, id: userId, verified }, families: list, csrfToken: token }); }
-  function family(id = 'family-a') { click('select-family', id); const parent = options.parentConfigured === false ? { configured: false, method: null } : { configured: true, method: 'pin' }; const x = pending('/api/state'); x.respond(200, { ...snapshot(id), parent }); const meta = pending('/api/meta'); if (meta && !meta.aborted) meta.respond(200, { familyId: id, userId: USER.id, revision: 1, parent }); }
+  function session(verified = true, list = FAMILIES, userId = USER.id, token = 'csrf-' + userId, deviceRole = options.deviceRole !== undefined ? options.deviceRole : 'parent') { pending('/api/session').respond(200, { authenticated: true, user: { ...USER, id: userId, verified }, families: list, csrfToken: token, deviceRole }); }
+  function family(id = 'family-a') { click('select-family', id); const parent = { configured: false, method: null }; const x = pending('/api/state'); x.respond(200, { ...snapshot(id), parent, deviceRole: options.deviceRole !== undefined ? options.deviceRole : 'parent' }); const meta = pending('/api/meta'); if (meta && !meta.aborted) meta.respond(200, { familyId: id, userId: USER.id, revision: 1, parent, deviceRole: options.deviceRole !== undefined ? options.deviceRole : 'parent' }); }
   function login() { session(); family(); }
   return { window, document, elements, element, stored, channels, advance: ms => { elapsed += ms; }, xhrs, calls, intervals, timeouts, readers, images, revoked, wake, audio, click, submit, pending, session, family, login,
     api: window.__v13, emitDocument: (name, event) => emit(documentEvents, name, event), emitWindow: (name, event) => emit(windowEvents, name, event),
@@ -117,82 +117,46 @@ test('v13 auth-first bootstrap never reads origin business caches or creates a s
   }
 });
 
-test('first PIN only continues its assistant award with the matching server resume proof', () => {
-  for (const proofCase of ['valid', 'missing', 'other-action', 'other-turn', 'other-day', 'other-revision']) {
-    const h = harness({ parentConfigured: false }); h.login();
-    h.api.open('points', { name: '阅读', points: 5, reason: '' });
-    const ref = { generation: 'first-pin-generation', turnId: 'first-pin-turn', actionId: 'first-pin-award', type: 'points.add' };
-    h.api.get().ui.form.assistantDraft = { ...ref, sourceRevision: 1, familyDay: '2026-11-16' };
-    h.api.action({ type: 'points.add', name: '阅读', points: 5, reason: '' }, '已保存');
-    h.api.parent({});
-    assert.equal(h.ui().authPhase, 'setup');
-    h.api.parent({ elements: { setupPin: { value: '246810' }, setupConfirm: { value: '246810' } } });
-    const setting = h.pending('/api/action');
-    assert.deepEqual(copy(setting.body.assistantResume), ref);
-    const configured = snapshot('family-a', 2); configured.state.appliedActions.push(setting.body.action.id);
-    const proof = { ...ref, sourceRevision: 2, familyDay: '2026-11-16' };
-    if (proofCase === 'other-action') proof.actionId = 'another-award';
-    if (proofCase === 'other-turn') proof.turnId = 'another-turn';
-    if (proofCase === 'other-day') proof.familyDay = '2026-11-17';
-    if (proofCase === 'other-revision') proof.sourceRevision = 3;
-    setting.respond(200, { ...configured, ...(proofCase === 'missing' ? {} : { assistantResume: proof }) });
-    assert.deepEqual(h.state().points, configured.state.points, 'setup does not add an award to the seeded fixture');
-    const challenge = h.pending('/api/parent/challenge');
-    if (proofCase !== 'valid') {
-      assert.equal(challenge, undefined, proofCase + ': no authorization with an unverified resume');
-      assert.equal(h.ui().auth, false); assert.equal(h.ui().form, 'points');
-      assert.equal(h.api.get().ui.form.assistantDraft.sourceRevision, 1);
-      continue;
-    }
-    assert.equal(challenge.body.revision, 2); assert.equal(challenge.body.action.id, ref.actionId);
-    assert.deepEqual(copy(challenge.body.assistantDraft), { generation: ref.generation, turnId: ref.turnId });
-    challenge.respond(200, { familyId: 'family-a', userId: USER.id, challengeId: 'first-pin-challenge', method: 'pin', expiresAt: new Date(+NOW + 120000).toISOString() });
-    const verify = h.pending('/api/parent/verify'); assert.equal(verify.body.answer, '246810');
-    verify.respond(200, { familyId: 'family-a', userId: USER.id, grant: 'first-pin-grant' });
-    const award = h.pending('/api/action');
-    assert.equal(award.body.action.type, 'points.add'); assert.equal(award.body.action.id, ref.actionId);
-    assert.equal(award.body.revision, 2); assert.equal(award.body.grant, 'first-pin-grant');
-  }
+test('role selection is required before loading family state and enforces role switching controls', () => {
+  const h = harness({ deviceRole: null });
+  h.session();
+  h.click('select-family', 'family-a');
+  assert.equal(h.window.FamilySaas.status().view, 'role-select');
+  assert.equal(h.pending('/api/state'), undefined);
+  h.click('select-role', 'child');
+  const setChild = h.pending('/api/auth/role');
+  assert.equal(setChild.body.role, 'child');
+  assert.equal(setChild.headers['X-CSRF-Token'], 'csrf-user-one');
+  setChild.respond(200, { authenticated: true, user: { ...USER, verified: true }, families: FAMILIES, csrfToken: 'csrf-user-one', deviceRole: 'child' });
+  h.pending('/api/state').respond(200, { ...snapshot('family-a'), deviceRole: 'child' });
+  assert.equal(h.ui().role, 'child');
+  assert.equal(h.window.FamilySaas.openSettings(), undefined);
+  assert.equal(h.window.FamilySaas.status().view, 'business');
+  h.click('child-point-request', null, true);
+  assert.equal(h.ui().form, 'pointRequest');
+  h.click('switch-to-parent', null, true);
+  h.api.action({ type: 'points.add', name: '未授权', points: 5, reason: '' }, 'ignored');
+  assert.equal(h.xhrs.filter(x => x.url === '/api/action').length, 0);
 });
 
-test('device bypass retry from a reopened editor retains its assistant action and falls back to PIN after revocation', () => {
+test('parent executes assistant and ledger actions directly without PIN or challenge', () => {
   const h = harness(); h.login();
-  const scope = { familyId: 'family-a', userId: USER.id };
-  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true, scopeVersion: 2 });
-  h.api.open('points', { name: '重试阅读', points: 7, reason: '' });
-  const binding = { generation: 'device-retry-generation', turnId: 'device-retry-turn', actionId: 'device-retry-award',
+  const before = M.totals(h.state());
+  h.api.open('points', { name: '直接记分', points: 7, reason: '' });
+  const binding = { generation: 'zero-pin-gen', turnId: 'zero-pin-turn', actionId: 'zero-pin-award',
     type: 'points.add', sourceRevision: 1, familyDay: '2026-11-16' };
   h.api.get().ui.form.assistantDraft = binding;
-  const action = { type: 'points.add', name: '重试阅读', points: 7, reason: '' };
-  h.api.action({ ...action }, '已保存'); h.api.parent({});
-  const lost = h.pending('/api/action'), original = copy(lost.body), before = M.totals(h.state());
-  assert.equal(original.grant, undefined);
-  lost.respond(0, {});
-  assert.equal(h.ui().authPhase, 'retry');
-  h.click('parent-cancel', null, true);
-  assert.equal(h.ui().form, 'points'); assert.equal(h.ui().auth, false);
-  h.pending('/api/state').respond(200, snapshot('family-a'));
+  const action = { type: 'points.add', name: '直接记分', points: 7, reason: '' };
   h.api.action({ ...action }, '已保存');
-  assert.equal(h.ui().pending, true); assert.equal(h.ui().auth, true);
-  const retried = h.pending('/api/action'); assert.deepEqual(copy(retried.body), original);
-  retried.respond(403, { ...scope, code: 'PARENT_REQUIRED' });
-  assert.equal(h.ui().pending, false); assert.equal(h.ui().authPhase, 'loading');
-  assert.deepEqual(M.totals(h.state()), before);
-  assert.equal(h.xhrs.filter(x => x.url === '/api/action').length, 2);
-  const challenge = h.pending('/api/parent/challenge');
-  assert.deepEqual(copy(challenge.body.action), original.action);
-  assert.deepEqual(copy(challenge.body.assistantDraft), original.assistantDraft);
-  assert.equal(challenge.body.revision, original.revision);
-  challenge.respond(200, { ...scope, challengeId: 'device-retry-challenge', method: 'pin', expiresAt: new Date(+NOW + 120000).toISOString() });
-  h.api.parent({ elements: { answer: { value: '246810' } } });
-  h.pending('/api/parent/verify').respond(200, { ...scope, grant: 'device-retry-grant' });
-  const authorized = h.pending('/api/action');
-  assert.deepEqual(copy(authorized.body.action), original.action);
-  assert.deepEqual(copy(authorized.body.assistantDraft), original.assistantDraft);
-  assert.equal(authorized.body.grant, 'device-retry-grant');
+  assert.equal(h.ui().authPhase, 'confirm');
+  h.api.parent({});
+  assert.equal(h.xhrs.some(x => x.url.indexOf('/api/parent/') === 0), false);
+  const sent = h.pending('/api/action');
+  assert.equal(sent.body.action.type, 'points.add');
+  assert.equal(sent.body.grant, undefined);
   const committed = snapshot('family-a', 2);
-  committed.state = M.apply(h.state(), authorized.body.action, NOW, 'Asia/Shanghai');
-  authorized.respond(200, committed);
+  committed.state = M.apply(h.state(), sent.body.action, NOW, 'Asia/Shanghai');
+  sent.respond(200, committed);
   assert.equal(h.ui().pending, false); assert.equal(h.ui().auth, false);
   assert.equal(h.state().points.filter(row => row.id === 'points-' + binding.actionId).length, 1);
   assert.equal(M.totals(h.state()).earned, before.earned + 7);
@@ -231,7 +195,7 @@ test('v13 empty-account create retries use one requestId and never initialize lo
 test('v13 every business request has scope headers and all late success, conflict, 401 and timeout effects are ignored', () => {
   for (const code of [200, 409, 401, 0]) {
     const h = harness(); h.login(); let effects = 0;
-    const urls = ['/api/state', '/api/meta', '/api/parent/challenge', '/api/parent/verify', '/api/action', '/api/assistant'];
+    const urls = ['/api/state', '/api/meta', '/api/action', '/api/assistant', '/api/assistant/chat/read', '/api/award-photos'];
     const held = urls.map(url => { h.api.request(url === '/api/state' || url === '/api/meta' ? 'GET' : 'POST', url, url === '/api/state' || url === '/api/meta' ? null : { action: { id: 'same-id', type: 'parent.setup' } }, () => { effects++; }); return h.pending(url); });
     held.forEach(x => { assert.equal(x.headers['X-Family-ID'], 'family-a'); if (x.method === 'POST') assert.equal(x.headers['X-CSRF-Token'], 'csrf-user-one'); });
     h.window.FamilySaas.openSettings(); assert.equal(h.state(), null); h.family('family-b');
@@ -333,8 +297,6 @@ function selectPointCategory(h, formId, value) {
 
 test('a later family refresh confirms an award sent before two visibility changes without submitting it again', () => {
   const h = harness(); h.login();
-  const scope = { familyId: 'family-a', userId: USER.id };
-  h.pending('/api/parent/device', 'GET').respond(200, { ...scope, enabled: true, scopeVersion: 2 });
   const award = { type: 'points.add', name: '独立订正两道题', points: 7, reason: '' };
   const before = snapshot('family-a', 2);
   before.state = M.apply(before.state, { ...award, id: 'similar-earlier-award' }, NOW, 'Asia/Shanghai');
@@ -424,7 +386,6 @@ test('editing template scores preserves missing, uncategorized and archived choi
 
 test('a new category can match earlier unidentified awards and templates when the parent leaves matching automatic', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   const before = snapshot('family-a');
   h.api.open('points', { name: '观星', points: 3, saveAsTemplate: true });
   const award = h.api.get().ui.form;
@@ -456,7 +417,6 @@ test('a new category can match earlier unidentified awards and templates when th
 
 test('a delayed automatic award receipt preserves a later explicit unclassified draft', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   const before = snapshot('family-a');
   h.api.open('points', { name: '观星', points: 3 });
   const editor = h.api.get().ui.form;
@@ -476,7 +436,6 @@ test('a delayed automatic award receipt preserves a later explicit unclassified 
 test('a late award receipt keeps the original classification and the newly edited category draft', () => {
   const h = harness(); h.login();
   const before = snapshot('family-a');
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   function review() {
     const f = h.api.get().ui.form;
     h.api.action(h.api.makeAction(f, f.data));
@@ -504,7 +463,6 @@ test('a late award receipt keeps the original classification and the newly edite
 
 test('returning the next day shows the committed award with its original date and time', () => {
   const h = harness(); h.login();
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
   h.api.open('points', { name: '课后阅读', points: 3, recordDate: '2026-11-16', recordTime: '15:30' });
   const form = h.api.get().ui.form;
   h.api.action(h.api.makeAction(form, form.data), '已保存'); h.api.parent({});
@@ -520,9 +478,6 @@ test('returning the next day shows the committed award with its original date an
 
 test('a late original receipt shows the recorded time even after the parent has corrected it for today', () => {
   const h = harness(); h.login();
-  function trustDevice() {
-    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
-  }
   function confirmForm() {
     const form = h.api.get().ui.form;
     h.api.action(h.api.makeAction(form, form.data));
@@ -533,16 +488,15 @@ test('a late original receipt shows the recorded time even after the parent has 
   function resumeWith(value) {
     hide(h); show(h); h.session(); h.pending('/api/state').respond(200, value);
   }
-  trustDevice();
   h.api.open('points', { name: '订正作业', points: 3, recordDate: '2026-11-16', recordTime: '15:30' });
   const first = confirmForm();
   const nextDay = { ...snapshot('family-a'), familyDay: '2026-11-17', serverNow: '2026-11-16T16:02:00Z' };
-  resumeWith(nextDay); trustDevice();
+  resumeWith(nextDay);
   const preview = h.api.get().ui.form;
   preview.data.recordTime = '00:00'; preview.data.recordTimeEdited = true;
   h.api.action(h.api.makeAction(preview, preview.data));
   assert.equal(h.ui().authPhase, 'confirm');
-  resumeWith(nextDay); trustDevice();
+  resumeWith(nextDay);
   const editor = h.api.get().ui.form;
   editor.data.recordTime = '00:01'; editor.data.recordTimeEdited = true;
   const corrected = confirmForm();
@@ -560,7 +514,6 @@ test('a second interrupted award gets its own receipt after the first draft was 
   const h = harness(); h.login();
   const before = snapshot('family-a');
   function sendAward(name, points) {
-    h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: true, scopeVersion: 2 });
     h.api.open('points', { name, points });
     const form = h.api.get().ui.form;
     h.api.action(h.api.makeAction(form, form.data)); h.api.parent({});
@@ -585,8 +538,7 @@ test('v14 same-session recovery restores ordinary drafts only after fresh state 
   assert.equal(h.ui().authPhase, 'confirm');
   assert.equal(h.xhrs.some(x => x.url === '/api/parent/challenge'), false);
   h.api.parent({});
-  h.pending('/api/parent/device', 'GET').respond(200, { familyId: 'family-a', userId: USER.id, enabled: false });
-  const auth = h.api.get().ui.auth, challenge = h.pending('/api/parent/challenge'); assert.ok(auth);
+  const auth = h.api.get().ui.auth, actionReq = h.pending('/api/action'); assert.ok(auth);
   auth.autoPin = '123456'; auth.tx.grant = 'old-grant';
   const writesBefore = h.xhrs.filter(x => x.method !== 'GET').length;
   hide(h); assert.equal(h.state(), null); assert.equal(h.ui().auth, false); assert.equal(auth.autoPin, null); assert.equal(auth.tx.grant, null);
@@ -596,7 +548,7 @@ test('v14 same-session recovery restores ordinary drafts only after fresh state 
   const restored = h.api.get().ui.form; assert.equal(restored.data.name, '待核对的草稿'); assert.equal(restored.data.reason, '普通原因'); assert.equal(restored.openedRevision, 1);
   assert.doesNotMatch(JSON.stringify(h.api.get().drafts) + JSON.stringify(restored), /123456|654321|secret-grant|secret-password/);
   assert.equal(h.state().childName, '服务器新昵称'); assert.equal(h.ui().revision, 7); assert.equal(h.ui().auth, false); assert.equal(h.api.get().retry, null);
-  challenge.respond(200, { ...snapshot('family-a'), challengeId: 'stale-challenge', method: 'pin' });
+  actionReq.respond(200, snapshot('family-a', 8));
   assert.equal(h.xhrs.filter(x => x.method !== 'GET').length, writesBefore);
   h.api.action({ type: 'points.add', name: '待核对的草稿', points: 5, reason: '普通原因' }, '已保存');
   assert.equal(h.ui().auth, false); assert.equal(h.xhrs.filter(x => x.method !== 'GET').length, writesBefore); assert.equal(restored.openedRevision, 7);
@@ -612,10 +564,10 @@ test('v14 focus alone leaves input DOM intact and a same-scope cross-tab notific
 });
 
 test('v14 a changed session, user, family membership, or role discards the sealed draft', () => {
-  for (const change of ['session', 'user', 'membership', 'role', 'logout']) {
+  for (const change of ['session', 'user', 'membership', 'role', 'device-role', 'logout']) {
     const h = harness(); h.login(); h.api.open('profile', { childName: '仅甲会话草稿', childAvatar: '' }); hide(h); show(h);
     if (change === 'logout') h.pending('/api/session').respond(200, { authenticated: false });
-    else h.session(true, change === 'membership' ? [FAMILIES[1]] : change === 'role' ? [{ ...FAMILIES[0], role: 'parent' }, FAMILIES[1]] : FAMILIES, change === 'user' ? 'user-two' : USER.id, change === 'session' ? 'new-session-token' : change === 'user' ? 'csrf-user-two' : 'csrf-user-one');
+    else h.session(true, change === 'membership' ? [FAMILIES[1]] : change === 'role' ? [{ ...FAMILIES[0], role: 'parent' }, FAMILIES[1]] : FAMILIES, change === 'user' ? 'user-two' : USER.id, change === 'session' ? 'new-session-token' : change === 'user' ? 'csrf-user-two' : 'csrf-user-one', change === 'device-role' ? 'child' : 'parent');
     assert.equal(h.api.get().ui.form, null); assert.deepEqual(Object.keys(h.api.get().drafts), []);
     if (h.window.FamilySaas.status().view === 'loading-family') {
       const id = h.window.FamilySaas.status().familyId; h.pending('/api/state').respond(200, { ...snapshot(id), userId: h.window.FamilySaas.status().userId });

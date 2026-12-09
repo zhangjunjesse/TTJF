@@ -151,11 +151,10 @@ async function launcherFlow(page, env, device, open) {
   Q.report.assistantLauncher = {case:device,boundary:'Real SaaS and isolated SQLite in desktop Chromium. Reduced motion and forced colors are emulated; a physical tablet, Safari and OS keyboard are not verified.'};
   launcherProgress('fixture-ready');
   const before = await Q.snapshot(page), marker = env.calls.length;
-  await Q.check(device + ': centered assistant and both navigation tabs remain reachable in points, companion and reminders', async () => {
+  await Q.check(device + ': centered assistant and both navigation tabs remain reachable in points and reminders', async () => {
     await B.homeView(page, 'points'); await launcherLayout(page, 'points-home');
     await Q.shot(page, device + '-points-entry');
-    await B.homeView(page, 'companion'); await Q.emptyPartnerHome(page); await launcherLayout(page, 'companion-home');
-    await Q.shot(page, device + '-companion-entry');
+    assert.equal(await page.$('.home-mode-switch button'), null, 'SaaS mode hides the companion tab switch');
     await page.focus(action('nav', 'reminders')); await page.keyboard.press('Enter');
     await page.waitForFunction(() => FamilyDemo.getUI().view === 'reminders');
     await launcherLayout(page, 'reminders');
@@ -896,35 +895,24 @@ async function run() {
   const family = await Q.createFamily(page, '助手体验测试家庭', '小禾');
   if (coldCloud) { Q.phase(device); await cloudVoice.verifyColdHome(page, env, provider); return; }
   const initial = await env.api(page, '/api/state');
-  const setup = device.startsWith('first-pin') ? null : await env.api(page, '/api/action', 'POST', {
-    revision:initial.body.revision, action:{id:'assistant-test-pin',type:'parent.setup',method:'pin',pin:Q.PIN,confirmPin:Q.PIN}
-  });
-  if (setup) assert.equal(setup.status, 200);
+  let revision = initial.body.revision;
   if (redemptionCase) {
-    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2,credential:Q.PIN});
-    assert.equal(enabled.status, 200);
     const points = device === 'redeem-football' ? 20 : 5;
-    const credit = await env.api(page, '/api/action', 'POST', {revision:setup.body.revision,action:{id:'book-credit',type:'points.add',name:'阅读',points}});
+    const credit = await env.api(page, '/api/action', 'POST', {revision,action:{id:'book-credit',type:'points.add',name:'阅读',points}});
     assert.equal(credit.status, 200);
+    revision = credit.body.revision;
     if (device === 'redeem-football' || device === 'request-two-books') {
-      const book = await env.api(page, '/api/action', 'POST', {revision:credit.body.revision,
+      const book = await env.api(page, '/api/action', 'POST', {revision,
         action:{id:'existing-book',type:'reward.save',reward:{name:'书',points:device === 'request-two-books' ? 2 : 8}}});
       assert.equal(book.status, 200);
-    }
-    if (device === 'request-two-books') {
-      const disabled = await env.api(page,'/api/parent/device','POST',{enabled:false});
-      assert.equal(disabled.status,200);
+      revision = book.body.revision;
     }
   }
   if (device === 'template') {
     const rule = {id:'assistant-test-template',type:'pointItem.save',item:{id:'reading-rule',name:'独立阅读',points:8,reason:'上次的情况',enabled:true,categoryId:'exercise'}};
-    const revision = setup.body.revision;
-    const challenge = await env.api(page, '/api/parent/challenge', 'POST', {revision, action:rule});
-    assert.equal(challenge.status, 200);
-    const verified = await env.api(page, '/api/parent/verify', 'POST', {challengeId:challenge.body.challengeId,answer:Q.PIN});
-    assert.equal(verified.status, 200);
-    const saved = await env.api(page, '/api/action', 'POST', {revision,action:rule,grant:verified.body.grant});
+    const saved = await env.api(page, '/api/action', 'POST', {revision,action:rule});
     assert.equal(saved.status, 200);
+    revision = saved.body.revision;
   }
   if (device === 'voice-award' || device === 'entry-gestures') await page.evaluateOnNewDocument(() => {
     window.SpeechRecognition = class {

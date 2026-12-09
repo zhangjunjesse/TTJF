@@ -42,8 +42,7 @@ test('discard validates the whole list and releases only the authenticated uploa
   const committed = await upload(f, owner), own = await upload(f, owner);
   const memberPhoto = await upload(f, member), otherPhoto = await upload(f, other);
   const action = { ...H.credit('release-committed'), photoIds: [committed] };
-  const grant = await H.grant(f, owner, action);
-  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, owner)).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner)).status, 200);
   const before = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body;
   for (const [actor, options, status] of [[null, {}, 401], [owner, { noCsrf: true }, 403], [owner, { noOrigin: true }, 403],
     [owner, { origin: 'https://elsewhere.test' }, 403], [outsider, {}, 403], [{ ...owner, familyId: undefined }, {}, 400]]) {
@@ -237,11 +236,11 @@ test('discard arriving before a delayed upload or late retry prevents cancelled 
   assert.equal(expired.deleted.awardPhotoDiscards, 1); assert.equal((await markers(f)).length, 0);
 });
 
-test('discard and photo awards roll back together on SQL failure and preserve explicit grants on trusted devices', async t => {
+test('discard and photo awards roll back together on SQL failure and keep role isolation', async t => {
   const f = await H.fixture(t, { maintenanceIntervalMs: 0 });
   const owner = await H.family(f, await H.register(f, 'release-atomic-owner@example.test'));
   const member = await H.invite(f, owner, await H.register(f, 'release-atomic-member@example.test'));
-  await H.setup(f, owner); await enable(f, owner);
+  const child = { ...(await H.login(f, owner.email, H.PASSWORD, f.server, { role: 'child' })), familyId: owner.familyId };
   const first = await upload(f, owner), second = await upload(f, owner), memberPhoto = await upload(f, member);
   await f.database.exec(`CREATE TRIGGER fail_photo_release BEFORE DELETE ON saas_award_photos
     WHEN OLD.id='${second}' BEGIN SELECT RAISE(ABORT,'injected discard failure'); END`);
@@ -249,39 +248,32 @@ test('discard and photo awards roll back together on SQL failure and preserve ex
   assert.equal(failure.status, 503); assert.equal((await pending(f, owner)).length, 3); assert.equal((await markers(f)).length, 0);
   await f.database.exec('DROP TRIGGER fail_photo_release');
   const action = { ...H.credit('release-device-award'), photoIds: [first, second] };
-  const grant = await H.grant(f, owner, action);
-  const wrongGrant = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: { ...action, photoIds: [first] }, grant }, owner);
-  assert.equal(wrongGrant.status, 403); assert.equal(wrongGrant.body.code, 'GRANT_INVALID');
-  const foreign = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: { ...H.credit('release-foreign'), photoIds: [memberPhoto] } }, owner);
+  const foreign = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: { ...H.credit('release-foreign'), photoIds: [memberPhoto] } }, owner);
   assert.equal(foreign.status, 400); assert.equal(foreign.body.code, 'PHOTO_UNAVAILABLE');
   await f.database.exec(`CREATE TRIGGER fail_device_photo_commit BEFORE UPDATE OF action_id ON saas_award_photos
     WHEN NEW.id='${second}' BEGIN SELECT RAISE(ABORT,'injected photo commit failure'); END`);
-  const failedAward = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, owner);
+  const failedAward = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(failedAward.status, 503);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_award_photos WHERE action_id IS NOT NULL')).rows[0].n, 0);
   assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE action_id=$1', [action.id])).rows[0].n, 0);
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE token_hash=$1', [S.digest(grant)])).rows[0].n, 1);
-  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 2);
+  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 1);
   await f.database.exec('DROP TRIGGER fail_device_photo_commit');
-  const saved = await H.request(f.server, 'POST', '/api/action', { revision: 2, action, grant }, owner);
+  const saved = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(saved.status, 200); assert.deepEqual(saved.body.state.points[0].photoIds, [first, second]);
   assert.equal((await discard(f, owner, [first, second])).status, 200);
   assert.equal((await markers(f)).length, 0, 'committed photos never get cancellation markers');
   const replay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
   assert.equal(replay.status, 200); assert.equal(replay.body.state.points.length, 1);
   assert.equal((await stage(f, owner, first)).body.code, 'PHOTO_ID_REUSED');
-  const withoutGrant = { ...H.credit('release-device-no-grant'), photoIds: [await upload(f, owner)] };
-  const direct = await H.request(f.server, 'POST', '/api/action', { revision: 3, action: withoutGrant }, owner);
+  const directAction = { ...H.credit('release-device-no-grant'), photoIds: [await upload(f, owner)] };
+  const direct = await H.request(f.server, 'POST', '/api/action', { revision: 2, action: directAction }, owner);
   assert.equal(direct.status, 200); assert.equal(direct.body.state.points.length, 2);
-  assert.equal((await H.request(f.server, 'POST', '/api/parent/device', { enabled: false }, owner)).status, 200);
-  const blocked = { ...H.credit('release-device-revoked'), photoIds: [await upload(f, owner)] };
-  const denied = await H.request(f.server, 'POST', '/api/action', { revision: 4, action: blocked }, owner);
-  assert.equal(denied.body.code, 'PARENT_REQUIRED');
-  const staleGrant = await H.grant(f, owner, blocked, 4);
-  assert.equal((await discard(f, owner, blocked.photoIds)).status, 200, 'discard needs membership and CSRF rather than a parent grant');
-  const removedBeforeAward = await H.request(f.server, 'POST', '/api/action', { revision: 4, action: blocked, grant: staleGrant }, owner);
+  const blocked = { ...H.credit('release-child-blocked'), photoIds: [await upload(f, owner)] };
+  const denied = await H.request(f.server, 'POST', '/api/action', { revision: 3, action: blocked }, child);
+  assert.equal(denied.body.code, 'PARENT_ROLE_REQUIRED');
+  assert.equal((await discard(f, owner, blocked.photoIds)).status, 200, 'discard needs membership and CSRF rather than parent role');
+  const removedBeforeAward = await H.request(f.server, 'POST', '/api/action', { revision: 3, action: blocked }, owner);
   assert.equal(removedBeforeAward.body.code, 'PHOTO_UNAVAILABLE');
-  assert.equal((await f.database.query('SELECT count(*) AS n FROM saas_parent_grants WHERE token_hash=$1', [S.digest(staleGrant)])).rows[0].n, 1);
-  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 4);
+  assert.equal((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.revision, 3);
   assert.equal((await f.database.query('PRAGMA foreign_key_check')).rowCount, 0);
 });

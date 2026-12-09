@@ -18,6 +18,7 @@
 !index.html
 !styles.css
 !app.js
+!edge-swipe.js
 !award-photos.js
 !award-photos.css
 !runtime.js
@@ -30,6 +31,7 @@
 !farm-world.css
 !home-points.js
 !home-points.css
+!child-island.css
 !assistant-panel.js
 !voice-input.js
 !voice-pcm-worklet.js
