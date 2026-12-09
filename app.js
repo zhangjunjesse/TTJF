@@ -331,7 +331,7 @@
   function suspendFamily() {
     rememberDraft(); rememberSheetFocus();
     if (retryTx && retryTx.action.type === 'points.add' && (retryTx.inFlight || retryTx.uncertain)) rememberSubmittedAward(retryTx);
-    var main = document.getElementById('main'), saved = { view: ui.view, homeMode: ui.homeMode, reminderDate: ui.reminderDate, reminderMode: ui.reminderMode, reminderCalendarOpen: !!ui.reminderCalendarOpen, trendExpanded: !!ui.trendExpanded, filter: ui.filter, history: ui.history, sound: ui.sound, petTab: ui.petTab, homeFocus: ordinary(ui.homeFocus || null), homeScrollTop: ui.homeScrollTop || 0, recordHomeReturn: !!ui.recordHomeReturn, form: savedForm(ui.form), stack: ui.stack.map(savedForm), drafts: ordinary(drafts), awardPhotos: savedAwardPhotoDrafts(), submittedAwards: savedSubmittedAwards(), scrollTop: main ? main.scrollTop : 0, revision: revision };
+    var main = document.getElementById('main'), saved = { view: ui.view, homeMode: ui.homeMode, childTab: ui.childTab || 'home', reminderDate: ui.reminderDate, reminderMode: ui.reminderMode, reminderCalendarOpen: !!ui.reminderCalendarOpen, trendExpanded: !!ui.trendExpanded, filter: ui.filter, history: ui.history, sound: ui.sound, petTab: ui.petTab, homeFocus: ordinary(ui.homeFocus || null), homeScrollTop: ui.homeScrollTop || 0, recordHomeReturn: !!ui.recordHomeReturn, form: savedForm(ui.form), stack: ui.stack.map(savedForm), drafts: ordinary(drafts), awardPhotos: savedAwardPhotoDrafts(), submittedAwards: savedSubmittedAwards(), scrollTop: main ? main.scrollTop : 0, revision: revision };
     if (ui.auth && ui.auth.phase === 'confirm' && ui.auth.tx.action.type === 'points.add' && ui.auth.tx.form === ui.form && !ui.auth.busy && !pending && !ui.auth.challengeId && !ui.auth.tx.grant && !ui.auth.tx.uncertain) {
       saved.awardReview = { familyDay: today() };
     }
@@ -374,7 +374,7 @@
   }
   function restoreFamily(saved) {
     if (!saved) { discardAvatar(); return; }
-    ['view', 'homeMode', 'reminderDate', 'reminderMode', 'reminderCalendarOpen', 'trendExpanded', 'filter', 'history', 'petTab', 'homeFocus', 'homeScrollTop', 'recordHomeReturn'].forEach(function (key) { if (saved[key] !== undefined) ui[key] = saved[key]; });
+    ['view', 'homeMode', 'childTab', 'reminderDate', 'reminderMode', 'reminderCalendarOpen', 'trendExpanded', 'filter', 'history', 'petTab', 'homeFocus', 'homeScrollTop', 'recordHomeReturn'].forEach(function (key) { if (saved[key] !== undefined) ui[key] = saved[key]; });
     var sent = saved.submittedAwards || {}, sentRows = Object.keys(sent).map(function (id) { return sent[id]; }), restoredStack = [];
     drafts = ordinary(saved.drafts || {}); awardPhotoDrafts = saved.awardPhotos || {}; ui.stack = (saved.stack || []).map(function (f, index) {
       restoredStack[index] = restorableForm(f, sentRows.filter(function (award) { return !award.currentForm && award.stackIndex === index; })[0]);
@@ -1029,7 +1029,7 @@
     if (tx.assistantDraft && !calendarWrite && chat && scopeReady() && !ui.auth) chat.open();
     if (tx.action.type === 'parent.configure') { clearParentSecrets(tx); loadMeta(); }
   }
-  function draftKey(f) { return f.reminderDraftKey || f.kind + ':' + (f.kind === 'points' || f.kind === 'petBuy' ? f.data.itemId || 'new' : f.data.id || f.data.rewardId || f.data.requestId || 'new'); }
+  function draftKey(f) { return f.reminderDraftKey || f.kind + ':' + (f.kind === 'points' || f.kind === 'pointRequest' || f.kind === 'petBuy' ? f.data.itemId || 'new' : f.data.id || f.data.rewardId || f.data.requestId || 'new'); }
   function fields(formId) { var form = document.getElementById(formId || 'editor-form'), out = {}; if (!form) return out; Array.prototype.forEach.call(form.elements, function (e) { if (e.name && !e.disabled && e.type !== 'file') out[e.name] = e.type === 'checkbox' ? e.checked : e.value; }); return out; }
   function rememberDraft() {
     if (!ui.form || ui.auth) return;
@@ -3357,10 +3357,11 @@
     var root = document.documentElement, height = homeViewportHeight(), width = window.innerWidth;
     var viewport = window.visualViewport;
     if (root.style && root.style.setProperty) {
-      root.style.setProperty('--app-height', height + 'px');
       // A pinch magnifies the form. Only space lost to the keyboard should shrink it.
       var formHeight = viewport ? height * viewport.scale : height;
+      var appHeight = viewport && Math.abs(viewport.scale - 1) >= 0.01 ? formHeight : height;
       var covered = viewport ? Math.max(0, root.clientHeight - formHeight) : 0;
+      root.style.setProperty('--app-height', appHeight + 'px');
       root.style.setProperty('--form-height', formHeight + 'px');
       root.style.setProperty('--form-covered-height', covered + 'px');
       if (root.classList) root.classList.toggle('short-form-viewport', formHeight < 260);
@@ -3383,7 +3384,32 @@
     syncThemeColor();
     scheduleFormViewport();
   }
+  var viewportResyncTimers = [], viewportResyncFrame = 0;
+  function clearViewportResync() {
+    if (viewportResyncFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(viewportResyncFrame);
+    viewportResyncFrame = 0;
+    while (viewportResyncTimers.length) clearTimeout(viewportResyncTimers.pop());
+  }
+  function resyncViewportNow() {
+    resizeViewport();
+  }
+  function scheduleViewportResync() {
+    clearViewportResync();
+    resyncViewportNow();
+    if (window.requestAnimationFrame) viewportResyncFrame = window.requestAnimationFrame(function () {
+      viewportResyncFrame = 0;
+      resyncViewportNow();
+    });
+    viewportResyncTimers.push(setTimeout(resyncViewportNow, 80));
+    viewportResyncTimers.push(setTimeout(resyncViewportNow, 260));
+  }
   window.addEventListener('resize', resizeViewport);
+  window.addEventListener('orientationchange', scheduleViewportResync);
+  window.addEventListener('pageshow', scheduleViewportResync);
+  window.addEventListener('focus', scheduleViewportResync);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'hidden') scheduleViewportResync();
+  });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', resizeViewport);
     window.visualViewport.addEventListener('scroll', scheduleFormViewport);
@@ -3438,6 +3464,7 @@
         render(false); toast('这条提醒已不存在'); return;
       }
       if (saved) restoreFamily(saved); else { discardAvatar(); render(false); }
+      scheduleViewportResync();
     } });
     else document.getElementById('app').innerHTML = '<p class="loading-screen">账号模块未加载 · 请刷新</p>';
   } else { persist(); loadMeta(); render(false); sync(); }
@@ -3472,6 +3499,20 @@
               target: activeSheet,
               backdrop: sheetBackdrop,
               onCommit: closeForm
+            };
+          }
+        }
+        if (scopeReady() && isChildRole() && ui.view === 'points' && !ui.form && !ui.auth && !pending && (ui.childTab === 'earn' || ui.childTab === 'shop')) {
+          var islandStage = document.querySelector('.app-main');
+          if (islandStage) {
+            return {
+              target: islandStage,
+              onCommit: function () {
+                ui.childTab = 'home';
+                ui.form = null;
+                ui.stack = [];
+                render(true);
+              }
             };
           }
         }

@@ -19,6 +19,9 @@ body.role-child button {
 
 /* Header */
 body.role-child .app-shell .home-header {
+  position: relative;
+  z-index: 20;
+  flex-shrink: 0;
   height: calc(64px + env(safe-area-inset-top, 0px));
   min-height: calc(64px + env(safe-area-inset-top, 0px));
   padding-top: calc(6px + env(safe-area-inset-top, 0px));
@@ -120,6 +123,13 @@ body.role-child .child-parent-lock:active {
 
 /* Scroll stage */
 body.role-child .app-main {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 12px;
 }
 
@@ -578,10 +588,12 @@ body.role-child .points-recent .points-record-amount.is-earned {
 
 /* Tabs 2 & 3: Earn Stars & Wish Shop */
 .island-page-banner {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   padding: 16px 18px;
   border-radius: 22px;
   background: #ffffff;
@@ -589,12 +601,49 @@ body.role-child .points-recent .points-record-amount.is-earned {
   box-shadow: 0 6px 16px rgba(255, 169, 64, 0.1);
 }
 
-.island-page-banner > .island-tile-icon {
+.island-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
+body.role-child .island-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #f0dfc2;
+  background: #fff8eb;
+  color: #8f4d00;
+  font-size: 13.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body.role-child .island-back-btn:active {
+  background: #ffefc8;
+}
+
+body.role-child .island-back-btn > * {
+  pointer-events: none;
+}
+
+.island-page-banner .island-tile-icon {
   flex: none;
 }
 
-.island-page-banner .points-section-link.text-button {
+body.role-child .island-page-banner .points-section-link.text-button {
+  position: relative;
   flex: none;
+  min-height: 44px;
   margin-block: 0;
   white-space: nowrap;
 }
@@ -757,6 +806,9 @@ body.role-child .island-pending-gift {
 
 /* 3-Tab Child Bottom Nav */
 body.role-child .app-shell .bottom-nav.child-bottom-nav {
+  position: relative;
+  z-index: 20;
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
@@ -796,6 +848,10 @@ body.role-child .child-nav-tab.is-active {
   background: #fff3da;
   color: #c2410c;
   font-weight: 800;
+}
+
+body.role-child .child-nav-tab > * {
+  pointer-events: none;
 }
 
 /* Child Sheets & Star Stepper */
@@ -930,6 +986,10 @@ body.role-child #toast {
 
 /* Wide Portrait Tablets (e.g. iPad Pro 12.9" portrait 1024x1366) */
 @media (min-width: 860px) {
+  body.role-child .points-home.child-home.island-home-page {
+    max-width: 820px;
+  }
+
   body.role-child .points-home.child-home.island-earn-page,
   body.role-child .points-home.child-home.island-shop-page {
     max-width: 880px;

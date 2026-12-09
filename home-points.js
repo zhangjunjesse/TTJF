@@ -466,10 +466,14 @@
     return '<section class="island-requests-card points-paper" data-testid="child-requests" aria-labelledby="child-requests-heading">' + heading +
       (rows ? '<ul class="island-req-list">' + rows + '</ul>' : '<p class="child-requests-empty">完成一件好事后，点上方「我做好事啦」告诉爸妈吧</p>') + '</section>';
   }
+  function childBackButton(options) {
+    return button(options, 'child-tab', '<span aria-hidden="true">←</span><span>回小岛</span>', 'island-back-btn', 'home', '回小岛');
+  }
+
   function childEarnPage(options) {
     var state = options.state || {}, items = (state.pointItems || []).filter(function (p) { return p.enabled; });
     var banner = '<section class="island-page-banner"><div><h2>我做好事啦 · 选一项加分</h2><p>挑一个好习惯交任务，或拍照记下你的新进步</p></div>' +
-      '<span class="island-tile-icon">' + draw(options, 'spark') + '</span></section>';
+      '<div class="island-banner-actions">' + childBackButton(options) + '<span class="island-tile-icon" aria-hidden="true">' + draw(options, 'spark') + '</span></div></section>';
     var tiles = items.map(function (p) {
       return '<article class="island-tile"><div><div class="island-tile-top"><span class="island-tile-icon">' + draw(options, 'star') +
         '</span><span class="island-tile-pts">+' + p.points + ' 颗星</span></div><h3>' + esc(p.name) + '</h3>' +
@@ -487,7 +491,7 @@
     var enabled = (state.rewards || []).filter(function (r) { return r.enabled; });
     var pendingReq = (state.requests || []).filter(function (r) { return r.status === 'pending'; })[0] || null;
     var banner = '<section class="island-page-banner"><div><h2>心愿小铺 · 可用 ' + total.available + ' 颗星</h2><p>攒够星星就能申请心仪礼物，请爸爸妈妈帮忙兑现</p></div>' +
-      button(options, 'records', '兑换记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看兑换记录') + '</section>';
+      '<div class="island-banner-actions">' + button(options, 'records', '兑换记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看兑换记录') + childBackButton(options) + '</div></section>';
     var pendingHtml = pendingReq
       ? '<div class="island-pending-gift"><div><strong>申请兑换：' + esc(pendingReq.name) + (pendingReq.quantity > 1 ? ' × ' + pendingReq.quantity : '') +
         '</strong><small style="display:block;color:#8c5c26;margin-top:2px">−' + pendingReq.points + ' 颗星 · 等爸妈确认</small></div>' +
