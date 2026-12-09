@@ -71,6 +71,10 @@ body:has(.points-home) #toast.points-receipt {
   padding: 11px 16px; border: 1px solid #1e242e; border-radius: 13px; background: #2a3548; color: white;
   box-shadow: 0 6px 18px #1e242e24; font-size: 14px; line-height: 20px; text-align: left;
 }
+.view-points .app-main:has(.points-home) {
+  display: block; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain; touch-action: pan-y;
+}
 .points-home {
   position: relative; display: grid; flex: none; align-self: flex-start; align-content: start;
   grid-template-columns: minmax(0, 1fr); grid-template-areas: "wallet" "trend" "recent";
@@ -415,7 +419,7 @@ body[data-world-layout="page"] .sheet-overlay:has(> .ledger-sheet) {
 }
 body[data-world-layout="page"] .sheet-overlay > .sheet-backdrop { background: #1e242e66; }
 body[data-world-layout="page"] .sheet.ledger-sheet[data-form-kind] {
-  width: 100%; max-width: 640px; height: auto; max-height: min(780px, calc(var(--form-height, 100vh) - 48px));
+  width: 100%; max-width: 640px; height: auto; max-height: min(780px, 100%);
   margin: 0; border: 1px solid var(--rule); border-radius: 22px;
 }
 :is(.ledger-sheet, .ledger-parent-sheet, .saas-card) .field > span { color: var(--muted); font-size: 14px; }
@@ -454,7 +458,7 @@ body[data-world-layout="page"] .sheet.ledger-sheet[data-form-kind] {
     padding-top: env(safe-area-inset-top, 0px);
   }
   body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet) {
-    height: auto; max-height: calc(var(--form-height, 100vh) - max(12px, env(safe-area-inset-top, 0px)));
+    height: auto; max-height: calc(100% - max(12px, env(safe-area-inset-top, 0px)));
     padding-top: 4px; border-radius: 22px 22px 0 0;
   }
 }
@@ -1622,4 +1626,15 @@ body .saas-main .saas-card {
   .points-home .points-today-score { margin-top: 4px; font-size: 38px; }
   .points-home .points-balance-entry { min-height: 48px; margin-top: 10px; padding: 8px 0 2px; }
   .points-home .points-main-actions { margin-top: 10px; }
+}
+@media (min-width: 700px) {
+  body[data-world-layout="page"] .sheet.ledger-sheet:is([data-form-kind="records"], [data-form-kind="homeWeek"], [data-form-kind="homeInbox"], [data-form-kind="rewards"], [data-form-kind="point-list"], [data-form-kind="pointCategories"]) {
+    height: min(780px, 100%);
+  }
+  body[data-world-layout="page"] .sheet.ledger-sheet.behavior-picker-sheet {
+    height: min(740px, 100%);
+  }
+  body[data-world-layout="page"] .sheet.ledger-sheet:is([data-form-kind="records"], [data-form-kind="homeWeek"], [data-form-kind="homeInbox"], [data-form-kind="rewards"], [data-form-kind="point-list"], [data-form-kind="pointCategories"], .behavior-picker-sheet) :is(.sheet-body, .behavior-picker-body) {
+    flex: 1 1 0%;
+  }
 }

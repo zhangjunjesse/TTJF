@@ -585,7 +585,9 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
   position: fixed;
   top: clamp(0px, var(--form-viewport-top, 0px), var(--form-covered-height, 0px));
   bottom: auto;
-  --app-height: var(--form-height, 100vh);
+  --app-height: min(100%, var(--form-height, 100%));
+  height: 100%;
+  height: min(100%, var(--form-height, 100%));
 }
 .sheet:not(.farm-game-sheet) > .sheet-header {
   min-height: 68px;
@@ -631,7 +633,7 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
   width: 100%;
   max-width: 500px;
   height: auto;
-  max-height: calc(var(--app-height, 100vh) - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: 100%;
   margin: 0;
   border: 1px solid #e6e3dc;
   border-radius: 25px;

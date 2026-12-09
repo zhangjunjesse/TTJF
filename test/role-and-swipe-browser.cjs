@@ -597,6 +597,179 @@ Q.execute(async function () {
     }
   });
 
+  await Q.check('All Child & Parent vertical scrollers (including 历史记录 and #main) scroll reliably by touch and wheel on iPhone and iPad', async () => {
+    try {
+      // Seed additional point records via Parent so 历史记录 overflows vertically across all viewports.
+      await click(page, action('preferences'));
+      await click(page, action('switch-to-parent'));
+      await page.waitForSelector('.sheet[data-form-kind="switchParent"]', { visible: true });
+      await B.fillForm(page, { password: Q.PASSWORD });
+      await click(page, Q.save);
+      await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'parent' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
+
+      let rev = (await env.api(page, '/api/state')).body.revision;
+      env.clock(FIXED_NOW + 120000);
+      for (let i = 1; i <= 14; i++) {
+        if (i === 8) env.clock(FIXED_NOW + 240000);
+        const res = await env.api(page, '/api/action', 'POST', {
+          revision: rev,
+          action: {
+            id: 'scroll-seed-' + i,
+            type: 'points.add',
+            name: '滚动测试加分 #' + i,
+            points: 2,
+            categoryId: 'habits',
+            reason: '长列表滚动验证记录第 ' + i + ' 条'
+          }
+        });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        rev = res.body.revision;
+      }
+
+      env.clock(FIXED_NOW + 360000);
+      await click(page, action('preferences'));
+      await click(page, action('switch-to-child'));
+      await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'child' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
+
+      rev = (await env.api(page, '/api/state')).body.revision;
+      for (let i = 1; i <= 5; i++) {
+        const res = await env.api(page, '/api/action', 'POST', {
+          revision: rev,
+          action: {
+            id: 'child-scroll-req-' + i,
+            type: 'points.request',
+            name: '孩子申请滚动测试 #' + i,
+            points: 3,
+            reason: '完成任务记录第 ' + i + ' 项'
+          }
+        });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        rev = res.body.revision;
+      }
+      await page.reload({ waitUntil: 'load' });
+      await Q.ready(page, familyId);
+
+      for (const vp of [
+        { name: 'iPhone', width: 390, height: 844, mobile: true },
+        { name: 'iPad-Portrait', width: 820, height: 1180, mobile: false },
+        { name: 'iPad-Landscape', width: 1024, height: 768, mobile: false }
+      ]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+          width: vp.width,
+          height: vp.height,
+          deviceScaleFactor: 2,
+          mobile: vp.mobile,
+          screenWidth: vp.width,
+          screenHeight: vp.height
+        });
+        await page.waitForFunction((w, h) => window.innerWidth === w && window.innerHeight === h, {}, vp.width, vp.height);
+        await B.delay(120);
+
+        await click(page, '.child-bottom-nav ' + action('child-tab', 'home'));
+        await page.waitForSelector('.island-hero', { visible: true });
+
+        // Scroll Child #main down first (when overflowing) so we verify #main scrolls AND restores scrollTop after closing a sheet.
+        const mainScroll = await page.evaluate(() => {
+          const m = document.getElementById('main');
+          const overflow = m.scrollHeight - m.clientHeight;
+          m.scrollTop = 120;
+          return { overflow, scrollTop: Math.round(m.scrollTop) };
+        });
+        if (mainScroll.overflow > 20) {
+          assert.ok(mainScroll.scrollTop > 0, vp.name + ' Child #main scrolls vertically: ' + JSON.stringify(mainScroll));
+        }
+        const mainScrolled = mainScroll.scrollTop;
+
+        await click(page, (vp.name === 'iPad-Landscape' ? '.points-recent ' : '.island-requests-card ') + action('records'));
+        await page.waitForSelector('.sheet[data-form-kind="records"]', { visible: true });
+        await B.delay(100);
+
+        if (vp.name === 'iPad-Landscape') {
+          await page.evaluate(() => {
+            document.documentElement.style.setProperty('--form-height', '1180px');
+            document.documentElement.style.setProperty('--app-height', '1180px');
+          });
+          await B.delay(60);
+        }
+
+        const metrics = await page.evaluate(() => {
+          const sheet = document.querySelector('.sheet[data-form-kind="records"]');
+          const body = sheet ? sheet.querySelector('.sheet-body') : null;
+          const sr = sheet.getBoundingClientRect();
+          const br = body.getBoundingClientRect();
+          body.scrollTop = 160;
+          const progScroll = Math.round(body.scrollTop);
+          body.scrollTop = 0;
+          return {
+            vh: window.innerHeight,
+            sheetTop: Math.round(sr.top),
+            sheetBottom: Math.round(sr.bottom),
+            clientHeight: body.clientHeight,
+            scrollHeight: body.scrollHeight,
+            progScroll,
+            touchX: Math.round(br.left + br.width / 2),
+            touchStartY: Math.round(br.top + br.height * 0.72),
+            touchEndY: Math.round(br.top + br.height * 0.22)
+          };
+        });
+        assert.ok(metrics.sheetTop >= 0 && metrics.sheetBottom <= metrics.vh + 1, vp.name + ' 历史记录 sheet stays inside viewport: ' + JSON.stringify(metrics));
+        assert.ok(metrics.scrollHeight > metrics.clientHeight + 100, vp.name + ' 历史记录 overflows vertically: ' + JSON.stringify(metrics));
+        assert.ok(metrics.progScroll > 100, vp.name + ' 历史记录 scrolls programmatically');
+
+        await touchSwipe(cdp, { startX: metrics.touchX, startY: metrics.touchStartY, endX: metrics.touchX, endY: metrics.touchEndY });
+        await B.delay(150);
+        const afterTouch = await page.$eval('.sheet[data-form-kind="records"] .sheet-body', el => {
+          const v = Math.round(el.scrollTop);
+          el.scrollTop = 0;
+          return v;
+        });
+        assert.ok(afterTouch > 40, vp.name + ' 历史记录 responds to vertical touch scroll: ' + afterTouch);
+
+        await page.mouse.move(metrics.touchX, Math.round((metrics.touchStartY + metrics.touchEndY) / 2));
+        await page.mouse.wheel({ deltaY: 220 });
+        await B.delay(120);
+        const afterWheel = await page.$eval('.sheet[data-form-kind="records"] .sheet-body', el => Math.round(el.scrollTop));
+        assert.ok(afterWheel > 20, vp.name + ' 历史记录 responds to wheel scroll: ' + afterWheel);
+
+        if (vp.mobile) {
+          // Verify edge-swipe listener still attaches on demand and dismisses after touch scrolling inside the sheet.
+          await touchSwipe(cdp, { startX: 10, startY: 420, endX: 260, endY: 424 });
+          await B.noSheet(page);
+        } else {
+          await click(page, '.sheet-header ' + action('form-close'));
+          await B.noSheet(page);
+        }
+
+        const mainRestored = await page.$eval('#main', el => Math.round(el.scrollTop));
+        assert.ok(mainRestored >= mainScrolled - 2, vp.name + ' closing 历史记录 restores #main scroll position: ' + mainRestored + ' vs ' + mainScrolled);
+      }
+
+      // 兑换记录 in 心愿铺 opens 历史记录 directly on 礼品兑换 tab.
+      await click(page, '.child-bottom-nav ' + action('child-tab', 'shop'));
+      await page.waitForSelector('.island-shop-page', { visible: true });
+      await click(page, '.island-shop-page ' + action('rewards-history'));
+      await page.waitForSelector('.sheet[data-form-kind="records"]', { visible: true });
+      const activeHistoryTab = await page.$eval('.sheet[data-form-kind="records"] .history-tabs .day-tab.active', el => ({
+        id: el.dataset.id,
+        pressed: el.getAttribute('aria-pressed')
+      }));
+      assert.deepEqual(activeHistoryTab, { id: 'redemptions', pressed: 'true' }, '兑换记录 opens directly on 礼品兑换 tab');
+      await click(page, '.sheet-header ' + action('form-close'));
+      await B.noSheet(page);
+      await click(page, '.island-shop-page .island-back-btn');
+      await page.waitForSelector('.island-hero', { visible: true });
+    } finally {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+        screenWidth: 390,
+        screenHeight: 844
+      });
+    }
+  });
+
   await Q.check('No uncaught page errors occurred during role switch or edge swipe gestures', async () => {
     assert.deepEqual(Q.report.pageErrors, []);
   });

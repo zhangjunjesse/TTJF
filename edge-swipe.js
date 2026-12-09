@@ -13,6 +13,7 @@
   var gesture = null;
   var animating = false;
   var initialized = false;
+  var moveBound = false;
 
   function reducedMotion() {
     return !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -64,6 +65,18 @@
     }
   }
 
+  function attachMove() {
+    if (moveBound) return;
+    moveBound = true;
+    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+  }
+
+  function detachMove() {
+    if (!moveBound) return;
+    moveBound = false;
+    document.removeEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+  }
+
   function onTouchStart(event) {
     if (animating || gesture) return;
     if (!event.touches || event.touches.length !== 1) return;
@@ -88,6 +101,7 @@
       width: descriptor.width || descriptor.target.getBoundingClientRect().width || root.innerWidth || 390,
       onCommit: descriptor.onCommit
     };
+    attachMove();
   }
 
   function findTouch(touches, id) {
@@ -106,6 +120,7 @@
     if (!gesture.locked) {
       if (dx < -6 || (Math.abs(dy) > ABORT_DY && Math.abs(dy) >= Math.max(0, dx) * 0.85)) {
         gesture.aborted = true;
+        detachMove();
         return;
       }
       if (dx >= LOCK_DX && dx > Math.abs(dy) * 1.4) {
@@ -139,6 +154,7 @@
   }
 
   function finishGesture(event, cancelled) {
+    detachMove();
     var state = gesture;
     gesture = null;
     if (!state || state.aborted || !state.locked) {
@@ -190,7 +206,6 @@
     if (initialized) return;
     initialized = true;
     document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     document.addEventListener('touchend', function (event) { finishGesture(event, false); }, { passive: true, capture: true });
     document.addEventListener('touchcancel', function (event) { finishGesture(event, true); }, { passive: true, capture: true });
   }
