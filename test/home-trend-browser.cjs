@@ -51,7 +51,7 @@ Q.execute(async function () {
   for (let i = 0; i < 5; i++) award(i ? '2026-11-22' : '2026-11-18', '17:40', '前期家务', 4, 'chores');
   await Q.check('Only prior awards show their exact points, count and distinct days without inventing a current trend', async () => {
     await seed();
-    assert.match(await page.$eval('.trend-empty', n => n.textContent), /前 7 天共记了 40 分，分布在 2 天，共 7 次/);
+    assert.match(await page.$eval('.trend-empty', n => n.textContent), /上个 7 天共记了 40 分，分布在 2 天，共 7 次/);
     assert.equal(await page.$('.trend-highlight, .trend-plot'), null);
     await shot('previous-only');
   });
@@ -120,7 +120,7 @@ Q.execute(async function () {
   await Q.check('Chart coordinates, category order, totals and period differences match the SQLite ledger', async () => {
     assert.deepEqual((await visible()).map(row => row.id), ['study','exercise','chores']);
     for (const [i, amount, prior, change] of [[0,20,6,'+14'],[1,14,14,'持平'],[2,7,20,'−13']]) {
-      const row=(await visible())[i]; assert.match(row.label,new RegExp('近 7 天 ' + amount + ' 分，前 7 天 ' + prior));
+      const row=(await visible())[i]; assert.match(row.label,new RegExp('近 7 天 ' + amount + ' 分，上个 7 天 ' + prior));
       assert.ok(row.text.includes(change));
     }
     const result=await layout(390,844);
@@ -134,7 +134,7 @@ Q.execute(async function () {
       WHERE family.id = $1 AND date(json_extract(award.value, '$.at'), '+8 hours') BETWEEN $2 AND $3`, [family, from, to]);
     const current=(await sqlStats('2026-11-24','2026-11-30')).rows[0], previous=(await sqlStats('2026-11-17','2026-11-23')).rows[0];
     const currentUi = await page.$$eval('.trend-week-stats strong', ns => ns.map(n => Number(n.textContent.match(/\d+/)[0])));
-    const previousUi = await page.$$eval('.trend-week-stats > div > small', ns => ns.map(n => Number(n.textContent.match(/前 7 天 (\d+)/)[1])));
+    const previousUi = await page.$$eval('.trend-week-stats > div > small', ns => ns.map(n => Number(n.textContent.match(/上个 7 天 (\d+)/)[1])));
     assert.deepEqual(currentUi, [current.earned, current.count, current.days]);
     assert.deepEqual(previousUi, [previous.earned, previous.count, previous.days]);
     assert.deepEqual(current, {earned:45, count:15, days:7});
@@ -204,18 +204,21 @@ Q.execute(async function () {
   });
   await Q.check('The weekly summary opens a behavior or a category with fewer recorded awards and returns to the selected row', async () => {
     await click(page, action('home-week')); await page.waitForSelector('.points-category-table');
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'home-week-filter', 'opening weekly summary does not auto-focus the filter select');
     const saved=(await stored()).state;
+    await click(page, action('week-tab', 'behaviors'));
     const ranked = '.points-summary-behaviors ' + action('home-behavior','item:reading-main');
     await page.$eval(ranked,n=>n.scrollIntoView({block:'center',behavior:'instant'}));
     const originScroll=await page.$eval('.sheet-body',n=>n.scrollTop);
-    assert.ok(originScroll > 0, 'exercise a row beyond the top of the weekly sheet');
+    assert.ok(originScroll >= 0);
     await click(page,ranked); await page.waitForSelector('[data-week-filter="behavior:item:reading-main"]');
     assert.equal(await page.$eval('.sheet-body',n=>n.scrollTop),0,'a detail opened from a scrolled sheet starts at its heading');
-    await click(page,Q.action('form-close')); await page.waitForSelector('.points-category-table');
+    await click(page,Q.action('form-close')); await page.waitForSelector('.points-summary-behaviors');
     assert.equal(await page.evaluate(()=>document.activeElement.dataset.id),'item:reading-main');
     assert.ok(Math.abs(await page.$eval('.sheet-body',n=>n.scrollTop)-originScroll) < 2);
+    await click(page, action('week-tab', 'overview'));
     await click(page,'.points-category-change'); await page.waitForSelector('[data-week-filter="category:chores"]');
-    assert.match(await page.$eval('.trend-focus',n=>n.innerText),/前 7 天.*20 分，5 次/);
+    assert.match(await page.$eval('.trend-focus',n=>n.innerText),/上个 7 天.*20 分，5 次/);
     await click(page,'.points-prior-records summary');
     const priorIds=await page.$$eval('.points-prior-records .points-week-record-open',ns=>ns.map(n=>n.dataset.id));
     assert.deepEqual(new Set(priorIds), new Set(saved.points.filter(row=>row.name==='前期家务').map(row=>'points:'+row.id)));

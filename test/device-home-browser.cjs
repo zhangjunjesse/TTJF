@@ -830,7 +830,9 @@ async function sync() {
     const baseline = await readSummary();
     assert.deepEqual(baseline.stats, [8, 2, 2]);
     assert.deepEqual(baseline.days.slice(0, 2).map(day => [day.date, day.open]), [['11月20日', true], ['11月19日', false]]);
+    await click(page, week + ' ' + a('week-tab', 'daily'));
     await click(page, daySummary(1)); await click(page, daySummary(2));
+    await page.setViewport({ width: 390, height: 480 });
     await page.$eval('.sheet-body', body => { body.scrollTop = Math.min(96, body.scrollHeight - body.clientHeight); });
     const before = await readSummary(), position = await readPosition(), beforeUI = await ui(page);
     assert.deepEqual(before.days.slice(0, 2).map(day => day.open), [false, true]);
@@ -870,6 +872,7 @@ async function sync() {
         'polling preserves the user-selected expanded and collapsed dates');
       assert.equal(afterPosition.focusedDate, position.focusedDate, 'polling keeps keyboard focus on the selected date');
       assert.ok(Math.abs(afterPosition.scrollTop - position.scrollTop) <= 1, 'polling preserves the summary scroll position');
+      await page.setViewport({ width: 390, height: 844 });
       await Q.home(page);
       const updatedTrend = await readTrend();
       assert.deepEqual(updatedTrend.categories, [['study', '10 分'], ['habits', '5 分']]);

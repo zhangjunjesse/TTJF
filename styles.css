@@ -19,7 +19,7 @@ body { position: fixed; inset: 0; margin: 0; overflow: hidden; background: #f4f2
   :root, :root > body { background-color: var(--app-paper); }
 }
 button, input, textarea, select { font: inherit; }
-button, a, input, textarea, select, summary { -webkit-tap-highlight-color: transparent; }
+button, a, input, textarea, select, summary, label, [role="button"] { -webkit-tap-highlight-color: transparent; }
 button { border: 0; color: inherit; background: none; cursor: pointer; touch-action: manipulation; transition: filter .12s, background-color .12s, box-shadow .12s; }
 button:enabled:not([aria-busy="true"]):active { filter: brightness(.92); }
 button:disabled:not([aria-busy="true"]) { cursor: not-allowed; color: var(--action-disabled-ink); background: var(--action-disabled); opacity: 1; filter: none; box-shadow: none; }
@@ -27,10 +27,13 @@ button.btn:disabled:not([aria-busy="true"]), button.icon-button:disabled:not([ar
 button[aria-busy="true"] { position: relative; cursor: progress; pointer-events: none; opacity: 1; filter: none; }
 button[aria-busy="true"]::after { content: ""; position: absolute; left: 8%; bottom: 4px; width: 24%; height: 3px; border-radius: 3px; background: currentColor; opacity: .5; pointer-events: none; animation: action-pending 1s ease-in-out infinite alternate; }
 @keyframes action-pending { from { transform: translateX(0); } to { transform: translateX(240%); } }
-button:focus, a:focus, input:focus, textarea:focus, select:focus, summary:focus { outline: 3px solid var(--action-focus); outline-offset: 2px; }
-button:focus:not(:focus-visible), a:focus:not(:focus-visible) { outline: none; }
-button:focus-visible, a:focus-visible { outline: 3px solid var(--action-focus); outline-offset: 2px; }
-.manage-row:focus, .menu-row:focus, .task-open:focus { outline-offset: -3px; }
+button:focus, a:focus, input:focus, textarea:focus, select:focus, summary:focus { outline: none; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--action-focus); outline-offset: 2px; }
+html.using-pointer :is(button, a, summary, select, [tabindex]):focus,
+html.using-pointer :is(button, a, summary, select, [tabindex]):focus-visible,
+html.using-pointer .points-section-link:focus-visible::after { outline: none !important; }
+.sheet:focus { outline: none; }
+.manage-row:focus-visible, .menu-row:focus-visible, .task-open:focus-visible { outline-offset: -3px; }
 input, select, textarea { min-width: 0; max-width: 100%; font-size: 16px; }
 a { color: inherit; }
 h1, h2, h3, p { margin: 0; }
@@ -649,9 +652,9 @@ em { font-style: normal; }
 .picker-page-label { display: flex; align-items: center; color: #5c636e; font-size: 12px; white-space: nowrap; }
 .picker-page-label input { width: 54px; height: 48px; padding: 7px 4px; margin: 0 6px; border: 0; border-radius: 11px; background: #fff; text-align: center; font-size: 16px; }
 @media (min-width: 900px) and (orientation: landscape) {
-  .view-points .app-header { height: 64px; height: calc(64px + env(safe-area-inset-top)); padding: 8px 20px; padding-top: calc(8px + env(safe-area-inset-top)); }
+  .view-points .app-header, .view-reminders .app-header { height: 64px; height: calc(64px + env(safe-area-inset-top)); padding: 8px 20px; padding-top: calc(8px + env(safe-area-inset-top)); }
   .child-profile-copy strong { font-size: 19px; }
-  .view-points .bottom-nav { padding-right: 20px; padding-left: 20px; }
+  .view-points .bottom-nav, .view-reminders .bottom-nav { padding-right: 20px; padding-left: 20px; }
 }
 @media (min-width: 1500px) {
   .home-wide { grid-template-columns: minmax(0, .34fr) minmax(0, .66fr); padding: 12px 24px 18px; column-gap: 24px; }

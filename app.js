@@ -448,6 +448,7 @@
     spark: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8ZM20 2v4m-2-2h4"/>',
     assistant: '<path d="M7.5 3.5h9a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H10L5 21v-4.4a4 4 0 0 1-1.5-3.1v-6a4 4 0 0 1 4-4Z"/><path fill="currentColor" stroke="none" d="m12 6 1.3 3.3 3.2 1.2-3.2 1.2L12 15l-1.3-3.3-3.2-1.2 3.2-1.2Z"/>',
     camera: '<path d="M8 5 9 2h6l1 3h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="5"/>',
+    photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"/>',
     trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>'
   };
   function icon(name) { return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.gift) + '</svg>'; }
@@ -1016,6 +1017,10 @@
     var nodes = sheetEl.querySelectorAll('button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),details > summary'), target = null;
     nodes = Array.prototype.filter.call(nodes, function (node) { return node.getClientRects().length > 0; });
     if (key) for (var i = 0; i < nodes.length; i++) { var candidate = focusKey(nodes[i]); if (candidate && candidate.tag === key.tag && candidate.type === key.type && candidate.id === key.id && candidate.name === key.name && candidate.action === key.action && candidate.dataId === key.dataId) { target = nodes[i]; break; } }
+    if (!target && !ui.auth && ui.form && ['homeWeek', 'records', 'recordDetail', 'preferences', 'rewards', 'point-list', 'pointCategories', 'petHub'].indexOf(ui.form.kind) >= 0 && sheetEl.matches && sheetEl.matches('.sheet')) {
+      try { sheetEl.focus({ preventScroll: true }); } catch (e) { sheetEl.focus(); }
+      return;
+    }
     if (!target) {
       var preferred = ui.auth && ui.auth.phase === 'confirm' && ui.auth.tx.action.type === 'points.add' ? /^BUTTON$/ : /^(INPUT|TEXTAREA|SELECT)$/;
       for (var j = 0; j < nodes.length; j++) if (preferred.test(nodes[j].tagName)) { target = nodes[j]; break; }
@@ -1354,8 +1359,9 @@
   }
   function header() {
     var avatarAction = state.childAvatar ? '更换头像' : '上传头像';
-    if (ui.view === 'points') return '<header class="app-header home-header">' + button('profile-edit', '<span class="child-avatar">' + avatarImage(state.childAvatar, state.childName) + '<span class="avatar-camera-badge" aria-hidden="true">' + icon('camera') + '</span></span><span class="child-profile-copy"><strong>' + esc(state.childName) + '</strong><small class="profile-edit-hint">' + avatarAction + '</small><small id="connection-state" class="connection-state">' + (local || connected ? '' : serverReached ? '连接中断' : '连接中') + '</small></span>', 'child-profile home-profile', '', avatarAction + '，修改' + state.childName + '的昵称和头像') + homeModeSwitch() + '<div class="header-tools"><div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
-    return '<header class="app-header"><img class="brand-mark" src="assets/app-icon.png" width="38" height="38" alt=""><div class="app-title"><h1>小小向前</h1><span class="date-label">' + niceDate(today()) + ' · 星期' + ['日', '一', '二', '三', '四', '五', '六'][M.calendarParts(appClock(), calendarZone()).weekday] + '<small id="connection-state" class="connection-state">' + (local || connected ? '' : serverReached ? '连接中断' : '连接中') + '</small></span></div><div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
+    var profileBtn = button('profile-edit', '<span class="child-avatar">' + avatarImage(state.childAvatar, state.childName) + '<span class="avatar-camera-badge" aria-hidden="true">' + icon('camera') + '</span></span><span class="child-profile-copy"><strong>' + esc(state.childName) + '</strong><small class="profile-edit-hint">' + avatarAction + '</small><small id="connection-state" class="connection-state">' + (local || connected ? '' : serverReached ? '连接中断' : '连接中') + '</small></span>', 'child-profile home-profile', '', avatarAction + '，修改' + state.childName + '的昵称和头像');
+    if (ui.view === 'points') return '<header class="app-header home-header">' + profileBtn + homeModeSwitch() + '<div class="header-tools"><div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
+    return '<header class="app-header home-header">' + profileBtn + '<div class="header-date-center"><span class="date-label">' + niceDate(today()) + ' · 星期' + ['日', '一', '二', '三', '四', '五', '六'][M.calendarParts(appClock(), calendarZone()).weekday] + '</span></div><div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
   }
   function navTab(view, glyph, label) {
     var current = ui.view === view;
@@ -1369,7 +1375,7 @@
     return '<nav class="bottom-nav' + (dock ? ' assistant-dock' : '') + '" aria-label="主要模块"><div class="main-tabs">' + tabs + '</div>' + voice + '</nav>';
   }
   function chatEntry(inDock) {
-    var mark = inDock ? '' : icon('assistant');
+    var mark = inDock ? '' : '<span class="assistant-orb-mini" aria-hidden="true"></span>';
     return button('assistant-open', mark, inDock ? 'assistant-launcher assistant-orb' : 'assistant-sheet-entry', '', '打开家长助手')
       .replace('<button ', '<button title="' + (inDock ? '轻点聊天，长按说话' : '打开家长助手') + '"' +
         (inDock ? ' aria-description="轻点聊天，长按说话"' : '') + ' aria-haspopup="dialog" aria-controls="family-assistant-panel" ');
@@ -1994,7 +2000,6 @@
     var all = events ? state.tasks.filter(function (t) { return t.type === 'event' && !t.deleted && (t.date >= today() || !t.done); })
       .sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }) : dayItems.scheduled;
     var active = all.filter(function (t) { return !t.done; }), done = all.filter(function (t) { return t.done; });
-    var ask = chat ? button('assistant-open', '问助手', 'btn outline', '', '问助手').replace('<button ', '<button aria-haspopup="dialog" ') : '';
     var add = !events && date < today() ? '' : button('task-new', icon('plus'), 'icon-button nav-add', '', '新增提醒');
     var toggleCal = events ? '' : button('reminder-calendar-toggle', ui.reminderCalendarOpen ? '收起月历' : '按日历选', 'text-button reminder-calendar-toggle', '', ui.reminderCalendarOpen ? '收起月历' : '展开月历选择其他日期').replace('<button ', '<button aria-expanded="' + !!ui.reminderCalendarOpen + '" ');
     var toolbar = '<div class="reminder-toolbar"><div class="day-tabs">' + (events ? '<span class="events-label">重要事件</span>' :
@@ -2005,7 +2010,7 @@
       (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
       (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '');
     var agendaCol = '<div class="reminders-agenda-col"><h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>' + agendaContent + '</div>';
-    return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + ask + add + '</div></div>' + toolbar +
+    return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + add + '</div></div>' + toolbar +
       (events ? agendaContent : ui.reminderCalendarOpen ? '<div class="reminders-layout"><div class="reminders-cal-col">' + reminderCalendar(date) + '</div>' + agendaCol + '</div>' : agendaCol) + '</section>';
   }
   function dueTasks() {
@@ -2048,8 +2053,8 @@
     else if (positive) { detail = record.reason || ''; meta = pointCategoryName(record.categoryId, categories) + (detail.trim() ? '' : ' · 未填写原因'); }
     else { detail = record.note || ''; meta = category(record.category) + '礼品' + (record.quantity > 1 ? ' × ' + record.quantity : ''); }
     var repeated = detail.trim() === String(record.name).trim();
-    var photos = positive && record.photoIds && record.photoIds.length ? '<span class="points-record-photo-count">' + record.photoIds.length + ' 张照片</span>' : '';
-    var content = '<span class="points-ledger-copy"><strong>' + esc(record.name) + '</strong><span class="points-ledger-meta"><time datetime="' + esc(record.at) + '">' + esc(niceTime(record.at)) + '</time>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</span></span><b class="record-number ' + (positive ? 'is-earned' : 'is-spent') + (String(record.points).length > 6 ? ' points-ledger-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></b>' + (detail.trim() && !repeated ? '<span class="points-ledger-note">' + esc(detail) + '</span>' : '') + photos + icon('chevron');
+    var photos = positive && record.photoIds && record.photoIds.length ? '<span class="points-record-photo-badge" role="img" aria-label="' + record.photoIds.length + ' 张照片" title="' + record.photoIds.length + ' 张照片">' + icon('photo') + (record.photoIds.length > 1 ? '<span>' + record.photoIds.length + '</span>' : '') + '</span>' : '';
+    var content = '<span class="points-ledger-copy"><strong>' + esc(record.name) + '</strong>' + photos + '<span class="points-ledger-meta"><time datetime="' + esc(record.at) + '">' + esc(niceTime(record.at)) + '</time>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</span></span><b class="record-number ' + (positive ? 'is-earned' : 'is-spent') + (String(record.points).length > 6 ? ' points-ledger-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></b>' + (detail.trim() && !repeated ? '<span class="points-ledger-note">' + esc(detail) + '</span>' : '') + icon('chevron');
     var recordKind = positive ? 'points' : kind === 'purchases' ? 'purchase' : 'redemption';
     return '<div role="listitem">' + button('record-detail', content, 'points-record-link record-row', recordKind + ':' + record.id, record.name + '，' + niceTime(record.at) + '，' + (positive ? '加' : '使用') + record.points + '分，查看详情') + '</div>';
   }
@@ -2329,7 +2334,7 @@
     var chooseGift = f.kind === 'request' && !f.assistantDraft, alreadyRequested = false;
     if (f.kind === 'behaviorPicker') return behaviorPickerContent();
     if (f.kind === 'homeInbox') { title = homeInboxTitle(); f.openedRevision = revision; ui.inboxKey = homeInboxKey(); body = '<div id="home-inbox-body">' + homeInboxBody() + '</div>'; }
-    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: homeSummary(), categoryId: d.categoryId, behaviorKey: d.behaviorKey, icon: icon, button: button }); }
+    else if (f.kind === 'homeWeek') { title = '近七日积分'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: homeSummary(), categoryId: d.categoryId, behaviorKey: d.behaviorKey, weekTab: d.weekTab || 'overview', icon: icon, button: button }); }
     else if (f.kind === 'records') { title = d.source === 'rewards' ? '兑换记录' : '积分记录'; body = recordsBody(); }
     else if (f.kind === 'recordDetail') { title = d.recordKind === 'points' ? '加分详情' : d.recordKind === 'purchase' ? '购买详情' : '兑换详情'; body = recordDetailBody(d); }
     else if (f.kind === 'awardCategory') {
@@ -2602,7 +2607,7 @@
     var backdrop = '<div class="sheet-backdrop" data-action="' + backdropAction + '"></div>' +
       '<div class="sheet-status-edge" aria-hidden="true" data-action="' + backdropAction + '"></div>';
     var stepAttr = !auth && ui.form && ui.form.awardStep ? ' data-award-step="' + esc(ui.form.awardStep) + '"' : '';
-    return '<div class="sheet-overlay' + (auth ? ' global-dialog-overlay' : '') + '">' + backdrop + '<section class="sheet' + dialogClass + '" data-form-kind="' + (auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '') + '"' + stepAttr + ' role="dialog" aria-modal="true" aria-labelledby="sheet-title"' + (!auth && ui.form && ui.form.kind === 'homeWeek' ? ' data-week-depth="' + ui.stack.length + '"' : '') + (auth ? ' data-auth-phase="' + ui.auth.phase + '" aria-describedby="parent-dialog-prompt"' : '') + '><div class="sheet-grip" aria-hidden="true"></div><header class="sheet-header">' + startNav + '<div class="sheet-heading"><h2 id="sheet-title">' + title + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="sheet-nav-actions">' + (actions || '') + closeBtn + '</div></header>' + content + '</section></div>';
+    return '<div class="sheet-overlay' + (auth ? ' global-dialog-overlay' : '') + '">' + backdrop + '<section class="sheet' + dialogClass + '" data-form-kind="' + (auth ? 'parent:' : '') + (ui.form ? ui.form.kind : '') + '"' + stepAttr + ' role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"' + (!auth && ui.form && ui.form.kind === 'homeWeek' ? ' data-week-depth="' + ui.stack.length + '"' : '') + (auth ? ' data-auth-phase="' + ui.auth.phase + '" aria-describedby="parent-dialog-prompt"' : '') + '><div class="sheet-grip" aria-hidden="true"></div><header class="sheet-header">' + startNav + '<div class="sheet-heading"><h2 id="sheet-title">' + title + '</h2>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="sheet-nav-actions">' + (actions || '') + closeBtn + '</div></header>' + content + '</section></div>';
   }
   function homeWeekView(sheetEl) {
     var detail = sheetEl.querySelector('.points-week-detail');
@@ -2852,6 +2857,11 @@
       openForm('homeWeek', weekScope);
       ui.recordHomeReturn = true;
     }
+    else if (action === 'week-tab' && ui.form && ui.form.kind === 'homeWeek' && ['overview', 'behaviors', 'daily'].indexOf(id) >= 0) {
+      ui.form.data.weekTab = id;
+      ui.form.scrollTop = 0;
+      render(false);
+    }
     else if (action === 'home-inbox') openForm('homeInbox', {});
     else if (action === 'all-behaviors') openForm('behaviorPicker', { query: '', page: 0 });
     else if (action === 'picker-search' && ui.form && ui.form.kind === 'behaviorPicker') { ui.form.data.searchOpen = !(ui.form.data.searchOpen || ui.form.data.query); if (!ui.form.data.searchOpen) { ui.form.data.query = ''; ui.form.data.page = 0; } render(false); var pickerSearch = document.getElementById('behavior-search'); if (ui.form.data.searchOpen && pickerSearch) pickerSearch.focus(); }
@@ -2991,15 +3001,29 @@
       if (ui.form.kind === 'petBuy') refreshPetPurchase();
     }
   }
+  document.addEventListener('pointerdown', function () { document.documentElement.classList.add('using-pointer'); }, true);
+  document.addEventListener('touchstart', function () { document.documentElement.classList.add('using-pointer'); }, { capture: true, passive: true });
+  document.addEventListener('keydown', function (event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'].indexOf(event.key) >= 0) {
+      document.documentElement.classList.remove('using-pointer');
+    }
+  }, true);
   document.addEventListener('input', draftInput);
   document.addEventListener('cancel', function (event) { if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) cancelAwardPhotoInput(event.target); }, true);
   document.addEventListener('change', function (event) {
     if (event.target.id === 'home-week-filter' && ui.form && ui.form.kind === 'homeWeek') {
-      var filter = event.target.value;
+      var filter = event.target.value, pointerModality = document.documentElement.classList.contains('using-pointer');
       delete ui.form.data.categoryId; delete ui.form.data.behaviorKey;
       if (filter.indexOf('category:') === 0) ui.form.data.categoryId = filter.slice('category:'.length);
       if (filter.indexOf('behavior:') === 0) ui.form.data.behaviorKey = filter.slice('behavior:'.length);
-      render(false); return;
+      if (pointerModality && event.target.blur) event.target.blur();
+      render(false);
+      if (pointerModality) {
+        var sheetEl = document.querySelector('.sheet');
+        if (sheetEl) try { sheetEl.focus({ preventScroll: true }); } catch (e) { sheetEl.focus(); }
+      }
+      return;
     }
     if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) { receiveAwardPhotoInput(event.target); return; }
     if (event.target.id === 'behavior-page' && ui.form && ui.form.kind === 'behaviorPicker') { if (ui.form.data.page !== Number(event.target.value) - 1) { ui.form.data.page = Number(event.target.value) - 1; updatePicker(true); } return; }

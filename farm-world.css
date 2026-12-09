@@ -60,7 +60,8 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
 .home-header .profile-edit-hint { display: none; }
 .home-profile .connection-state:empty { display: none; }
 .view-points { --wallet-height: 100px; --home-gutter: clamp(16px,5.6vw,32px); }
-.view-points .home-header {
+.view-reminders { --home-gutter: clamp(16px,5.6vw,32px); }
+.view-points .home-header, .view-reminders .home-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   height: calc(56px + env(safe-area-inset-top));
@@ -68,6 +69,8 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
   padding: 3px max(var(--home-gutter), calc((100% - 1100px) / 2 + var(--home-gutter)));
   padding-top: calc(3px + env(safe-area-inset-top));
 }
+.header-date-center { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.header-date-center .date-label { margin: 0; color: #5c636e; font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; }
 .home-header .home-profile { min-height: 48px; }
 .home-header .header-tools { justify-self: end; }
 .home-mode-switch {
@@ -135,14 +138,15 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
   background: #fcfbf8;
   box-shadow: 0 -3px 14px rgba(30, 36, 46, .04);
 }
-.view-points .bottom-nav {
+.view-points .bottom-nav, .view-reminders .bottom-nav {
   height: calc(60px + env(safe-area-inset-bottom));
   min-height: calc(60px + env(safe-area-inset-bottom));
   padding: 5px 12px 6px;
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
 }
-.view-points .main-tabs { align-items: center; }
-.view-points .nav-item, .view-points .voice-entry { min-height: 48px; height: 48px; }
+.view-points .main-tabs, .view-reminders .main-tabs { align-items: center; }
+.view-points .nav-item, .view-points .voice-entry,
+.view-reminders .nav-item, .view-reminders .voice-entry { min-height: 48px; height: 48px; }
 .nav-item { border: 1px solid transparent; color: #5c636e; }
 .nav-item.active {
   border-color: #d2dde9;
@@ -987,7 +991,7 @@ input::placeholder, textarea::placeholder { color: #6c727c; opacity: 1; }
 /* The two 48px actions fill a 100px wallet without stealing balance space. */
 @media (max-height: 450px) {
   .home-header .child-avatar { flex-basis: 36px; width: 36px; height: 36px; border-radius: 12px; }
-  .view-points .bottom-nav { height: calc(58px + env(safe-area-inset-bottom)); min-height: calc(58px + env(safe-area-inset-bottom)); padding-block: 4px 5px; padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
+  .view-points .bottom-nav, .view-reminders .bottom-nav { height: calc(58px + env(safe-area-inset-bottom)); min-height: calc(58px + env(safe-area-inset-bottom)); padding-block: 4px 5px; padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
   .home-wide .credit-card { grid-template-columns: minmax(0, 1fr) 56px; grid-template-rows: minmax(0, 1fr); min-height: 100px; gap: 6px; padding: 0 6px; border-radius: 18px; }
   .home-wide .credit-score { gap: 0; padding: 0 46px 0 2px; }
   .home-wide .credit-kicker { font-size: 10px; line-height: 13px; }

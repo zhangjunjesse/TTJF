@@ -43,7 +43,8 @@ async function launcherLayout(page, name) {
       return {pseudo, visible:value.content !== 'none' && value.content !== 'normal' && value.display !== 'none' && value.visibility !== 'hidden' && Number(value.opacity) > 0,
         pointerEvents:value.pointerEvents, background:value.backgroundImage, mask:value.maskImage, fill:value.backgroundColor};
     });
-    return { viewport:{width:innerWidth,height:innerHeight}, nav:nav.getBoundingClientRect().toJSON(), controls,
+    return { viewport:{width:innerWidth,height:innerHeight}, nav:nav.getBoundingClientRect().toJSON(),
+      header:document.querySelector('.app-header')?.getBoundingClientRect().toJSON() || null, controls,
       sceneBottom:null,
       entries:Array.from(document.querySelectorAll('[data-action="assistant-open"]')).filter(rendered).map(node =>
         node === launcher ? 'launcher' : node.closest('.reminders-screen') ? node.innerText.trim() : 'unexpected'),
@@ -54,8 +55,8 @@ async function launcherLayout(page, name) {
       documentWidth:document.documentElement.scrollWidth };
   });
   Q.report.layouts.push({name,...value}); launcherProgress(name);
-  assert.deepEqual(value.entries, name === 'reminders' ? ['问助手', 'launcher'] : ['launcher'],
-    name + ': one launcher and the date-specific entry on the reminder page');
+  assert.deepEqual(value.entries, ['launcher'],
+    name + ': one consistent launcher across all main views');
   assert.deepEqual(value.controls.map(control => control.id), ['points','assistant','reminders'], name + ': navigation reading order');
   const launcher = value.controls[1].rect;
   assert.ok(Math.abs(launcher.width - launcher.height) <= .5 && launcher.width <= 56, name + ': the entry is a compact circle');
@@ -157,7 +158,12 @@ async function launcherFlow(page, env, device, open) {
     await Q.shot(page, device + '-companion-entry');
     await page.focus(action('nav', 'reminders')); await page.keyboard.press('Enter');
     await page.waitForFunction(() => FamilyDemo.getUI().view === 'reminders');
-    await launcherLayout(page, 'reminders'); await Q.shot(page, device + '-reminders-entry');
+    await launcherLayout(page, 'reminders');
+    const pointsLayout = Q.report.layouts.find(row => row.name === 'points-home');
+    const remindersLayout = Q.report.layouts.find(row => row.name === 'reminders');
+    assert.ok(Math.abs(remindersLayout.header.height - pointsLayout.header.height) <= 1, 'header height stays locked between points and reminders');
+    assert.ok(Math.abs(remindersLayout.nav.height - pointsLayout.nav.height) <= 1, 'bottom nav height stays locked between points and reminders');
+    await Q.shot(page, device + '-reminders-entry');
     await click(page, action('nav', 'points'), {scroll:false});
     await page.waitForFunction(() => FamilyDemo.getUI().view === 'points');
     await launcherLayout(page, 'returned-home');

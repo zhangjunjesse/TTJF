@@ -107,7 +107,7 @@ async function history() {
     await page.reload({waitUntil:'load'}); await Q.ready(page, family); await Q.home(page);
     await click(page, action('home-week'));
     const report = await page.$eval('.points-categories', node => ({text:node.textContent, wide:node.scrollWidth>node.clientWidth+1}));
-    assert.match(report.text, /学习近 7 天获得 5 分，记录了 1 次。比前 7 天多 3 分/);
+    assert.match(report.text, /学习5 分 · 1 次（较上个 7 天 \+3 分）/);
     assert.equal(report.wide, false);
     await Q.shot(page, 'weekly-category-comparison');
   });

@@ -1138,6 +1138,7 @@ async function detail() {
   });
   await check('Weekly daily rows open old and photographed records and return to the same expanded days without any ledger write', async () => {
     await click(page, a('home-week')); await page.waitForSelector('[data-testid="home-week-summary"]');
+    await click(page, a('week-tab', 'daily'));
     const yesterday = '.points-summary-day[data-date="2026-11-24"]';
     await click(page, yesterday + ' > summary');
     for (const record of [legacy, row]) {

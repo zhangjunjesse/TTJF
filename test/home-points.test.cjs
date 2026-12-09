@@ -74,12 +74,12 @@ test('weekly categories compare recorded encouragement with the preceding seven 
   award('newer', '2026-11-20T12:00:00Z', 5, learning.id);
   award('unclassified', '2026-11-20T13:00:00Z', 1, '');
   const html = Home.summaryBody({summary:Home.analyze({state,now,zone})});
-  assert.match(html, /学习<\/strong>近 7 天获得 5 分，记录了 1 次。比前 7 天多 3 分/);
+  assert.match(html, /<span class="insight-tag">增长最多<\/span><strong>学习<\/strong><span>5 分 · 1 次（较上个 7 天 \+3 分）<\/span>/);
   assert.match(html, /11月8日至11月14日/);
   assert.match(html, /<th scope="row">未分类<\/th>/);
   assert.match(html, /data-action="point-categories"/);
   const blank = Home.summaryBody({summary:Home.analyze({state:empty(),now,zone})});
-  assert.match(blank, /这两周还没有加分记录/);
+  assert.match(blank, /这两周暂无加分记录/);
   assert.doesNotMatch(blank, /points-category-insight/);
 });
 
@@ -348,14 +348,14 @@ test('the category lines and comparisons use saved awards, including archived an
   const chart = Home.categoryTrend({ summary });
   assert.deepEqual([...chart.matchAll(/data-action="home-category" data-id="([^"]*)"/g)].map(match => match[1]), ['study', 'exercise', '']);
   assert.deepEqual([...chart.matchAll(/<time datetime="([^"]+)"/g)].map(match => match[1]), summary.days.map(day => day.key));
-  assert.match(chart, /学习，近 7 天 9 分，前 7 天 10 分/);
-  assert.match(chart, /亲子运动，近 7 天 3 分，前 7 天 0 分/);
+  assert.match(chart, /学习，近 7 天 9 分，上个 7 天 10 分/);
+  assert.match(chart, /亲子运动，近 7 天 3 分，上个 7 天 0 分/);
   assert.match(chart, /11月15日 5 分，11月16日 0 分/);
   assert.match(chart, /查看全部 4 类/);
   assert.equal(JSON.stringify(state), before);
 
   const filtered = Home.summaryBody({ state, summary, categoryId: 'study' });
-  assert.match(filtered, /前 7 天（11.8 — 11.14）记录了 10 分，1 次/);
+  assert.match(filtered, /上个 7 天（11.8 — 11.14）记录了 10 分，1 次/);
   assert.match(filtered, /<option value="category:study" selected>/);
   for (const name of ['周日阅读', '周日写字', '周五读书']) assert.ok(filtered.includes(name));
   for (const name of ['周六打球', '旧记录无分类', '下一天']) assert.ok(!filtered.includes(name));
@@ -382,7 +382,7 @@ test('only previous-week awards give an honest comparison on an empty home chart
   const state = empty();
   state.points = [{ ...point('prior', '2026-11-12T12:00:00Z', 8), categoryId: 'study' }];
   const chart = Home.categoryTrend({ state, now, zone });
-  assert.match(chart, /前 7 天共记了 8 分/);
+  assert.match(chart, /上个 7 天共记了 8 分/);
   assert.doesNotMatch(chart, /<polyline|data-action="home-category"/);
 });
 
@@ -403,9 +403,9 @@ test('both weeks count their own Shanghai calendar days, awards and points acros
   assert.deepEqual([prior.earned, prior.count, prior.activeDays], [9, 3, 2]);
   assert.deepEqual(prior.records.map(row => row.id), ['last-previous', 'same-previous-day', 'first-previous']);
   const chart = Home.categoryTrend({summary});
-  assert.match(chart, /前 7 天 9 分/);
-  assert.match(chart, /前 7 天 3 次/);
-  assert.match(chart, /前 7 天 2 天/);
+  assert.match(chart, /上个 7 天 9 分/);
+  assert.match(chart, /上个 7 天 3 次/);
+  assert.match(chart, /上个 7 天 2 天/);
   assert.match(chart, /data-action="home-behavior" data-id="custom:自主阅读"/);
   assert.match(chart, /2 天里记了 2 次/);
   assert.doesNotMatch(chart, /% 增长|能力/);
@@ -432,7 +432,7 @@ test('repeated behavior highlights distinct days and opens only awards for that 
   const selected = Home.summaryBody({state, summary, behaviorKey:'item:reading-a'});
   assert.match(selected, /data-week-filter="behavior:item:reading-a"/);
   assert.match(selected, /近 7 天记了 2 次，共 2 天/);
-  assert.match(selected, /前 7 天（11.8 — 11.14）记录了 3 分，1 次/);
+  assert.match(selected, /上个 7 天（11.8 — 11.14）记录了 3 分，1 次/);
   assert.deepEqual([...selected.matchAll(/data-action="record-detail" data-id="points:([^"]+)"/g)].map(match => match[1]), ['a-tuesday','a-sunday','a-prior']);
   const custom = Home.summaryBody({state, summary, behaviorKey:'custom:' + name});
   assert.match(custom, /data-week-filter="behavior:custom:阅读 &amp; 复述"/);
@@ -462,9 +462,9 @@ test('a category with fewer recorded awards remains inspectable even when its cu
   ];
   const summary = Home.analyze({state, now, zone});
   const all = Home.summaryBody({state, summary});
-  assert.match(all, /data-action="home-category" data-id="study"[^>]*aria-label="学习，前 7 天记了 2 次，近 7 天记了 0 次/);
+  assert.match(all, /data-action="home-category" data-id="study"[^>]*aria-label="学习，上个 7 天记了 2 次，近 7 天记了 0 次/);
   const selected = Home.summaryBody({state, summary, categoryId:'study'});
-  assert.match(selected, /查看前 7 天的 2 笔加分/);
+  assert.match(selected, /查看上个 7 天的 2 笔加分/);
   assert.match(selected, /11月12日 12:00/);
   assert.doesNotMatch(selected, /公园散步/);
   const behavior = Home.summaryBody({state, summary, behaviorKey:'custom:读绘本'});
@@ -474,4 +474,23 @@ test('a category with fewer recorded awards remains inspectable even when its cu
   const expired = Home.summaryBody({state, today:'2026-12-20', zone, behaviorKey:'custom:读绘本'});
   assert.match(expired, /<option value="behavior:custom:读绘本" selected/);
   assert.doesNotMatch(expired, /data-action="record-detail"/);
+});
+
+test('home renders inline photo icon badges without photo text and modularizes summary tabs cleanly', () => {
+  const state = empty();
+  state.points = [{ ...point('with-photos', now, 5, '带照片加分'), categoryId: 'study', photoIds: ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] }];
+  const summary = Home.analyze({ state, now, zone });
+  const homeHtml = Home.render({ summary });
+  assert.doesNotMatch(homeHtml, /张照片<\/span>/);
+  assert.doesNotMatch(homeHtml, /\d+\/7 天/);
+  assert.match(homeHtml, /class="points-record-photo-badge"[^>]*aria-label="2 张照片"/);
+  const overviewHtml = Home.summaryBody({ state, summary });
+  assert.match(overviewHtml, /data-week-tab="overview"/);
+  assert.match(overviewHtml, /data-week-panel="overview">/);
+  assert.match(overviewHtml, /data-week-panel="behaviors" hidden/);
+  assert.match(overviewHtml, /data-week-panel="daily" hidden/);
+  const dailyHtml = Home.summaryBody({ state, summary, weekTab: 'daily' });
+  assert.match(dailyHtml, /data-week-tab="daily"/);
+  assert.match(dailyHtml, /data-week-panel="overview" hidden/);
+  assert.match(dailyHtml, /data-week-panel="daily">/);
 });
