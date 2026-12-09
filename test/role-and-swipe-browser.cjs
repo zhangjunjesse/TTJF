@@ -198,17 +198,64 @@ Q.execute(async function () {
     assert.ok(await page.$eval('.island-earn-page', el => el.innerText.includes('独立阅读')));
     await saveShot(page, '02-child-island-earn', shots);
 
+    // Clicking preset items from 赚星星 isolates per-item drafts without overwriting fields.
+    await click(page, '.island-earn-page [data-action="child-earn-preset"][data-id="preset-read"]');
+    await page.waitForSelector('.sheet[data-form-kind="pointRequest"]', { visible: true });
+    assert.equal(await page.$eval('#editor-form [name="name"]', el => el.value), '独立阅读');
+    await click(page, '.sheet-header ' + action('form-close'));
+    await B.noSheet(page);
+
+    await click(page, '.island-earn-page [data-action="child-earn-preset"][data-id="preset-clean"]');
+    await page.waitForSelector('.sheet[data-form-kind="pointRequest"]', { visible: true });
+    assert.equal(await page.$eval('#editor-form [name="name"]', el => el.value), '整理房间');
+    assert.equal(await page.$eval('#editor-form [name="points"]', el => el.value), '5');
+    await click(page, '.sheet-header ' + action('form-close'));
+    await B.noSheet(page);
+
+    // Return path 1: bottom nav 小岛 tab from 赚星星.
+    await click(page, '.child-bottom-nav ' + action('child-tab', 'home'));
+    await page.waitForSelector('.island-hero', { visible: true });
+    assert.equal((await ui(page)).childTab, 'home');
+
+    // Return path 2: top ← 回小岛 button from 赚星星.
+    await click(page, action('child-tab', 'earn'));
+    await page.waitForSelector('.island-earn-page', { visible: true });
+    await click(page, '.island-earn-page .island-back-btn');
+    await page.waitForSelector('.island-hero', { visible: true });
+    assert.equal((await ui(page)).childTab, 'home');
+
+    // Return path 3: left-edge swipe back from 赚星星.
+    await click(page, action('child-tab', 'earn'));
+    await page.waitForSelector('.island-earn-page', { visible: true });
+    await touchSwipe(cdp, { startX: 10, startY: 420, endX: 260, endY: 424 });
+    await page.waitForFunction(() => window.FamilyDemo.getUI().childTab === 'home' && !!document.querySelector('.island-hero'), { timeout: 6000 });
+    await B.delay(150);
+
     // Tab 3: 心愿铺 (request-only without parent management buttons)
     await click(page, action('child-tab', 'shop'));
     await page.waitForSelector('.island-shop-page', { visible: true });
     assert.ok(await page.$eval('.island-shop-page', el => el.innerText.includes('乐高积木')));
+    const shopHit = await page.evaluate(() => {
+      const btn = document.querySelector('.island-shop-page [data-action="redeem"]');
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const hitActionEl = hit ? hit.closest('[data-action]') : null;
+      return {
+        expectedId: btn.dataset.id,
+        hitAction: hitActionEl ? hitActionEl.dataset.action : null,
+        hitId: hitActionEl ? hitActionEl.dataset.id : null
+      };
+    });
+    assert.deepEqual(shopHit, { expectedId: 'gift-lego', hitAction: 'redeem', hitId: 'gift-lego' }, 'Gift card hit-test must target redeem rather than records overlay');
     for (const forbidden of ['reward-new', 'reward-list', 'reward-edit', 'gift-redeem-now']) {
       assert.equal(await page.$(action(forbidden)), null, 'Child shop must hide ' + forbidden);
     }
     await saveShot(page, '03-child-island-shop', shots);
 
-    await click(page, action('child-tab', 'home'));
+    await click(page, '.island-shop-page .island-back-btn');
     await page.waitForSelector('.island-hero', { visible: true });
+    assert.equal((await ui(page)).childTab, 'home');
   });
 
   await Q.check('Child submits a point request with stepper + photo attachment and views it in My Requests', async () => {
@@ -482,6 +529,62 @@ Q.execute(async function () {
       for (const tab of portHome.tabs) {
         assert.ok(tab.width >= 120 && tab.width <= 190 && tab.height >= 48, 'Portrait iPad tab width: ' + JSON.stringify(tab));
       }
+
+      // Simulate iPad Home-Screen suspend on 赚星星 (stale --app-height: 1180px) and reopen in landscape (1024x768).
+      await click(page, '.child-bottom-nav ' + action('child-tab', 'earn'));
+      await page.waitForSelector('.island-earn-page', { visible: true });
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty('--app-height', '1180px');
+      });
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1024,
+        height: 768,
+        deviceScaleFactor: 2,
+        mobile: false,
+        screenWidth: 1024,
+        screenHeight: 768
+      });
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('pageshow'));
+        window.dispatchEvent(new Event('orientationchange'));
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.waitForFunction(() => {
+        const shell = document.querySelector('.app-shell');
+        const appHeight = getComputedStyle(document.documentElement).getPropertyValue('--app-height').trim();
+        return window.innerWidth === 1024 && window.innerHeight === 768 && shell && Math.round(shell.getBoundingClientRect().height) === 768 && appHeight === '768px';
+      }, { timeout: 6000 });
+      await B.delay(100);
+
+      const resumed = await page.evaluate(() => {
+        const shell = document.querySelector('.app-shell').getBoundingClientRect();
+        const nav = document.querySelector('.child-bottom-nav').getBoundingClientRect();
+        const hits = [...document.querySelectorAll('.child-bottom-nav [data-action="child-tab"]')].map(el => {
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const hitBtn = hit ? hit.closest('[data-action="child-tab"]') : null;
+          return {
+            id: el.dataset.id,
+            hitId: hitBtn ? hitBtn.dataset.id : null,
+            top: r.top,
+            bottom: r.bottom
+          };
+        });
+        return { shellHeight: Math.round(shell.height), navTop: nav.top, navBottom: nav.bottom, hits };
+      });
+      assert.equal((await ui(page)).childTab, 'earn', 'Resume keeps childTab on 赚星星 until tapped back');
+      assert.equal(resumed.shellHeight, 768, 'App shell adapts to resumed viewport height');
+      assert.ok(resumed.navTop >= 0 && resumed.navBottom <= 768, 'Bottom nav stays inside resumed viewport: ' + JSON.stringify(resumed));
+      assert.deepEqual(resumed.hits.map(h => h.hitId), ['home', 'earn', 'shop'], 'All 3 bottom nav tabs respond cleanly to hit-testing after resume');
+
+      await click(page, '.child-bottom-nav ' + action('child-tab', 'home'));
+      await page.waitForSelector('.island-hero', { visible: true });
+      await page.waitForFunction(() => {
+        const primary = document.querySelector('.island-primary-col');
+        const feed = document.querySelector('.island-feed-col');
+        return primary && feed && feed.getBoundingClientRect().left > primary.getBoundingClientRect().right;
+      }, { timeout: 6000 });
     } finally {
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 390,
