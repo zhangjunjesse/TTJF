@@ -107,7 +107,10 @@ test('child role isolation blocks parent actions, assistant endpoints, family ma
     { id: 'c-block-8', type: 'redemption.approve', requestId: 'req-1', expectedPoints: 5 },
     { id: 'c-block-9', type: 'task.save', task: { type: 'task', title: '练琴', date: '2026-11-17', time: '' } },
     { id: 'c-block-10', type: 'profile.update', childName: '改名', childAvatar: '' },
-    { id: 'c-block-11', type: 'settings.update', childName: '改名', settings: { monthEndDays: 5 } }
+    { id: 'c-block-11', type: 'settings.update', childName: '改名', settings: { monthEndDays: 5 } },
+    { id: 'c-block-12', type: 'points.delete', pointId: 'p1', restorePoints: true },
+    { id: 'c-block-13', type: 'redemption.delete', redemptionId: 'r1', restorePoints: true },
+    { id: 'c-block-14', type: 'reward.delete', rewardId: 'gift-1' }
   ];
   for (const action of parentActions) {
     const res = await H.request(f.server, 'POST', '/api/action', { revision: 1, action }, owner);
@@ -251,4 +254,85 @@ test('child point request with photo, parent zero-PIN approve/reject, and remove
   assert.equal(rejectedRow.status, 'rejected');
   assert.equal(rejectedRow.reviewNote, '阳台还没扫哦');
   assert.equal(M.totals(rejectRes.body.state).earned, 8);
+});
+
+test('parent deletes award/redemption records and rewards with SQLite persistence, idempotency, child isolation, and photo denial', async t => {
+  const f = await H.fixture(t);
+  const parent = await H.family(f, await H.register(f, 'delete-api-parent@example.test'));
+  const child = { ...(await H.login(f, parent.email, H.PASSWORD, f.server, { role: 'child' })), familyId: parent.familyId };
+
+  const photoId = (await H.request(f.server, 'POST', '/api/award-photos', { dataUrl: PHOTO }, parent)).body.photoId;
+  let rev = 1;
+  async function commit(actor, action) {
+    const res = await H.request(f.server, 'POST', '/api/action', { revision: rev, action }, actor);
+    if (res.status === 200) rev = res.body.revision;
+    return res;
+  }
+
+  assert.equal((await commit(parent, { id: 'pt-photo', type: 'points.add', name: '拍照练字', points: 10, photoIds: [photoId] })).status, 200);
+  assert.equal((await commit(parent, { id: 'pt-big', type: 'points.add', name: '坚持一周', points: 25 })).status, 200);
+  assert.equal((await commit(parent, { id: 'rw-a', type: 'reward.save', reward: { id: 'rw-a', name: '积木', points: 8, category: 'daily', enabled: true, icon: 'pencil' } })).status, 200);
+  assert.equal((await commit(parent, { id: 'rw-b', type: 'reward.save', reward: { id: 'rw-b', name: '贴纸', points: 5, category: 'daily', enabled: true, icon: 'pencil' } })).status, 200);
+  assert.equal((await commit(parent, { id: 'set-wish', type: 'settings.update', settings: { monthEndDays: 3, preferredReward: 'rw-a' } })).status, 200);
+  assert.equal((await commit(parent, { id: 'rd-a', type: 'reward.redeem', rewardId: 'rw-a', expectedPoints: 8 })).status, 200);
+  assert.equal((await commit(parent, { id: 'rd-b', type: 'reward.redeem', rewardId: 'rw-b', expectedPoints: 5 })).status, 200);
+  assert.equal((await H.request(f.server, 'POST', '/api/award-photos/read', { photoId }, parent)).status, 200);
+
+  for (const act of [
+    { id: 'child-del-pt', type: 'points.delete', pointId: 'points-pt-photo', restorePoints: true },
+    { id: 'child-del-rd', type: 'redemption.delete', redemptionId: 'redeem-rd-a', restorePoints: true },
+    { id: 'child-del-rw', type: 'reward.delete', rewardId: 'rw-a' }
+  ]) {
+    const denied = await commit(child, act);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.code, 'PARENT_ROLE_REQUIRED');
+  }
+
+  const overdraw = await commit(parent, { id: 'del-pt-over', type: 'points.delete', pointId: 'points-pt-big', restorePoints: true });
+  assert.equal(overdraw.status, 400);
+  assert.equal(overdraw.body.code, 'VALIDATION_ERROR');
+
+  const delPhotoCmd = { id: 'del-pt-photo', type: 'points.delete', pointId: 'points-pt-photo', restorePoints: true };
+  const afterPhotoDel = await commit(parent, delPhotoCmd);
+  assert.equal(afterPhotoDel.status, 200);
+  assert.deepEqual(M.totals(afterPhotoDel.body.state), { earned: 25, spent: 13, available: 12 });
+  const photoReplay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: delPhotoCmd }, parent);
+  assert.equal(photoReplay.status, 200);
+  assert.deepEqual(photoReplay.body, afterPhotoDel.body);
+  assert.equal((await H.request(f.server, 'POST', '/api/award-photos/read', { photoId }, parent)).status, 404);
+
+  const afterKeepPt = await commit(parent, { id: 'del-pt-keep', type: 'points.delete', pointId: 'points-pt-big', restorePoints: false });
+  assert.equal(afterKeepPt.status, 200);
+  assert.deepEqual(afterKeepPt.body.state.points, []);
+  assert.deepEqual(afterKeepPt.body.state.balanceAdjustments, { earned: 25, spent: 0 });
+  assert.deepEqual(M.totals(afterKeepPt.body.state), { earned: 25, spent: 13, available: 12 });
+
+  const afterRefund = await commit(parent, { id: 'del-rd-refund', type: 'redemption.delete', redemptionId: 'redeem-rd-a', restorePoints: true });
+  assert.equal(afterRefund.status, 200);
+  assert.deepEqual(M.totals(afterRefund.body.state), { earned: 25, spent: 5, available: 20 });
+
+  const afterKeepRd = await commit(parent, { id: 'del-rd-keep', type: 'redemption.delete', redemptionId: 'redeem-rd-b', restorePoints: false });
+  assert.equal(afterKeepRd.status, 200);
+  assert.deepEqual(afterKeepRd.body.state.redemptions, []);
+  assert.deepEqual(afterKeepRd.body.state.balanceAdjustments, { earned: 25, spent: 5 });
+  assert.deepEqual(M.totals(afterKeepRd.body.state), { earned: 25, spent: 5, available: 20 });
+
+  const pendingReq = await commit(child, { id: 'child-req-rw-a', type: 'redemption.request', rewardId: 'rw-a' });
+  assert.equal(pendingReq.status, 200);
+  assert.equal((await commit(parent, { id: 'del-rw-blocked', type: 'reward.delete', rewardId: 'rw-a' })).status, 400);
+  assert.equal((await commit(child, { id: 'child-cancel-rw-a', type: 'redemption.cancel', requestId: 'request-child-req-rw-a' })).status, 200);
+
+  const delRewardCmd = { id: 'del-rw-a', type: 'reward.delete', rewardId: 'rw-a' };
+  const afterRewardDel = await commit(parent, delRewardCmd);
+  assert.equal(afterRewardDel.status, 200);
+  assert.equal(afterRewardDel.body.state.settings.preferredReward, '');
+  assert.equal(afterRewardDel.body.state.rewards.some(r => r.id === 'rw-a'), false);
+  const rewardReplay = await H.request(f.server, 'POST', '/api/action', { revision: 5, action: delRewardCmd }, parent);
+  assert.equal(rewardReplay.status, 200);
+  assert.deepEqual(rewardReplay.body, afterRewardDel.body);
+
+  const reloaded = await H.request(f.server, 'GET', '/api/state', undefined, parent);
+  assert.equal(reloaded.status, 200);
+  assert.equal(reloaded.body.revision, rev);
+  assert.deepEqual(reloaded.body.state, afterRewardDel.body.state);
 });
