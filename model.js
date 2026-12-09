@@ -19,7 +19,7 @@
   ];
   var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
   var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'pointCategory.save', 'pointItem.save',
-    'pointItem.delete', 'reward.save', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
+    'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
 
   function allowsParentDevice(action, scopeVersion) {
     if (scopeVersion === 1) {
@@ -477,6 +477,14 @@
       member(state.pet.kind, ['plant', 'capybara'], '伙伴种类');
       text(state.pet.name, '伙伴昵称', true, 40);
     }
+    if (state.balanceAdjustments !== undefined) {
+      object(state.balanceAdjustments, '积分调整');
+      if (Object.keys(state.balanceAdjustments).some(function (key) { return key !== 'earned' && key !== 'spent'; })) {
+        fail('积分调整包含无效字段');
+      }
+      integer(state.balanceAdjustments.earned, '累计积分调整', 0);
+      integer(state.balanceAdjustments.spent, '已花积分调整', 0);
+    }
     validateRows(state.tasks, '事项', function (row) {
       member(row.type, ['task', 'event'], '事项类型');
       text(row.title, '事项标题', true, 120);
@@ -535,17 +543,23 @@
       storedTimestamp(row.updatedAt);
       optionalId(row.pointId, '加分记录标识');
       text(row.reviewNote, '审批备注', false, 500);
+      if (row.pointDeleted !== undefined) { bool(row.pointDeleted, '加分记录删除状态'); }
       if (row.status === 'pending') { pendingPointRequests += 1; }
       var linkedPoint = row.pointId ? pointsById[row.pointId] : null;
       if (row.status === 'approved') {
-        if (!linkedPoint) { fail('已批准的加分申请缺少对应加分记录'); }
-      } else if (row.pointId) { fail('未批准的加分申请不能关联加分记录'); }
+        if (row.pointDeleted === true) {
+          if (row.pointId) { fail('已删除关联记录的加分申请不能保留加分记录标识'); }
+        } else if (!linkedPoint) { fail('已批准的加分申请缺少对应加分记录'); }
+      } else {
+        if (row.pointDeleted === true) { fail('未批准的加分申请不能标记加分记录已删除'); }
+        if (row.pointId) { fail('未批准的加分申请不能关联加分记录'); }
+      }
       if (row.photoIds !== undefined) {
         awardPhotoIds(row.photoIds).forEach(function (photoId) {
           if (usedPointRequestPhotos[photoId]) { fail('照片不能重复用于多个加分申请'); }
           usedPointRequestPhotos[photoId] = true;
           if (row.status === 'approved') {
-            if (!linkedPoint || !Array.isArray(linkedPoint.photoIds) || linkedPoint.photoIds.indexOf(photoId) < 0) {
+            if (row.pointDeleted !== true && (!linkedPoint || !Array.isArray(linkedPoint.photoIds) || linkedPoint.photoIds.indexOf(photoId) < 0)) {
               fail('已批准申请的照片须保留在加分记录中');
             }
           } else if (usedPhotos[photoId]) { fail('照片不能用于多次加分'); }
@@ -592,7 +606,7 @@
     var pending = 0;
     validateRows(state.requests === undefined ? [] : state.requests, '兑换申请', function (row) {
       id(row.rewardId, '奖励标识');
-      if (!find(state.rewards, row.rewardId)) { fail('申请对应奖励不存在'); }
+      if (row.status === 'pending' && !find(state.rewards, row.rewardId)) { fail('申请对应奖励不存在'); }
       text(row.name, '奖励名称', true, 120);
       integer(row.points, '申请分值', 1);
       if (row.quantity !== undefined && row.points % integer(row.quantity, '申请数量', 1) !== 0) { fail('申请单价无效'); }
@@ -601,11 +615,19 @@
       storedTimestamp(row.createdAt);
       storedTimestamp(row.updatedAt);
       optionalId(row.redemptionId, '兑换记录标识');
+      if (row.redemptionDeleted !== undefined) { bool(row.redemptionDeleted, '兑换记录删除状态'); }
       if (row.status === 'pending') { pending += 1; }
       if (row.status === 'approved') {
-        var redemption = find(state.redemptions, row.redemptionId);
-        if (!redemption || redemption.rewardId !== row.rewardId) { fail('申请缺少对应兑换记录'); }
-      } else if (row.redemptionId) { fail('未批准的申请不能有兑换记录'); }
+        if (row.redemptionDeleted === true) {
+          if (row.redemptionId) { fail('已删除关联记录的兑换申请不能保留兑换记录标识'); }
+        } else {
+          var redemption = find(state.redemptions, row.redemptionId);
+          if (!redemption || redemption.rewardId !== row.rewardId) { fail('申请缺少对应兑换记录'); }
+        }
+      } else {
+        if (row.redemptionDeleted === true) { fail('未批准的兑换申请不能标记兑换记录已删除'); }
+        if (row.redemptionId) { fail('未批准的申请不能有兑换记录'); }
+      }
     });
     if (pending > 1) { fail('只能有一个待确认兑换申请'); }
     object(state.settings, '设置');
@@ -621,11 +643,19 @@
       seen[state.appliedActions[i]] = true;
     }
   }
+  function balanceAdjustments(state) {
+    var adj = state && state.balanceAdjustments;
+    return {
+      earned: adj && typeof adj.earned === 'number' ? adj.earned : 0,
+      spent: adj && typeof adj.spent === 'number' ? adj.spent : 0
+    };
+  }
   function totals(state) {
-    var earned = 0;
-    var spent = 0;
-    var i;
     validState(state);
+    var adj = balanceAdjustments(state);
+    var earned = adj.earned;
+    var spent = adj.spent;
+    var i;
     for (i = 0; i < state.points.length; i += 1) {
       earned += state.points[i].points;
       integer(earned, '累计积分', 0);
@@ -1366,6 +1396,45 @@
       if (!previous) { fail('加分项不存在'); }
       // Ledger rows retain their original item ID, name, points and reason.
       next.pointItems.splice(next.pointItems.indexOf(previous), 1);
+    } else if (action.type === 'points.delete') {
+      actionFields(action, ['pointId', 'restorePoints']);
+      key = id(action.pointId, '加分记录标识');
+      var restorePoints = bool(action.restorePoints, '是否扣回积分');
+      record = find(next.points, key);
+      if (!record) { fail('加分记录不存在'); }
+      var currentTotals = totals(next);
+      if (restorePoints) {
+        if (currentTotals.available < record.points) {
+          fail('剩余积分不足，无法扣回这笔加分，可选择仅删除记录并保留分数');
+        }
+      } else {
+        var earnedAdj = balanceAdjustments(next);
+        next.balanceAdjustments = { earned: earnedAdj.earned + record.points, spent: earnedAdj.spent };
+      }
+      next.points.splice(next.points.indexOf(record), 1);
+      next.pointRequests.forEach(function (row) {
+        if (row.pointId === record.id) {
+          row.pointId = '';
+          row.pointDeleted = true;
+        }
+      });
+    } else if (action.type === 'redemption.delete') {
+      actionFields(action, ['redemptionId', 'restorePoints']);
+      key = id(action.redemptionId, '兑换记录标识');
+      var refundPoints = bool(action.restorePoints, '是否退还积分');
+      record = find(next.redemptions, key);
+      if (!record) { fail('兑换记录不存在'); }
+      if (!refundPoints) {
+        var spentAdj = balanceAdjustments(next);
+        next.balanceAdjustments = { earned: spentAdj.earned, spent: spentAdj.spent + record.points };
+      }
+      next.redemptions.splice(next.redemptions.indexOf(record), 1);
+      next.requests.forEach(function (row) {
+        if (row.redemptionId === record.id) {
+          row.redemptionId = '';
+          row.redemptionDeleted = true;
+        }
+      });
     } else if (action.type === 'reward.save') {
       input = object(action.reward, '奖励');
       key = optionalId(input.id, '奖励标识') || id('reward-' + action.id, '奖励标识');
@@ -1373,6 +1442,18 @@
       record = rewardRecord(key, input, previous);
       if (previous) { next.rewards[next.rewards.indexOf(previous)] = record; }
       else { next.rewards.push(record); }
+    } else if (action.type === 'reward.delete') {
+      actionFields(action, ['rewardId']);
+      key = id(action.rewardId, '奖励标识');
+      previous = find(next.rewards, key);
+      if (!previous) { fail('礼品不存在'); }
+      if (next.requests.some(function (row) { return row.status === 'pending' && row.rewardId === previous.id; })) {
+        fail('该礼品还有待确认的兑换申请，请先处理申请后再删除');
+      }
+      next.rewards.splice(next.rewards.indexOf(previous), 1);
+      if (next.settings && next.settings.preferredReward === previous.id) {
+        next.settings.preferredReward = '';
+      }
     } else if (action.type === 'settings.update') {
       input = object(action.settings, '设置');
       next.settings.monthEndDays = integer(field(input, state.settings, 'monthEndDays'), '月末天数', 1, 31);

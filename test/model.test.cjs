@@ -1107,6 +1107,144 @@ test('invalid or colliding atomic-template credits leave neither a template nor 
   assert.equal(ordinary.points[ordinary.points.length - 1].itemId, '');
 });
 
+test('points.delete supports restoring or keeping points, checks balance, and cleans approved pointRequests', () => {
+  const base = freeze(seed());
+  const firstPoint = base.points[0];
+  const restoredCmd = { id: 'del-pt-restore', type: 'points.delete', pointId: firstPoint.id, restorePoints: true };
+  const restored = Model.apply(base, restoredCmd, NOW);
+  assert.equal(restored.points.some(row => row.id === firstPoint.id), false);
+  assert.equal(restored.balanceAdjustments, undefined);
+  assert.deepEqual(Model.totals(restored), { earned: 108, spent: 40, available: 68 });
+  assert.equal(Model.growth(restored).xp, 108);
+  assert.equal(Model.apply(restored, restoredCmd, NOW), restored);
+  assert.throws(() => action(restored, 'points.delete', { pointId: firstPoint.id, restorePoints: true }), /加分记录不存在/);
+
+  const kept = action(restored, 'points.delete', { pointId: restored.points[0].id, restorePoints: false });
+  assert.deepEqual(kept.balanceAdjustments, { earned: 20, spent: 0 });
+  assert.deepEqual(Model.totals(kept), { earned: 108, spent: 40, available: 68 });
+  assert.equal(Model.growth(kept).xp, 108);
+  assert.deepEqual(Model.normalize(JSON.parse(JSON.stringify(kept))), kept);
+
+  let tight = Model.createEmptyFamily({ childName: '小禾' }, NOW);
+  tight = action(tight, 'reward.save', { reward: { id: 'gift-1', name: '绘本', points: 15 } });
+  tight = action(tight, 'points.add', { name: '整理', points: 20 });
+  tight = action(tight, 'reward.redeem', { rewardId: 'gift-1', expectedPoints: 15 });
+  const bigId = tight.points[0].id;
+  assert.throws(() => action(freeze(tight), 'points.delete', { pointId: bigId, restorePoints: true }), /剩余积分不足，无法扣回/);
+  const keptTight = action(tight, 'points.delete', { pointId: bigId, restorePoints: false });
+  assert.deepEqual(keptTight.points, []);
+  assert.deepEqual(Model.totals(keptTight), { earned: 20, spent: 15, available: 5 });
+
+  const photoId = '11111111-1111-4111-8111-111111111111';
+  let reqState = action(seed(), 'points.request', { name: '洗碗', points: 6, photoIds: [photoId] });
+  const reqId = reqState.pointRequests[0].id;
+  reqState = action(reqState, 'points.approve', { requestId: reqId, points: 6 });
+  const approvedPointId = reqState.pointRequests[0].pointId;
+  const afterReqDelete = action(reqState, 'points.delete', { pointId: approvedPointId, restorePoints: true });
+  assert.equal(afterReqDelete.pointRequests[0].pointId, '');
+  assert.equal(afterReqDelete.pointRequests[0].pointDeleted, true);
+  assert.deepEqual(Model.normalize(afterReqDelete), afterReqDelete);
+
+  for (const bad of [
+    { pointId: '', restorePoints: true },
+    { pointId: 'seed-p1', restorePoints: 'true' },
+    { pointId: 'seed-p1', restorePoints: true, extra: 1 },
+    { pointId: 'missing', restorePoints: false }
+  ]) {
+    assert.throws(() => action(seed(), 'points.delete', bad), Error);
+  }
+  for (const adj of [null, [], 'bad', {}, { earned: 0 }, { earned: -1, spent: 0 }, { earned: 1.5, spent: 0 },
+    { earned: Number.MAX_SAFE_INTEGER + 1, spent: 0 }, { earned: 0, spent: 0, extra: 1 }]) {
+    const broken = seed();
+    broken.balanceAdjustments = adj;
+    assert.throws(() => Model.totals(broken), /调整|整数|格式/);
+  }
+  const badReq1 = seed();
+  badReq1.pointRequests.push({ id: 'pr-1', itemId: '', name: '读', points: 1, reason: '', status: 'pending',
+    createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), pointId: '', reviewNote: '', pointDeleted: true });
+  assert.throws(() => Model.totals(badReq1), /加分申请/);
+  const badReq2 = JSON.parse(JSON.stringify(afterReqDelete));
+  badReq2.pointRequests[0].pointDeleted = 'yes';
+  assert.throws(() => Model.totals(badReq2), /是或否/);
+  const badReq3 = JSON.parse(JSON.stringify(afterReqDelete));
+  badReq3.pointRequests[0].pointId = 'seed-p1';
+  assert.throws(() => Model.totals(badReq3), /不能保留加分记录标识/);
+});
+
+test('redemption.delete supports refunding or keeping spent points, cleans approved requests, and validates state', () => {
+  const base = freeze(seed());
+  const firstRedeem = base.redemptions[0];
+  const refundCmd = { id: 'del-red-refund', type: 'redemption.delete', redemptionId: firstRedeem.id, restorePoints: true };
+  const refunded = Model.apply(base, refundCmd, NOW);
+  assert.equal(refunded.redemptions.some(row => row.id === firstRedeem.id), false);
+  assert.equal(refunded.balanceAdjustments, undefined);
+  assert.deepEqual(Model.totals(refunded), { earned: 128, spent: 28, available: 100 });
+  assert.equal(Model.apply(refunded, refundCmd, NOW), refunded);
+  assert.throws(() => action(refunded, 'redemption.delete', { redemptionId: firstRedeem.id, restorePoints: true }), /兑换记录不存在/);
+
+  const secondRedeem = refunded.redemptions[0];
+  const kept = action(refunded, 'redemption.delete', { redemptionId: secondRedeem.id, restorePoints: false });
+  assert.deepEqual(kept.balanceAdjustments, { earned: 0, spent: 8 });
+  assert.deepEqual(Model.totals(kept), { earned: 128, spent: 28, available: 100 });
+  assert.deepEqual(Model.normalize(JSON.parse(JSON.stringify(kept))), kept);
+
+  let reqState = action(seed(), 'redemption.request', { rewardId: 'reward-pencil' });
+  reqState = action(reqState, 'redemption.approve', { requestId: reqState.requests[0].id, expectedPoints: 12 });
+  const approvedId = reqState.requests[0].redemptionId;
+  const deletedReqRedemption = action(reqState, 'redemption.delete', { redemptionId: approvedId, restorePoints: true });
+  assert.equal(deletedReqRedemption.requests[0].redemptionId, '');
+  assert.equal(deletedReqRedemption.requests[0].redemptionDeleted, true);
+  assert.deepEqual(Model.normalize(deletedReqRedemption), deletedReqRedemption);
+
+  for (const bad of [
+    { redemptionId: '', restorePoints: true },
+    { redemptionId: 'seed-r1', restorePoints: 1 },
+    { redemptionId: 'seed-r1', restorePoints: true, extra: 1 },
+    { redemptionId: 'missing', restorePoints: false }
+  ]) {
+    assert.throws(() => action(seed(), 'redemption.delete', bad), Error);
+  }
+  const badRed1 = seed();
+  badRed1.requests.push({ id: 'rr-1', rewardId: 'reward-pencil', name: '铅笔', points: 12, category: 'daily',
+    status: 'cancelled', createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), redemptionId: '', redemptionDeleted: true });
+  assert.throws(() => Model.totals(badRed1), /兑换申请/);
+  const badRed2 = JSON.parse(JSON.stringify(deletedReqRedemption));
+  badRed2.requests[0].redemptionDeleted = 'true';
+  assert.throws(() => Model.totals(badRed2), /是或否/);
+  const badRed3 = JSON.parse(JSON.stringify(deletedReqRedemption));
+  badRed3.requests[0].redemptionId = 'seed-r1';
+  assert.throws(() => Model.totals(badRed3), /不能保留兑换记录标识/);
+});
+
+test('reward.delete clears preferredReward, preserves historical records/requests, and blocks pending requests', () => {
+  let state = action(seed(), 'redemption.request', { rewardId: 'reward-pencil' });
+  const firstReqId = state.requests[0].id;
+  state = action(state, 'redemption.cancel', { requestId: firstReqId });
+  state = action(state, 'redemption.request', { rewardId: 'reward-pencil' });
+  const pendingReqId = state.requests[1].id;
+
+  assert.throws(() => action(freeze(state), 'reward.delete', { rewardId: 'reward-pencil' }), /待确认的兑换申请/);
+  const deletedTrip = action(state, 'reward.delete', { rewardId: 'reward-trip' });
+  assert.equal(deletedTrip.settings.preferredReward, '');
+  assert.equal(deletedTrip.rewards.some(row => row.id === 'reward-trip'), false);
+
+  let approvedState = action(deletedTrip, 'redemption.approve', { requestId: pendingReqId, expectedPoints: 12 });
+  const delCmd = { id: 'del-pencil', type: 'reward.delete', rewardId: 'reward-pencil' };
+  approvedState = Model.apply(approvedState, delCmd, NOW);
+  assert.equal(approvedState.rewards.some(row => row.id === 'reward-pencil'), false);
+  assert.equal(approvedState.requests.length, 2);
+  assert.equal(approvedState.redemptions.some(row => row.rewardId === 'reward-pencil'), true);
+  assert.deepEqual(Model.normalize(approvedState), approvedState);
+  assert.equal(Model.apply(approvedState, delCmd, NOW), approvedState);
+  assert.throws(() => action(approvedState, 'reward.delete', { rewardId: 'reward-pencil' }), /礼品不存在/);
+  assert.throws(() => action(approvedState, 'reward.delete', { rewardId: 'reward-eraser', extra: true }), /客户端字段/);
+
+  for (const act of ['points.delete', 'redemption.delete', 'reward.delete']) {
+    assert.equal(Model.allowsParentDevice({ type: act }, 2), true);
+    assert.equal(Model.allowsParentDevice({ type: act }, 1), false);
+  }
+});
+
 
 
 

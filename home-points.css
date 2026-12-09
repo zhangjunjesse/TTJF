@@ -671,7 +671,7 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .sheet.ledger-sheet[data-form-kind="points"] .template-duplicate { padding: 10px 12px; border: 1px solid #e4d8c3; border-radius: 11px; color: #7c5629; background: #f8f3ea; box-shadow: none; }
 .sheet.ledger-sheet[data-form-kind="points"] .template-duplicate .text-button { min-height: 48px; color: #2a5182; }
 .sheet.ledger-sheet[data-form-kind="pointItem"] .template-help { margin: 0 0 24px; padding: 0 0 18px; border-bottom: 1px solid #e6e3dc; color: #5c636e; font-size: 13px; line-height: 22px; }
-.sheet.ledger-sheet[data-form-kind="pointItem"] .btn.danger { min-height: 48px; margin-top: 4px; padding: 11px 14px; border: 1px solid #e8c7c6; border-radius: 11px; color: #a63c3a; background: #fff; box-shadow: none; font-size: 14px; }
+.sheet.ledger-sheet:is([data-form-kind="pointItem"], [data-form-kind="reward"]) .btn.danger { min-height: 48px; margin-top: 4px; padding: 11px 14px; border: 1px solid #e8c7c6; border-radius: 11px; color: #a63c3a; background: #fff; box-shadow: none; font-size: 14px; }
 .sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create { gap: 5px; min-height: 48px; padding-inline: 12px; border: 0; border-radius: 12px; color: #2a5182; background: #edf2f8; box-shadow: none; font-size: 14px; line-height: 22px; font-weight: 600; }
 .sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create .icon { width: 17px; height: 17px; margin: 0; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-list { overflow: hidden; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
@@ -1035,6 +1035,46 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .points-record-detail-note { margin: 0 0 24px; }
 .points-record-detail-note > h4 { margin: 0 0 8px; font-size: 14px; line-height: 22px; font-weight: 650; }
 .points-record-detail-note > p { margin: 0; color: #5c636e; font-size: 15px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="recordDetail"] .sheet-footer > .btn.danger { min-height: 48px; border: 1px solid #e8c7c6; border-radius: 13px; color: #a63c3a; background: #fff; box-shadow: none; font-size: 15px; }
+@media (hover: hover) {
+  .sheet.ledger-sheet:is([data-form-kind="pointItem"], [data-form-kind="reward"]) .btn.danger:hover,
+  .sheet.ledger-sheet[data-form-kind="recordDetail"] .sheet-footer > .btn.danger:hover { background: #fbeded; }
+}
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-body { padding: 20px 22px 24px; color: #1e242e; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary { margin-bottom: 18px; padding: 14px 16px; border: 1px solid #e6e3dc; border-radius: 16px; background: #f7f6f2; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary-head { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(42%); align-items: baseline; gap: 6px 12px; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-kind { display: block; margin-bottom: 2px; color: #5c636e; font-size: 12px; line-height: 18px; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary-head h3 { min-width: 0; margin: 0; font-size: 18px; line-height: 26px; font-weight: 650; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points { color: #2a5182; font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.03em; text-align: right; font-variant-numeric: tabular-nums; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points.is-spent { color: #7c5629; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points small { margin-left: 2px; font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-meta { display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e6e3dc; color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-group { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-group > legend { margin-bottom: 10px; padding: 0; color: #1e242e; font-size: 15px; line-height: 22px; font-weight: 650; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 12px; min-height: 52px; padding: 14px 16px; border: 1px solid #d5d0c7; border-radius: 14px; background: #ffffff; cursor: pointer; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card > input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; accent-color: #2e578b; cursor: pointer; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:checked) { border-color: #2e578b; background: #edf2f8; box-shadow: 0 0 0 1px #2e578b; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:focus-visible) { outline: 2px solid #2e578b; outline-offset: 2px; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card.is-disabled,
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:disabled) { border-color: #e6e3dc; background: #f4f2ed; color: #555b65; cursor: not-allowed; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:disabled) > input { cursor: not-allowed; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy { display: grid; gap: 3px; min-width: 0; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy strong { color: inherit; font-size: 15px; line-height: 22px; font-weight: 650; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy small { color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy .delete-choice-note { color: #8b302b; font-weight: 550; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer { gap: 10px; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn { margin-left: 0; min-height: 48px; border-radius: 13px; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.outline { flex: 1; border: 1px solid #d5d0c7; color: #1e242e; background: #ffffff; }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:enabled { flex: 1.6; border: 1px solid #872e2c; color: #ffffff; background: linear-gradient(180deg, #b04442, #943432); font-weight: 700; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 6px 14px -8px rgba(148, 52, 50, .42); }
+.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:disabled { flex: 1.6; border: 1px solid #dad6ce; color: #555b65; background: #ebe8e1; box-shadow: none; }
+@media (hover: hover) {
+  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:enabled:hover { border-color: #702422; background: linear-gradient(180deg, #a33b39, #842c2a); }
+}
+@media (forced-colors: active) {
+  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary,
+  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card { border: 1px solid CanvasText; }
+  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:checked) { border: 2px solid Highlight; }
+}
 @media (hover: hover) {
   .sheet[data-form-kind="records"] .points-ledger .record-row:hover { background: #f7f6f2; }
 }
