@@ -164,15 +164,24 @@ Q.execute(async function () {
     await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'child' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
   });
 
-  await Q.check('Child mode isolates UI surfaces, hides reminders entirely and keeps rewards request-only', async () => {
+  await Q.check('Child mode isolates UI surfaces, hides reminders entirely and renders 3-tab Starlight Island navigation', async () => {
     assert.equal((await ui(page)).role, 'child');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('role-child')), true);
     assert.equal(await page.$(action('assistant-open')), null, 'AI assistant entry is hidden in child mode');
     assert.equal(await page.$('.home-mode-switch button'), null, 'Companion tab is hidden in child mode');
     assert.equal(await page.$('.home-header ' + action('profile-edit')), null, 'Child profile header is read-only');
-    assert.equal(await page.$('.bottom-nav'), null, 'Child mode removes bottom navigation and reminders entry');
     assert.equal(await page.$(action('nav', 'reminders')), null, 'Reminders tab is absent in child mode');
+
+    const childTabs = await page.$$eval('.child-bottom-nav [data-action="child-tab"]', nodes => nodes.map(n => {
+      const r = n.getBoundingClientRect();
+      return { id: n.dataset.id, width: r.width, height: r.height };
+    }));
+    assert.deepEqual(childTabs.map(t => t.id), ['home', 'earn', 'shop']);
+    for (const tab of childTabs) {
+      assert.ok(tab.width >= 48 && tab.height >= 48, 'Child tab meets 48px target: ' + JSON.stringify(tab));
+    }
     assert.ok(await Q.visible(page, '.child-goal-card'), 'Wishlist goal card renders on Child Home');
-    await saveShot(page, '02-child-home', shots);
+    await saveShot(page, '01-child-island-home', shots);
 
     // Server enforces no reminder actions from child session.
     const st = await env.api(page, '/api/state');
@@ -183,20 +192,31 @@ Q.execute(async function () {
     assert.equal(blockedTask.status, 403);
     assert.equal(blockedTask.body.code, 'PARENT_ROLE_REQUIRED');
 
-    // Rewards: request-only without parent management buttons.
-    await click(page, action('jump-rewards'));
-    await page.waitForSelector('.sheet[data-form-kind="rewards"]', { visible: true });
+    // Tab 2: 赚星星
+    await click(page, action('child-tab', 'earn'));
+    await page.waitForSelector('.island-earn-page', { visible: true });
+    assert.ok(await page.$eval('.island-earn-page', el => el.innerText.includes('独立阅读')));
+    await saveShot(page, '02-child-island-earn', shots);
+
+    // Tab 3: 心愿铺 (request-only without parent management buttons)
+    await click(page, action('child-tab', 'shop'));
+    await page.waitForSelector('.island-shop-page', { visible: true });
+    assert.ok(await page.$eval('.island-shop-page', el => el.innerText.includes('乐高积木')));
     for (const forbidden of ['reward-new', 'reward-list', 'reward-edit', 'gift-redeem-now']) {
-      assert.equal(await page.$('.sheet ' + action(forbidden)), null, 'Child rewards must hide ' + forbidden);
+      assert.equal(await page.$(action(forbidden)), null, 'Child shop must hide ' + forbidden);
     }
-    await click(page, '.sheet-header ' + action('form-close'));
-    await B.noSheet(page);
+    await saveShot(page, '03-child-island-shop', shots);
+
+    await click(page, action('child-tab', 'home'));
+    await page.waitForSelector('.island-hero', { visible: true });
   });
 
-  await Q.check('Child submits a point request with photo attachment and views it in My Requests', async () => {
+  await Q.check('Child submits a point request with stepper + photo attachment and views it in My Requests', async () => {
     const before = await totals(page);
     await click(page, action('child-point-request'));
     await page.waitForSelector('.sheet[data-form-kind="pointRequest"]', { visible: true });
+    await click(page, action('point-request-step', '1'));
+    assert.equal(await page.$eval('#editor-form [name="points"]', el => el.value), '6', 'Child points stepper increments score');
     await B.fillForm(page, { name: '主动整理房间', points: 5, reason: '整理得很干净' });
 
     const [chooser] = await Promise.all([
@@ -212,7 +232,7 @@ Q.execute(async function () {
       const saveBtn = document.querySelector('.sheet-save[type="submit"][form="editor-form"]');
       return saveBtn && !saveBtn.disabled;
     }, { timeout: 8000 });
-    await saveShot(page, '03-child-point-request-form', shots);
+    await saveShot(page, '04-child-island-request-form', shots);
 
     await click(page, Q.save);
     await B.noSheet(page);
@@ -357,6 +377,7 @@ Q.execute(async function () {
     assert.ok(reqText.includes('已通过'));
     assert.ok(reqText.includes('家长回复：非常棒'));
     assert.ok(/6\s*分/.test(reqText));
+    await saveShot(page, '05-child-island-after-approve', shots);
   });
 
   await Q.check('No uncaught page errors occurred during role switch or edge swipe gestures', async () => {

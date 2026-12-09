@@ -366,7 +366,7 @@
       return '<div class="points-record-day' + (day.key === summary.today ? ' is-today' : '') + '"><h3 id="' + headingId + '"><time datetime="' + esc(day.key) + '">' + esc(day.label) + '</time></h3>' +
         '<ul class="points-recent-list" role="list" aria-labelledby="' + headingId + '">' + day.entries.join('') + '</ul></div>';
     });
-    return '<section class="points-recent points-paper" aria-labelledby="points-recent-heading"><div class="points-section-heading"><h2 id="points-recent-heading">最近记录</h2>' +
+    return '<section class="points-recent points-paper" aria-labelledby="points-recent-heading"><div class="points-section-heading"><h2 id="points-recent-heading">' + (options && options.childHeading ? esc(options.childHeading) : '最近记录') + '</h2>' +
       button(options, 'records', '全部' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看全部积分记录') + '</div>' +
       (days.length ? '<div class="points-record-days">' + groups.join('') + '</div>' : '<div class="points-records-empty"><p>暂无积分记录</p></div>') + '</section>';
   }
@@ -389,22 +389,33 @@
     });
     return labels;
   }
+  function starMascotSvg() {
+    return '<svg class="island-mascot" viewBox="0 0 120 120" fill="none" aria-hidden="true">' +
+      '<circle cx="60" cy="60" r="52" fill="#FFF2D6"/>' +
+      '<path d="M60 15L72.6 41.2L101.4 45.2L80.4 65.4L85.5 94L60 80.3L34.5 94L39.6 65.4L18.6 45.2L47.4 41.2L60 15Z" fill="#FFBD3D" stroke="#F59E0B" stroke-width="4" stroke-linejoin="round"/>' +
+      '<circle cx="49" cy="56" r="3.6" fill="#5C3300"/>' +
+      '<circle cx="71" cy="56" r="3.6" fill="#5C3300"/>' +
+      '<circle cx="42" cy="63" r="4.5" fill="#FF8FA3" opacity="0.65"/>' +
+      '<circle cx="78" cy="63" r="4.5" fill="#FF8FA3" opacity="0.65"/>' +
+      '<path d="M53 65C55.5 69 64.5 69 67 65" stroke="#5C3300" stroke-width="3.2" stroke-linecap="round"/>' +
+      '</svg>';
+  }
   function wishlistGoal(options, state, available) {
     var enabled = (state && state.rewards || []).filter(function (r) { return r.enabled; });
     if (!enabled.length) return '';
     var preferredId = state && state.settings && state.settings.preferredReward;
-    var target = preferredId && enabled.find(function (r) { return r.id === preferredId; });
+    var target = preferredId ? enabled.filter(function (r) { return r.id === preferredId; })[0] : null;
     if (!target) {
       var sorted = enabled.slice().sort(function (a, b) { return a.points - b.points; });
-      target = sorted.find(function (r) { return r.points > available; }) || sorted[sorted.length - 1];
+      target = sorted.filter(function (r) { return r.points > available; })[0] || sorted[sorted.length - 1];
     }
     var gap = Math.max(0, target.points - available);
-    var pct = target.points > 0 ? Math.max(available > 0 ? 6 : 0, Math.min(100, Math.round(available / target.points * 100))) : 100;
-    var hint = gap > 0 ? '还差 ' + gap + ' 分就能换「' + target.name + '」' : '积分够啦，可以去申请「' + target.name + '」';
+    var pct = target.points > 0 ? Math.max(available > 0 ? 8 : 0, Math.min(100, Math.round(available / target.points * 100))) : 100;
+    var hint = gap > 0 ? '再拿 ' + gap + ' 颗星就能换「' + target.name + '」啦' : '星星够啦！可以去申请「' + target.name + '」';
     return button(options, 'redeem',
-      '<div class="child-goal-top"><span class="child-goal-tag">心愿目标</span><span class="child-goal-cost">' + available + ' / ' + target.points + ' 分</span></div>' +
+      '<div class="child-goal-top"><span class="child-goal-tag">' + draw(options, 'spark') + '心愿目标 · ' + esc(target.name) + '</span><span class="child-goal-cost">' + available + ' / ' + target.points + '</span></div>' +
       '<div class="child-goal-track" aria-hidden="true"><span class="child-goal-fill" style="width:' + pct + '%"></span></div>' +
-      '<p class="child-goal-hint">' + esc(hint) + '</p>',
+      '<p class="child-goal-hint">' + esc(hint) + ' ›</p>',
       'child-goal-card' + (gap === 0 ? ' is-ready' : ''), target.id, hint);
   }
   function childRequestsSection(options, summary) {
@@ -437,24 +448,73 @@
     var rows = visible.map(function (item) {
       var sign = item.kind === 'point' ? '+' : '−';
       var title = item.name + (item.kind === 'gift' && item.quantity > 1 ? ' × ' + item.quantity : '');
-      var pill = '<span class="request-status-pill is-' + esc(item.status) + '">' + (statusText[item.status] || '') + '</span>';
-      var cancelAction = item.status === 'pending'
-        ? button(options, item.kind === 'point' ? 'point-request-cancel' : 'redemption-cancel', '撤销', 'child-req-cancel', item.id, '撤销' + title)
-        : '';
-      var detailBody = '<span class="child-req-copy"><span class="child-req-title-row"><strong>' + esc(title) + '</strong>' +
-        photoBadge(options, item.photoCount) + pill + '</span>' +
-        (item.reviewNote ? '<small class="child-req-note">家长回复：' + esc(item.reviewNote) + '</small>' : '') +
-        '</span><b class="child-req-points ' + (item.kind === 'point' ? 'is-earned' : 'is-spent') + '">' + sign + item.points + '<small> 分</small></b>';
+      var pill = '<span class="island-req-badge is-' + esc(item.status) + '">' + esc(statusText[item.status] || '') + ' ' + sign + item.points + ' 分</span>';
+      var bubble = item.reviewNote ? '<div class="island-praise-bubble">家长回复：' + esc(item.reviewNote) + '</div>' : '';
+      var meta = '<div class="island-req-meta">' + (item.photoCount ? photoBadge(options, item.photoCount) + '<span>已附照片</span>' : '<span>文字申请</span>') + '</div>';
+      var body = '<div class="island-req-top"><span class="island-req-name">' + esc(title) + '</span>' + pill + '</div>' + bubble + meta;
       var main = item.kind === 'point'
-        ? button(options, 'point-request-detail', detailBody + draw(options, 'chevron'), 'child-req-open', item.id, title + '，' + (statusText[item.status] || ''))
-        : '<div class="child-req-open is-static">' + detailBody + '</div>';
-      return '<li class="child-request-row is-' + esc(item.status) + '">' + main + cancelAction + '</li>';
+        ? button(options, 'point-request-detail', body, 'island-req-main', item.id, title + '，' + (statusText[item.status] || ''))
+        : '<div class="island-req-main">' + body + '</div>';
+      var cancelAction = item.status === 'pending'
+        ? button(options, item.kind === 'point' ? 'point-request-cancel' : 'redemption-cancel', '撤回', 'island-cancel-btn', item.id, '撤回' + title)
+        : '';
+      return '<li class="island-req-item is-' + esc(item.status) + '">' + main + cancelAction + '</li>';
     }).join('');
-    var heading = '<div class="points-section-heading"><h2 id="child-requests-heading">我的申请' +
+    var heading = '<div class="points-section-heading"><h2 id="child-requests-heading">我的小成绩单' +
       (pendingCount ? '<span class="child-req-count">' + pendingCount + '</span>' : '') + '</h2>' +
       button(options, 'records', '历史记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看积分和兑换记录') + '</div>';
-    return '<section class="child-requests-card points-paper" data-testid="child-requests" aria-labelledby="child-requests-heading">' + heading +
-      (rows ? '<ul class="child-request-list">' + rows + '</ul>' : '<p class="child-requests-empty">完成了好习惯？点上方「申请加分」告诉家长吧</p>') + '</section>';
+    return '<section class="island-requests-card points-paper" data-testid="child-requests" aria-labelledby="child-requests-heading">' + heading +
+      (rows ? '<ul class="island-req-list">' + rows + '</ul>' : '<p class="child-requests-empty">完成一件好事后，点上方「我做好事啦」告诉爸妈吧</p>') + '</section>';
+  }
+  function childEarnPage(options) {
+    var state = options.state || {}, items = (state.pointItems || []).filter(function (p) { return p.enabled; });
+    var banner = '<section class="island-page-banner"><div><h2>我做好事啦 · 选一项加分</h2><p>挑一个好习惯交任务，或拍照记下你的新进步</p></div>' +
+      '<span class="island-tile-icon">' + draw(options, 'spark') + '</span></section>';
+    var tiles = items.map(function (p) {
+      return '<article class="island-tile"><div><div class="island-tile-top"><span class="island-tile-icon">' + draw(options, 'star') +
+        '</span><span class="island-tile-pts">+' + p.points + ' 颗星</span></div><h3>' + esc(p.name) + '</h3>' +
+        (p.reason ? '<small>' + esc(p.reason) + '</small>' : '<small>点下方按钮快速申报</small>') + '</div>' +
+        button(options, 'child-earn-preset', '点我交任务', 'island-tile-btn', p.id, '申请加分：' + p.name) + '</article>';
+    }).join('');
+    var customTile = '<article class="island-tile is-custom"><div><div class="island-tile-top"><span class="island-tile-icon is-blue">' + draw(options, 'camera') +
+      '</span><span class="island-tile-pts">自由申报</span></div><h3>其他好事拍照</h3><small>自己填写做了什么，还可以拍照片哦</small></div>' +
+      button(options, 'child-point-request', '马上记录', 'island-tile-btn is-primary', '', '自定义申请加分') + '</article>';
+    return '<section class="points-home child-home island-earn-page" data-home-mode="points" aria-label="赚星星"><h1 class="points-home-title">赚星星</h1>' +
+      banner + '<div class="island-tile-grid">' + tiles + customTile + '</div></section>';
+  }
+  function childShopPage(options, summary) {
+    var state = options.state || {}, total = summary.totals, now = options.now || new Date(), zone = summary.zone;
+    var enabled = (state.rewards || []).filter(function (r) { return r.enabled; });
+    var pendingReq = (state.requests || []).filter(function (r) { return r.status === 'pending'; })[0] || null;
+    var banner = '<section class="island-page-banner"><div><h2>心愿小铺 · 可用 ' + total.available + ' 颗星</h2><p>攒够星星就能申请心仪礼物，请爸爸妈妈帮忙兑现</p></div>' +
+      button(options, 'records', '兑换记录' + draw(options, 'chevron'), 'text-button points-section-link', '', '查看兑换记录') + '</section>';
+    var pendingHtml = pendingReq
+      ? '<div class="island-pending-gift"><div><strong>申请兑换：' + esc(pendingReq.name) + (pendingReq.quantity > 1 ? ' × ' + pendingReq.quantity : '') +
+        '</strong><small style="display:block;color:#8c5c26;margin-top:2px">−' + pendingReq.points + ' 颗星 · 等爸妈确认</small></div>' +
+        button(options, 'redemption-cancel', '撤回', 'island-cancel-btn', pendingReq.id, '撤回礼物申请') + '</div>'
+      : '';
+    var withPerm = enabled.map(function (r, idx) {
+      var perm = M.availability(state, r.id, now, zone, 1);
+      return { reward: r, perm: perm, order: idx };
+    });
+    withPerm.sort(function (a, b) {
+      if (a.perm.allowed !== b.perm.allowed) return a.perm.allowed ? -1 : 1;
+      return a.reward.points - b.reward.points || a.order - b.order;
+    });
+    var cards = withPerm.map(function (entry) {
+      var r = entry.reward, perm = entry.perm, pct = r.points > 0 ? Math.min(100, Math.round(total.available / r.points * 100)) : 100;
+      var gap = Math.max(0, r.points - total.available);
+      var hint = perm.allowed ? '星星够啦，可以申请兑换' : gap > 0 ? '还差 ' + gap + ' 颗星' : (perm.reason || '暂不可兑换');
+      return '<article class="island-tile' + (perm.allowed ? ' is-affordable' : '') + '"><div><div class="island-tile-top"><span class="island-tile-icon is-blue">' +
+        draw(options, r.icon || 'gift') + '</span><span class="island-tile-pts">' + r.points + ' 颗星</span></div><h3>' + esc(r.name) + '</h3>' +
+        '<small>' + esc(hint) + '</small>' +
+        (!perm.allowed && r.points > 0 ? '<div class="island-mini-track" aria-hidden="true"><span style="width:' + pct + '%"></span></div>' : '') +
+        '</div>' +
+        button(options, 'redeem', perm.allowed ? '申请兑换' : '看看心愿', 'island-tile-btn ' + (perm.allowed ? 'is-primary' : 'is-muted'), r.id, '查看礼物' + r.name) + '</article>';
+    }).join('');
+    var emptyShop = '<section class="island-requests-card"><p class="child-requests-empty">爸爸妈妈还没有上架礼物哦，先多攒些星星吧</p></section>';
+    return '<section class="points-home child-home island-shop-page" data-home-mode="points" aria-label="心愿小铺"><h1 class="points-home-title">心愿小铺</h1>' +
+      banner + pendingHtml + (cards ? '<div class="island-tile-grid">' + cards + '</div>' : emptyShop) + '</section>';
   }
   function render(options) {
     var summary = summaryFor(options);
@@ -462,17 +522,20 @@
       wallet(options, summary) + categoryTrend(Object.assign({}, options, { summary: summary })) + recent(options, summary) + '</section>';
   }
   function renderChild(options) {
-    var summary = summaryFor(options), total = summary.totals;
-    var balanceStats = '<button type="button" class="child-balance-strip" data-action="records" aria-label="可兑换积分' + total.available + '，今日获得' + summary.todayEarned + '分，累计总分' + total.earned + '，查看明细">' +
-      '<div class="child-balance-hero"><span>可兑换积分</span><strong data-testid="available-points">' + total.available + '<small>分</small></strong></div>' +
-      '<div class="child-balance-pills"><span>今日 <b>+' + summary.todayEarned + '</b></span><span>累计 <b data-testid="earned-points">' + total.earned + '</b></span></div></button>';
-    var actions = '<div class="points-main-actions">' +
-      button(options, 'child-point-request', draw(options, 'plus') + '<span>申请加分</span>', 'btn primary points-add', '', '申请加分') +
-      button(options, 'jump-rewards', draw(options, 'gift') + '<span>申请兑换</span>', 'btn points-redeem', '', '申请兑换礼品') + '</div>';
-    var walletCard = '<section class="child-wallet-card points-wallet points-paper" aria-label="我的积分">' +
-      balanceStats + wishlistGoal(options, options.state, total.available) + actions + '</section>';
-    return '<section class="points-home child-home" data-home-mode="points" aria-label="我的成长积分"><h1 class="points-home-title">我的成长积分</h1>' +
-      walletCard + childRequestsSection(options, summary) + recent(options, summary) + '</section>';
+    var summary = summaryFor(options), total = summary.totals, childTab = options.childTab || 'home';
+    if (childTab === 'earn') return childEarnPage(options, summary);
+    if (childTab === 'shop') return childShopPage(options, summary);
+    var balanceBtn = '<button type="button" class="island-balance-btn" data-action="records" aria-label="我的星星罐，可用' + total.available + '颗星，今日获得' + summary.todayEarned + '，累计' + total.earned + '，查看记录">' +
+      '<div class="island-star-label">' + draw(options, 'star') + '<span>我的星星罐</span></div>' +
+      '<div class="island-balance"><strong data-testid="available-points">' + total.available + '</strong><span>颗星</span></div>' +
+      '<div class="island-pills"><span class="island-pill">今日 +' + summary.todayEarned + '</span><span class="island-pill is-blue">累计 <b data-testid="earned-points">' + total.earned + '</b></span></div></button>';
+    var hero = '<section class="island-hero points-wallet" aria-label="我的星星罐"><div class="island-hero-top">' + balanceBtn + starMascotSvg() + '</div>' +
+      wishlistGoal(options, options.state, total.available) + '</section>';
+    var actions = '<div class="island-actions">' +
+      button(options, 'child-point-request', draw(options, 'spark') + '<span>我做好事啦</span>', 'island-cta-earn', '', '申请加分') +
+      button(options, 'child-tab', draw(options, 'gift') + '<span>心愿小铺</span>', 'island-cta-shop', 'shop', '进入心愿小铺') + '</div>';
+    return '<section class="points-home child-home" data-home-mode="points" aria-label="我的星光小岛"><h1 class="points-home-title">我的星光小岛</h1>' +
+      hero + actions + childRequestsSection(options, summary) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</section>';
   }
   function categorySection(report, options, summary) {
     var rows = report.rows;

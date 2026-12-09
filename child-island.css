@@ -1,0 +1,915 @@
+/* Child Mode — Scheme A: Starlight Island (Storybook Aesthetic)
+   Strictly scoped under body.role-child so Parent Mode remains completely untouched. */
+
+body.role-child {
+  -webkit-tap-highlight-color: transparent;
+  background: linear-gradient(180deg, #fff6e6 0%, #f4f8ff 54%, #f7faff 100%);
+  color: #342921;
+}
+
+body.role-child .app-shell,
+body.role-child .app-shell:has(.points-home) {
+  background: linear-gradient(180deg, #fff6e6 0%, #f4f8ff 54%, #f7faff 100%);
+  color: #342921;
+}
+
+body.role-child button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Header */
+body.role-child .app-shell .home-header {
+  height: calc(64px + env(safe-area-inset-top, 0px));
+  min-height: calc(64px + env(safe-area-inset-top, 0px));
+  padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  padding-bottom: 6px;
+  background: rgba(255, 246, 230, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1.5px solid #f2e4ce;
+  color: #342921;
+}
+
+body.role-child .home-profile.is-child-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+}
+
+body.role-child .child-avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 0 #e6b877;
+  overflow: hidden;
+  background: linear-gradient(135deg, #ffd479, #ff9f43);
+}
+
+body.role-child .app-shell .avatar-initial {
+  color: #5c3300;
+  background: linear-gradient(135deg, #ffd479, #ff9f43);
+  font-weight: 800;
+}
+
+body.role-child .child-profile-copy {
+  min-width: 0;
+}
+
+body.role-child .child-profile-copy strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 21px;
+  color: #342921;
+}
+
+body.role-child .role-badge.is-child {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffe9be;
+  color: #8f4d00;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 15px;
+}
+
+body.role-child .child-island-sub {
+  display: block;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: #7d6854;
+  font-weight: 600;
+}
+
+body.role-child .child-parent-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #f0dfc2;
+  background: rgba(255, 255, 255, 0.92);
+  color: #5e4936;
+  font-size: 13px;
+  font-weight: 750;
+  box-shadow: 0 2px 6px rgba(130, 92, 42, 0.08);
+  white-space: nowrap;
+}
+
+body.role-child .child-parent-lock .icon {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+}
+
+body.role-child .child-parent-lock:active {
+  background: #fff3da;
+}
+
+/* Scroll stage */
+body.role-child .app-main {
+  padding-bottom: 12px;
+}
+
+body.role-child .points-home.child-home {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 14px 18px 28px;
+  color: #342921;
+}
+
+/* Tab 1: Hero card */
+.island-hero {
+  position: relative;
+  padding: 20px;
+  border-radius: 26px;
+  background: #ffffff;
+  border: 2px solid #ffe7bd;
+  box-shadow: 0 10px 26px rgba(255, 169, 64, 0.14);
+}
+
+.island-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+body.role-child .island-balance-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+
+.island-star-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 750;
+  color: #8c6438;
+}
+
+.island-star-label svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.island-balance {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.island-balance strong {
+  font-size: clamp(42px, 12vw, 54px);
+  line-height: 1;
+  font-weight: 800;
+  color: #e8620a;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.island-balance span {
+  font-size: 15px;
+  font-weight: 750;
+  color: #9e5a16;
+}
+
+.island-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.island-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff5df;
+  color: #924e00;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.island-pill.is-blue {
+  background: #e8f2ff;
+  color: #1e4eb8;
+}
+
+.island-mascot {
+  flex: none;
+  width: 88px;
+  height: 88px;
+  animation: island-float 3.4s ease-in-out infinite;
+}
+
+@keyframes island-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-mascot {
+    animation: none;
+  }
+}
+
+/* Wishlist Rainbow Bar inside Hero */
+body.role-child .island-hero .child-goal-card {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 14px;
+  padding: 13px 15px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #f0f6ff 0%, #fdf5ff 100%);
+  border: 1.5px solid #dce9ff;
+  text-align: left;
+  font: inherit;
+}
+
+body.role-child .island-hero .child-goal-card.is-ready {
+  background: linear-gradient(135deg, #eefbf3 0%, #f5fdf7 100%);
+  border-color: #bce3c8;
+}
+
+body.role-child .child-goal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.role-child .child-goal-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 750;
+  color: #24467d;
+}
+
+body.role-child .child-goal-card.is-ready .child-goal-tag {
+  color: #1a6636;
+}
+
+body.role-child .child-goal-cost {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: #24467d;
+  font-variant-numeric: tabular-nums;
+}
+
+body.role-child .child-goal-track {
+  height: 12px;
+  padding: 2px;
+  border-radius: 999px;
+  background: #dde8fb;
+  overflow: hidden;
+}
+
+body.role-child .child-goal-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #60a5fa, #ff8a3d);
+  transition: width 260ms ease;
+}
+
+body.role-child .child-goal-card.is-ready .child-goal-fill {
+  background: linear-gradient(90deg, #34d399, #10b981);
+}
+
+body.role-child .child-goal-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 650;
+  color: #3d5680;
+}
+
+/* Primary 3D tactile CTAs */
+.island-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+body.role-child .island-cta-earn,
+body.role-child .island-cta-shop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 58px;
+  padding: 12px 10px;
+  border-radius: 20px;
+  font-size: 15.5px;
+  font-weight: 800;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+body.role-child .island-cta-earn {
+  background: linear-gradient(180deg, #f97316, #ea580c);
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 5px 0 #b84205, 0 10px 18px rgba(234, 88, 12, 0.24);
+}
+
+body.role-child .island-cta-earn:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #b84205;
+}
+
+body.role-child .island-cta-shop {
+  background: #fff3c4;
+  color: #6b4100;
+  border: 1.5px solid #f5d775;
+  box-shadow: 0 5px 0 #dfc05c;
+}
+
+body.role-child .island-cta-shop:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #dfc05c;
+}
+
+body.role-child .island-cta-earn .icon,
+body.role-child .island-cta-shop .icon {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+}
+
+/* Warm storybook section cards */
+body.role-child .island-requests-card,
+body.role-child .points-recent {
+  padding: 18px;
+  border-radius: 24px;
+  background: #ffffff;
+  border: 1.5px solid #f1e6d2;
+  box-shadow: 0 6px 18px rgba(70, 52, 30, 0.05);
+}
+
+body.role-child .points-section-heading {
+  min-height: 32px;
+  margin-bottom: 10px;
+  padding: 0;
+}
+
+body.role-child .points-section-heading h2 {
+  font-size: 16px;
+  font-weight: 800;
+  color: #342921;
+}
+
+body.role-child .points-section-link.text-button {
+  min-height: 48px;
+  margin-block: -10px;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+body.role-child .child-req-count {
+  background: #ffedd5;
+  color: #b45309;
+  font-weight: 800;
+}
+
+/* Request cards & praise bubbles */
+.island-req-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.island-req-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: #fffaf2;
+  border: 1.5px solid #f3e4cd;
+}
+
+.island-req-item.is-approved {
+  background: #f2fbf6;
+  border-color: #cdebd9;
+}
+
+.island-req-item.is-rejected {
+  background: #fff5f5;
+  border-color: #f4cdcd;
+}
+
+.island-req-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+
+.island-req-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.island-req-name {
+  font-size: 14.5px;
+  font-weight: 750;
+  color: #342921;
+  overflow-wrap: anywhere;
+}
+
+.island-req-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.island-req-badge.is-pending {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.island-req-badge.is-approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.island-req-badge.is-rejected {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.island-praise-bubble {
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px dashed #a7e3bd;
+  color: #166534;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.island-req-item.is-rejected .island-praise-bubble {
+  border-color: #f3b5b5;
+  color: #991b1b;
+}
+
+.island-req-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #7b6a58;
+  font-weight: 600;
+}
+
+body.role-child .island-cancel-btn {
+  min-width: 52px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #fecaca;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 750;
+  align-self: center;
+}
+
+body.role-child .child-requests-empty {
+  margin: 0;
+  padding: 14px 12px;
+  border-radius: 16px;
+  border: 1.5px dashed #f0dfc2;
+  background: #fffcf6;
+  color: #7b6a58;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+/* Recent list inside storybook card */
+body.role-child .points-record-days {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+body.role-child .points-record-day {
+  padding: 10px 0 2px;
+  border-top: 1px solid #f3eadc;
+}
+
+body.role-child .points-recent-row + .points-recent-row {
+  border-top: 1px solid #f7f1e6;
+}
+
+body.role-child .points-recent .points-record-amount.is-earned {
+  color: #e8620a;
+}
+
+/* Tabs 2 & 3: Earn Stars & Wish Shop */
+.island-page-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: #ffffff;
+  border: 1.5px solid #ffe7bd;
+  box-shadow: 0 6px 16px rgba(255, 169, 64, 0.1);
+}
+
+.island-page-banner > .island-tile-icon {
+  flex: none;
+}
+
+.island-page-banner .points-section-link.text-button {
+  flex: none;
+  margin-block: 0;
+  white-space: nowrap;
+}
+
+.island-page-banner h2 {
+  margin: 0 0 3px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #342921;
+}
+
+.island-page-banner p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #7b6a58;
+  font-weight: 600;
+}
+
+.island-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.island-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px;
+  border-radius: 22px;
+  background: #ffffff;
+  border: 1.5px solid #f1e6d2;
+  box-shadow: 0 5px 14px rgba(70, 52, 30, 0.05);
+}
+
+.island-tile.is-custom {
+  background: linear-gradient(180deg, #fffaf0, #fff4df);
+  border-color: #f8d89c;
+}
+
+.island-tile.is-affordable {
+  border-color: #f7dc81;
+  background: linear-gradient(180deg, #ffffff, #fffdf4);
+}
+
+.island-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.island-tile-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+  background: #fff3da;
+  color: #d95d0a;
+}
+
+.island-tile-icon.is-blue {
+  background: #e8f2ff;
+  color: #2563eb;
+}
+
+.island-tile-icon .icon {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+.island-tile-pts {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #e8f2ff;
+  color: #1e4eb8;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.island-tile.is-affordable .island-tile-pts {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.island-tile h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 20px;
+  color: #342921;
+  overflow-wrap: anywhere;
+}
+
+.island-tile small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 17px;
+  color: #7b6a58;
+  overflow-wrap: anywhere;
+}
+
+.island-mini-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #ece7dc;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.island-mini-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #60a5fa;
+}
+
+body.role-child .island-tile-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #fff3c4;
+  color: #6b4100;
+  border: 1.5px solid #f5d775;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 3px 0 #dfc05c;
+}
+
+body.role-child .island-tile-btn.is-primary {
+  background: linear-gradient(180deg, #f97316, #ea580c);
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 3px 0 #b84205;
+}
+
+body.role-child .island-tile-btn.is-muted {
+  background: #f5f2eb;
+  color: #5c5146;
+  border: 1.5px solid #e4ddd1;
+  box-shadow: none;
+}
+
+body.role-child .island-pending-gift {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 18px;
+  background: #fffaf2;
+  border: 1.5px solid #f3d7a4;
+}
+
+/* 3-Tab Child Bottom Nav */
+body.role-child .app-shell .bottom-nav.child-bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  height: auto;
+  min-height: calc(66px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1.5px solid #f2e4ce;
+  box-shadow: 0 -4px 16px rgba(130, 92, 42, 0.05);
+}
+
+body.role-child .child-nav-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 48px;
+  min-height: 50px;
+  padding: 4px 6px;
+  border-radius: 16px;
+  border: 0;
+  background: transparent;
+  color: #7d6854;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 15px;
+}
+
+body.role-child .child-nav-tab svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+body.role-child .child-nav-tab.is-active {
+  background: #fff3da;
+  color: #c2410c;
+  font-weight: 800;
+}
+
+/* Child Sheets & Star Stepper */
+body.role-child .sheet {
+  border-color: #f1e6d2;
+  background: #fffdf9;
+  color: #342921;
+}
+
+body.role-child .sheet > .sheet-header {
+  background: #fff8ea;
+  border-bottom: 1.5px solid #f2e4ce;
+}
+
+body.role-child .sheet .sheet-footer {
+  background: #fffcf6;
+  border-top: 1.5px solid #f2e4ce;
+}
+
+body.role-child .sheet .sheet-footer .sheet-save.btn.primary {
+  background: linear-gradient(180deg, #f97316, #ea580c);
+  color: #ffffff;
+  border: 0;
+  box-shadow: 0 4px 0 #b84205;
+  border-radius: 16px;
+  font-weight: 800;
+}
+
+body.role-child .sheet .sheet-footer .sheet-save.btn.primary:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #b84205;
+}
+
+body.role-child .sheet .point-request-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body.role-child .sheet .point-request-chip {
+  border-color: #f0dfc2;
+  background: #fffcf6;
+}
+
+body.role-child .sheet .point-request-chip b {
+  color: #342921;
+}
+
+body.role-child .sheet .point-request-chip small {
+  color: #c2410c;
+}
+
+body.role-child .sheet .point-request-chip.is-selected,
+body.role-child .sheet .point-request-chip[aria-pressed="true"] {
+  border-color: #ea580c;
+  background: #fff3da;
+  color: #9a3412;
+}
+
+body.role-child .sheet .point-request-chip.is-selected b,
+body.role-child .sheet .point-request-chip small {
+  color: #c2410c;
+}
+
+.child-points-stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.child-points-stepper input[name="points"] {
+  width: 88px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+body.role-child .child-step-btn {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1.5px solid #f0dfc2;
+  background: #fff5df;
+  color: #9a3412;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+body.role-child .child-step-btn:active {
+  background: #ffe6b3;
+}
+
+body.role-child #toast.points-receipt,
+body.role-child #toast {
+  background: #3b2d22;
+  border-color: #291e16;
+}
+
+@media (max-width: 360px) {
+  body.role-child .points-home.child-home {
+    padding: 12px 12px 24px;
+    gap: 14px;
+  }
+  .island-hero,
+  body.role-child .island-requests-card,
+  body.role-child .points-recent {
+    padding: 15px;
+    border-radius: 20px;
+  }
+  .island-tile-grid {
+    gap: 10px;
+  }
+  .island-tile {
+    padding: 12px;
+    border-radius: 18px;
+  }
+}
+
+@media (forced-colors: active) {
+  .island-hero,
+  body.role-child .island-requests-card,
+  .island-tile,
+  .island-req-item {
+    border: 1px solid CanvasText;
+  }
+}

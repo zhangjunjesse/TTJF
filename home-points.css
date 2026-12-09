@@ -189,7 +189,7 @@ body:has(.points-home) #toast.points-receipt {
   background: #fcfbf8; color: #5c636e; font-size: 13px; font-weight: 600;
 }
 .child-requests-empty { padding: 16px 0; border-block: 1px solid var(--ledger-line); color: var(--muted); font-size: 13px; }
-.point-request-presets { margin-bottom: 16px; }
+.point-request-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .point-request-preset-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
 .point-request-chip {
   display: inline-flex; align-items: baseline; gap: 6px;
