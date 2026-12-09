@@ -273,7 +273,7 @@
       message = message || '家庭：' + family.name;
       body = '<div class="saas-role-grid">' +
         '<button type="button" class="saas-role-card is-parent" data-saas="select-role" data-id="parent"' + (busy ? ' disabled' : '') + '><span class="saas-role-badge">家长</span><span class="saas-role-copy"><strong>我是家长</strong><small>直接加分与兑换、审批孩子的申请、使用家长助手</small></span></button>' +
-        '<button type="button" class="saas-role-card is-child" data-saas="select-role" data-id="child"' + (busy ? ' disabled' : '') + '><span class="saas-role-badge">孩子</span><span class="saas-role-copy"><strong>我是孩子</strong><small>查看积分与心愿目标、申请加分和兑换、打卡每日提醒</small></span></button>' +
+        '<button type="button" class="saas-role-card is-child" data-saas="select-role" data-id="child"' + (busy ? ' disabled' : '') + '><span class="saas-role-badge">孩子</span><span class="saas-role-copy"><strong>我是孩子</strong><small>查看积分与心愿目标、申请加分和兑换礼物</small></span></button>' +
         '</div>';
       footer = (families.length > 1 ? button('families', '切换家庭') : '') + button('logout', '退出登录');
     }

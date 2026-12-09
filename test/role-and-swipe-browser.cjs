@@ -164,26 +164,26 @@ Q.execute(async function () {
     await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'child' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
   });
 
-  await Q.check('Child mode isolates UI surfaces, keeps reminders read-only and rewards request-only', async () => {
+  await Q.check('Child mode isolates UI surfaces, hides reminders entirely and keeps rewards request-only', async () => {
     assert.equal((await ui(page)).role, 'child');
     assert.equal(await page.$(action('assistant-open')), null, 'AI assistant entry is hidden in child mode');
     assert.equal(await page.$('.home-mode-switch button'), null, 'Companion tab is hidden in child mode');
     assert.equal(await page.$('.home-header ' + action('profile-edit')), null, 'Child profile header is read-only');
+    assert.equal(await page.$('.bottom-nav'), null, 'Child mode removes bottom navigation and reminders entry');
+    assert.equal(await page.$(action('nav', 'reminders')), null, 'Reminders tab is absent in child mode');
     assert.ok(await Q.visible(page, '.child-goal-card'), 'Wishlist goal card renders on Child Home');
     await saveShot(page, '02-child-home', shots);
 
-    // Reminders: read-only, opens taskDetail without create/edit/delete.
-    await B.navigate(page, 'reminders');
-    assert.equal(await page.$(action('task-new')), null);
-    assert.equal(await page.$(action('task-edit')), null);
-    await click(page, action('task-detail'));
-    await page.waitForSelector('.sheet[data-form-kind="taskDetail"]', { visible: true });
-    assert.equal(await page.$('.sheet ' + action('task-delete')), null);
-    await click(page, '.sheet-header ' + action('form-close'));
-    await B.noSheet(page);
+    // Server enforces no reminder actions from child session.
+    const st = await env.api(page, '/api/state');
+    const blockedTask = await env.api(page, '/api/action', 'POST', {
+      revision: st.body.revision,
+      action: { id: 'child-blocked-toggle', type: 'task.toggle', taskId: 'task-brush' }
+    });
+    assert.equal(blockedTask.status, 403);
+    assert.equal(blockedTask.body.code, 'PARENT_ROLE_REQUIRED');
 
     // Rewards: request-only without parent management buttons.
-    await B.navigate(page, 'points');
     await click(page, action('jump-rewards'));
     await page.waitForSelector('.sheet[data-form-kind="rewards"]', { visible: true });
     for (const forbidden of ['reward-new', 'reward-list', 'reward-edit', 'gift-redeem-now']) {
@@ -283,6 +283,21 @@ Q.execute(async function () {
     assert.deepEqual(await totals(page), { earned: 8, spent: 0, available: 8 });
     assert.equal(await page.$('.points-pending-banner'), null);
     await saveShot(page, '07-parent-home-approved', shots);
+
+    // Parent Home & Reminders keep identical top header chrome (no header date mismatch).
+    const homeHeader = await page.evaluate(() => {
+      const h = document.querySelector('.app-header.home-header');
+      return { height: h.getBoundingClientRect().height, hasDate: !!h.querySelector('.header-date-center, .date-label') };
+    });
+    assert.equal(homeHeader.hasDate, false);
+    await B.navigate(page, 'reminders');
+    const remHeader = await page.evaluate(() => {
+      const h = document.querySelector('.app-header.home-header');
+      return { height: h.getBoundingClientRect().height, hasDate: !!h.querySelector('.header-date-center, .date-label') };
+    });
+    assert.equal(remHeader.hasDate, false, 'Reminders header removes top date to stay consistent with Home');
+    assert.ok(Math.abs(remHeader.height - homeHeader.height) <= 1, 'Header height matches across Home and Reminders');
+    await B.navigate(page, 'points');
   });
 
   await Q.check('iPhone left-edge swipe dismisses Photo Viewer, stacked sheets, and AI Assistant while ignoring mid-screen/vertical swipes', async () => {

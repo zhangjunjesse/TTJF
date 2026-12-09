@@ -5,11 +5,10 @@ const S = require('./security.cjs');
 const { createAssistantChats } = require('./assistant-chat.cjs');
 const { createAwardPhotos } = require('./award-photos.cjs');
 // Role-scoped actions: Parent sessions act directly without PIN; Child sessions
-// are strictly restricted to request/check-off actions.
+// are strictly restricted to point and redemption requests.
 const CHILD_ACTIONS = new Set([
   'points.request', 'points.requestCancel',
-  'redemption.request', 'redemption.cancel',
-  'task.toggle', 'task.ack', 'task.snooze'
+  'redemption.request', 'redemption.cancel'
 ]);
 
 function createBusiness({ store, auth, now, assistant }) {

@@ -155,11 +155,11 @@ test('independent SaaS audit: all 32 action types and all variants persist, enfo
     await commit('Select unlocked old scene', { type: 'pet.scene', sceneId: 'home' }, false, s => assert.equal(s.petScene, 'home'));
     const task = (await commit('Create near-term reminder', { type: 'task.save', task: { title: '今天事项',
       date: M.dateKey(new Date(f.clock.value)), time: '23:40', type: 'task', note: '备注', remindDays: 0 } }, true)).state.tasks[0];
-    await commit('Acknowledge reminder', { type: 'task.ack', taskId: task.id }, false, s => assert.ok(s.tasks[0].ackAt));
+    await commit('Acknowledge reminder', { type: 'task.ack', taskId: task.id }, true, s => assert.ok(s.tasks[0].ackAt));
     await commit('Snooze reminder exactly ten minutes', { type: 'task.snooze', taskId: task.id, minutes: 10 },
-      false, s => assert.equal(Date.parse(s.tasks[0].snoozeUntil) - f.clock.value, 600000));
-    await commit('Complete task', { type: 'task.toggle', taskId: task.id }, false, s => assert.equal(s.tasks[0].done, true));
-    await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, false, s => assert.equal(s.tasks[0].done, false));
+      true, s => assert.equal(Date.parse(s.tasks[0].snoozeUntil) - f.clock.value, 600000));
+    await commit('Complete task', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, true));
+    await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, false));
     await commit('Soft delete task', { type: 'task.delete', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, true));
     await commit('Restore task', { type: 'task.restore', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, false));
     await commit('Edit task title and note', { type: 'task.save', task: { id: task.id, title: '已编辑', note: '编辑备注' } },
@@ -233,7 +233,7 @@ test('independent SaaS audit: all 32 action types and all variants persist, enfo
     assert.deepEqual(M.totals(state), { earned: 605, spent: 16, available: 589 });
     assert.deepEqual([...seen].sort(), EXPECTED_TYPES);
     assert.equal(counter, 104);
-    assert.equal(protectedSeen.size, 16);
+    assert.equal(protectedSeen.size, 19);
     const receiptCount = (await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1',
       [owner.familyId])).rows[0].n;
     assert.equal(receiptCount, counter);

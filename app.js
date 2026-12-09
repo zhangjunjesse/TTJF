@@ -1415,9 +1415,8 @@
       var avatarAction = state.childAvatar ? '更换头像' : '上传头像';
       profileBtn = button('profile-edit', '<span class="child-avatar">' + avatarImage(state.childAvatar, state.childName) + '<span class="avatar-camera-badge" aria-hidden="true">' + icon('camera') + '</span></span><span class="child-profile-copy"><strong>' + esc(state.childName) + '</strong><small class="profile-edit-hint">' + avatarAction + '</small><small id="connection-state" class="connection-state">' + connText + '</small></span>', 'child-profile home-profile', '', avatarAction + '，修改' + state.childName + '的昵称和头像');
     }
-    var modeSwitch = saas ? '' : homeModeSwitch();
-    if (ui.view === 'points') return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools"><div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
-    return '<header class="app-header home-header">' + profileBtn + '<div class="header-date-center"><span class="date-label">' + niceDate(today()) + ' · 星期' + ['日', '一', '二', '三', '四', '五', '六'][M.calendarParts(appClock(), calendarZone()).weekday] + '</span></div><div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
+    var modeSwitch = saas || ui.view !== 'points' ? '' : homeModeSwitch();
+    return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + '<div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
   }
   function navTab(view, glyph, label) {
     var current = ui.view === view;
@@ -1425,6 +1424,7 @@
       .replace('<button ', '<button aria-current="' + (current ? 'page' : 'false') + '" ');
   }
   function navigation() {
+    if (isChildRole()) return '';
     var dock = chat && isParentRole() && !ui.form && !ui.auth;
     var tabs = navTab('points', 'home', '首页') + (dock ? chatEntry(true) : '') + navTab('reminders', 'calendar', '提醒');
     var voice = chat || isChildRole() ? '' : button('voice', icon('mic') + '<span>指令</span>', 'voice-entry', '', '指令');
@@ -2807,6 +2807,7 @@
   }
   function render(reset) {
     if (!scopeReady()) return;
+    if (isChildRole() && ui.view !== 'points') ui.view = 'points';
     if (chat && chat.isOpen() && !assistantAvailable()) chat.close({restoreFocus:false});
     var chatOpen = chat && chat.isOpen();
     if (!ui.homeMode) ui.homeMode = initialHomeMode();
@@ -2964,7 +2965,7 @@
   function exportData() { var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = '家庭积分提醒-' + today() + '.json'; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 1000); toast('记录已导出'); }
   function onAction(action, id, element) {
     if (!scopeReady()) return;
-    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
+    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
     if (AwardPhotos && action.indexOf('award-photo-') === 0) {
       if (pending) return;
       if (action === 'award-photo-history' && !ui.auth) {
@@ -3005,7 +3006,7 @@
     if (ui.auth) return;
     if (action === 'push-toggle' && window.FamilyPush && ui.form && ui.form.kind === 'preferences') { window.FamilyPush.toggle(); return; }
     var item, task, copy;
-    if (action === 'nav') { discardAvatar(); rememberDraft(); discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); if (ui.form) ui.form.avatarRequest = null; ui.view = id === 'reminders' ? 'reminders' : 'points'; ui.form = null; ui.stack = []; render(true); }
+    if (action === 'nav') { if (isChildRole() && id === 'reminders') return; discardAvatar(); rememberDraft(); discardOpenAwardPhotos(); stopRecognition(); invalidateAssistant(ui.form); if (ui.form) ui.form.avatarRequest = null; ui.view = id === 'reminders' ? 'reminders' : 'points'; ui.form = null; ui.stack = []; render(true); }
     else if (action === 'home-view' && !ui.form && ui.view === 'points' && (id === 'points' || id === 'companion')) {
       if (ui.homeMode === id) return;
       var switchFocus = focusKey(element);

@@ -216,29 +216,35 @@ test('child point request with photo, parent zero-PIN approve/reject, and remove
   // Photo remains readable via points-' + approveActionId.
   assert.equal((await H.request(f.server, 'POST', '/api/award-photos/read', { photoId }, child)).body.dataUrl, PHOTO);
 
-  // Child checks off task, submits second point request and cancels one, then parent rejects a third.
-  const toggleRes = await H.request(f.server, 'POST', '/api/action', {
-    revision: 5, action: { id: 'child-toggle', type: 'task.toggle', taskId: 'task-seed-task' }
-  }, child);
-  assert.equal(toggleRes.status, 200);
-  assert.equal(toggleRes.body.state.tasks.find(x => x.id === 'task-seed-task').done, true);
+  // Child role blocks reminder mutations (toggle, ack, snooze), submits second point request and cancels one, then parent rejects a third.
+  for (const blockedTaskAction of [
+    { id: 'child-toggle', type: 'task.toggle', taskId: 'task-seed-task' },
+    { id: 'child-ack', type: 'task.ack', taskId: 'task-seed-task' },
+    { id: 'child-snooze', type: 'task.snooze', taskId: 'task-seed-task', minutes: 10 }
+  ]) {
+    const blockedRes = await H.request(f.server, 'POST', '/api/action', {
+      revision: 5, action: blockedTaskAction
+    }, child);
+    assert.equal(blockedRes.status, 403, blockedTaskAction.type);
+    assert.equal(blockedRes.body.code, 'PARENT_ROLE_REQUIRED', blockedTaskAction.type);
+  }
 
   const req2 = await H.request(f.server, 'POST', '/api/action', {
-    revision: 6, action: { id: 'child-req-2', type: 'points.request', name: '洗碗', points: 3 }
+    revision: 5, action: { id: 'child-req-2', type: 'points.request', name: '洗碗', points: 3 }
   }, child);
   assert.equal(req2.status, 200);
   const cancelRes = await H.request(f.server, 'POST', '/api/action', {
-    revision: 7, action: { id: 'child-cancel-2', type: 'points.requestCancel', requestId: 'preq-child-req-2' }
+    revision: 6, action: { id: 'child-cancel-2', type: 'points.requestCancel', requestId: 'preq-child-req-2' }
   }, child);
   assert.equal(cancelRes.status, 200);
   assert.equal(cancelRes.body.state.pointRequests.find(r => r.id === 'preq-child-req-2').status, 'cancelled');
 
   const req3 = await H.request(f.server, 'POST', '/api/action', {
-    revision: 8, action: { id: 'child-req-3', type: 'points.request', name: '扫地', points: 4 }
+    revision: 7, action: { id: 'child-req-3', type: 'points.request', name: '扫地', points: 4 }
   }, child);
   assert.equal(req3.status, 200);
   const rejectRes = await H.request(f.server, 'POST', '/api/action', {
-    revision: 9, action: { id: 'parent-reject-3', type: 'points.reject', requestId: 'preq-child-req-3', reviewNote: '阳台还没扫哦' }
+    revision: 8, action: { id: 'parent-reject-3', type: 'points.reject', requestId: 'preq-child-req-3', reviewNote: '阳台还没扫哦' }
   }, parent);
   assert.equal(rejectRes.status, 200);
   const rejectedRow = rejectRes.body.state.pointRequests.find(r => r.id === 'preq-child-req-3');
