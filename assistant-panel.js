@@ -86,7 +86,7 @@
     if (result.kind === 'form') return '常用行为草稿';
     if (result.kind === 'route') return '打开相关页面';
     var type = result.action && result.action.type || '';
-    return { 'points.add': '加分草稿', 'pointItem.save': '常用行为草稿', 'reward.save': '礼品草稿', 'task.save': '提醒草稿', 'redemption.request': '兑换申请草稿', 'redemption.approve': '兑换确认草稿' }[type] || '待核对的草稿';
+    return { 'points.add': '加分草稿', 'points.categorizeBatch': '批量整理分类草稿', 'pointItem.save': '常用行为草稿', 'reward.save': '礼品草稿', 'task.save': '提醒草稿', 'redemption.request': '兑换申请草稿', 'redemption.approve': '兑换确认草稿' }[type] || '待核对的草稿';
   }
   function resultSummary(result) {
     if (result.summary || result.reason) return String(result.summary || result.reason);
@@ -108,7 +108,7 @@
         var primary = controls.confirm ? 'confirm' : 'category';
         actions = button(primary, esc(controls.confirm || '选择积分分类') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs) +
           '<div class="assistant-draft-links">' + (controls.category && controls.confirm ? button('category', '改分类或新建', 'assistant-draft-link', attrs) : '') +
-          button('apply', controls.category ? '修改详情' : '修改名称', 'assistant-draft-link', attrs) + '</div>';
+          button('apply', esc(controls.applyLabel || (controls.category ? '修改详情' : '修改名称')), 'assistant-draft-link', attrs) + '</div>';
       } else actions = button('apply', (result.kind === 'form' ? '填写表单' : '核对草稿') + icon('arrow'), 'assistant-button assistant-draft-apply', attrs);
     }
     var preview = pending && result.formPreview ? '<p>' + esc(result.formPreview) + '</p>' : '';

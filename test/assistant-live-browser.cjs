@@ -17,7 +17,8 @@ const instructions = {
   award: '洗澡很快加5分',
   voice: '洗澡很快加5分',
   legacy: '洗澡很快加5分',
-  form: '以后独立阅读20分钟，每次奖励5分'
+  form: '以后独立阅读20分钟，每次奖励5分',
+  'batch-categorize': '帮我把还没有分类的加分记录批量归一下类'
 };
 assert.ok(Object.hasOwn(instructions, scenario), 'Unknown live assistant scenario');
 const car = scenario.startsWith('car-');
@@ -130,6 +131,19 @@ Q.execute(async () => {
   await Q.registerAndVerify(page, 'live-assistant-' + Q.RUN + '@example.test');
   const familyId = await Q.createFamily(page, '助手验收家庭', '小禾');
   if (giftCase) await seedGiftBalance(env, page, familyId);
+  if (scenario === 'batch-categorize') {
+    let { revision } = (await env.api(page, '/api/state')).body;
+    for (const [idx, row] of [['自主阅读', 5], ['跳绳', 4], ['洗碗', 3]].entries()) {
+      const res = await env.api(page, '/api/action', 'POST', {
+        revision,
+        action: { id: 'live-batch-' + idx, type: 'points.add', name: row[0], points: row[1] }
+      });
+      assert.equal(res.status, 200, 'seed uncategorized award');
+      revision = res.body.revision;
+    }
+    await page.reload({ waitUntil: 'load' });
+    await Q.ready(page, familyId);
+  }
   const ledger = async () => {
     const { rows } = await env.database.query('SELECT revision, state FROM saas_families WHERE id=$1', [familyId]);
     const { state, revision } = rows[0], { earned, available } = Q.M.totals(state);
@@ -198,6 +212,7 @@ Q.execute(async () => {
   } else await Q.B.fill(page, '#assistant-chat-input', instruction);
   progress('sending-browser-turn');
   const label = scenario === 'form' ? 'the live provider fills an unsaved rule with the reading duration and score' :
+    scenario === 'batch-categorize' ? 'the live provider inspects uncategorized awards and drafts batch categorization without writes' :
     scenario === 'car-price' ? 'the chat asks to correct the quoted total before a debit or balance follow-up' :
     giftCase ? 'the live provider checks the two requested gifts and reports the shortfall' : 'the live provider returns a pending five-point bathing award in 生活习惯';
   await Q.check(label, async () => {
@@ -270,6 +285,21 @@ Q.execute(async () => {
       assert.deepEqual(evidence.ledgerAfter,evidence.ledgerBefore);
       assert.deepEqual(Q.report.pageErrors,[]);
       await Q.shot(page,'live-ai-unsaved-rule');
+      progress('verified');
+      return;
+    }
+    if (scenario === 'batch-categorize') {
+      assert.ok(calls.includes('inspect_uncategorized_points'));
+      assert.ok(calls.includes('draft_batch_categorize'));
+      assert.equal(candidate.action?.type, 'points.categorizeBatch');
+      assert.ok(Array.isArray(candidate.action.payload.assignments) && candidate.action.payload.assignments.length >= 1);
+      const card = '.assistant-message-current .assistant-draft-pending';
+      await page.waitForSelector(card, { visible: true });
+      evidence.visibleSource = await page.$eval('.assistant-message-current .assistant-message-source', node => node.textContent);
+      assert.equal(evidence.visibleSource, 'AI');
+      await verifyNoWrite();
+      assert.deepEqual(Q.report.pageErrors, []);
+      await Q.shot(page, 'live-ai-batch-categorize');
       progress('verified');
       return;
     }
