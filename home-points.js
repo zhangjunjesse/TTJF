@@ -792,7 +792,9 @@
     var matches = behavior ? function (row) { return behaviorKey(row) === behavior.key; } :
       function (row) { return row.categoryId === category.categoryId; };
     var prior = summary.previous.records.filter(matches);
+    var savedCat = !behavior && category && options.state && category.categoryId ? M.pointCategories(options.state).find(function (row) { return row.id === category.categoryId; }) : null;
     var detail = '<section class="trend-focus" aria-label="' + esc(selected.name) + (behavior ? '行为明细' : '分类明细') + '"><h3>' + esc(selected.name) + '</h3>' +
+      (savedCat && savedCat.note ? '<p class="trend-category-note">' + esc(savedCat.note) + '</p>' : '') +
       (behavior ? '<p>' + esc(behaviorContext(behavior)) + '</p>' : '') + '<p><strong>' + selected.points + ' 分</strong><span>' + esc(periodLabel) + '记了 ' +
       selected.count + ' 次' + (behavior ? '，共 ' + behavior.days.length + ' 天' : '') + '</span></p><p class="trend-previous">' + esc(previousLabel) + '（' +
       esc(formatRangeLabel(report.previousFrom, report.previousTo)) + '）记录了 ' + awardedPoints(prior) + ' 分，' + prior.length + ' 次。</p>' +
