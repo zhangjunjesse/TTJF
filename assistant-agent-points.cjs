@@ -25,8 +25,15 @@ const ruleFieldQuestion={
   execute:({field})=>({result:T.clarify(ruleQuestions[field])})
 };
 
-function page(rows,start=0) {
-  const end=start+pageSize;
+function shortText(value,max=40) {
+  const text=typeof value==='string'?value.trim():'';
+  if (!text) return '';
+  const chars=Array.from(text);
+  return chars.length<=max?text:chars.slice(0,max-1).join('')+'…';
+}
+
+function page(rows,start=0,limit=pageSize) {
+  const end=start+limit;
   return {rows:rows.slice(start,end),total:rows.length,...(end<rows.length?{nextOffset:end}:{})};
 }
 
@@ -76,6 +83,93 @@ function createPoints({state,now,options={}}) {
       execute(args) {
         const result=T.executeTool('read_ledger',{...args,summaryOnly:true},state,now,options);
         return result.kind==='answer'?{observation:result.data}:{result};
+      }
+    },
+    inspect_uncategorized_points:{
+      skills:['points','analysis'],
+      description:'查看未分类的历史加分记录分组（按精确行为名称汇总笔数、分数、日期和样本原因）。分组较多传 offset 续查，传 name 可查看最多 10 条具体记录 ID。',
+      parameters:{
+        type:'object',
+        properties:{
+          from:{type:'string',maxLength:10,pattern:'^\\d{4}-\\d{2}-\\d{2}$'},
+          to:{type:'string',maxLength:10,pattern:'^\\d{4}-\\d{2}-\\d{2}$'},
+          name:{type:'string',minLength:1,maxLength:120},
+          includeCategorized:{type:'boolean'},
+          offset,
+          limit:{type:'integer',minimum:1,maximum:25}
+        },
+        additionalProperties:false
+      },
+      execute(args) {
+        try {
+          if (args.from!==undefined) M.dateKey(args.from,T.ZONE);
+          if (args.to!==undefined) M.dateKey(args.to,T.ZONE);
+        } catch (error) {
+          return {result:T.clarify(error.message)};
+        }
+        if (args.from && args.to && args.from>args.to) return {result:T.clarify('开始日期不能晚于结束日期。')};
+        const includeCategorized=args.includeCategorized===true;
+        const categories=new Map(M.pointCategories(state).map(row=>[row.id,row]));
+        const groupsMap=new Map();
+        const matchedSamples=[];
+        let totalRecords=0,totalPoints=0;
+        for (const [index,row] of (state.points || []).entries()) {
+          const categoryId=row.categoryId || '';
+          if (!includeCategorized && categoryId!=='') continue;
+          const day=M.dateKey(row.at,T.ZONE);
+          if ((args.from && day<args.from) || (args.to && day>args.to)) continue;
+          if (args.name!==undefined && row.name!==args.name) continue;
+          totalRecords+=1;
+          totalPoints+=row.points;
+          const reason=shortText(row.reason,40);
+          let group=groupsMap.get(row.name);
+          if (!group) {
+            group={name:row.name,count:0,points:0,firstDay:day,lastDay:day,sampleReasons:[],...(includeCategorized?{uncategorizedCount:0}:{})};
+            groupsMap.set(row.name,group);
+          }
+          group.count+=1;
+          group.points+=row.points;
+          if (day<group.firstDay) group.firstDay=day;
+          if (day>group.lastDay) group.lastDay=day;
+          if (includeCategorized && categoryId==='') group.uncategorizedCount+=1;
+          if (reason && group.sampleReasons.length<2 && !group.sampleReasons.includes(reason)) group.sampleReasons.push(reason);
+          if (args.name!==undefined) matchedSamples.push({row,day,timestamp:new Date(row.at).getTime(),index,categoryId,reason});
+        }
+        const groups=Array.from(groupsMap.values()).sort((a,b)=>
+          b.count-a.count || b.lastDay.localeCompare(a.lastDay) || (a.name<b.name?-1:a.name>b.name?1:0)
+        ).map(group=>{
+          const out={name:group.name,count:group.count,points:group.points,firstDay:group.firstDay,lastDay:group.lastDay};
+          if (group.sampleReasons.length) out.sampleReasons=group.sampleReasons;
+          if (includeCategorized) out.uncategorizedCount=group.uncategorizedCount;
+          return out;
+        });
+        const paged=page(groups,args.offset,Math.min(args.limit || 25,25));
+        const sampleRecords=args.name===undefined?undefined:matchedSamples
+          .sort((a,b)=>b.timestamp-a.timestamp || b.index-a.index)
+          .slice(0,10)
+          .map(item=>({
+            id:item.row.id,
+            day:item.day,
+            points:item.row.points,
+            ...(item.reason?{reason:item.reason}:{}),
+            ...(includeCategorized?{
+              categoryId:item.categoryId,
+              categoryName:item.categoryId?(categories.get(item.categoryId)?.name || '未知分类'):'未分类'
+            }:{})
+          }));
+        return {
+          observation:{
+            totalRecords,
+            totalPoints,
+            totalGroups:groups.length,
+            ...(args.from?{from:args.from}:{}),
+            ...(args.to?{to:args.to}:{}),
+            includeCategorized,
+            rows:paged.rows,
+            ...(paged.nextOffset!==undefined?{nextOffset:paged.nextOffset}:{}),
+            ...(sampleRecords!==undefined?{sampleRecords}:{})
+          }
+        };
       }
     }
   };

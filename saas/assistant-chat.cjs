@@ -9,7 +9,7 @@ const MAX_RESULT_BYTES = 20000;
 // Model output stays at 20KB. A confirmed step may add up to 2000 characters
 // of parent-entered notes/reasons, whose JSON encoding can use six bytes each.
 const MAX_RECEIPT_BYTES = 16000;
-const ACTION_TYPES = new Set(['points.add', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.delete', 'task.ack', 'task.snooze',
+const ACTION_TYPES = new Set(['points.add', 'points.categorizeBatch', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.delete', 'task.ack', 'task.snooze',
   'reward.save', 'reward.redeem', 'redemption.request', 'redemption.cancel', 'redemption.approve', 'settings.update']);
 const response = (body, status = 200) => ({ status, body });
 const failure = (status, code, error, extra) => response({ code, error, ...extra }, status);
@@ -60,6 +60,17 @@ function configurationReceipt(action, state, before) {
   if (action.type === 'pointCategory.save') {
     const category = recordOf(M.pointCategories(state), 'category-' + action.id);
     return { payload: { category: pick(category, ['id', 'name', 'archived']) }, title: '已创建积分分类', summary: category.name };
+  }
+  if (action.type === 'points.categorizeBatch') {
+    const preview = M.previewBatchCategorize(before, action, 'Asia/Shanghai');
+    const shown = preview.byCategory.slice(0, 6).map(row => row.categoryName + ' ' + row.count + ' 笔').join('、');
+    const more = preview.byCategory.length > 6 ? ' 等 ' + preview.byCategory.length + ' 个分类' : '';
+    return {
+      record: { totalMatched: preview.totalMatched, byCategory: preview.byCategory },
+      payload: pick(action, ['onlyUncategorized', 'from', 'to', 'assignments']),
+      title: '已批量整理分类',
+      summary: '已整理 ' + preview.totalMatched + ' 笔：' + shown + more + '（仅更新分类，不改变分数）'
+    };
   }
   const type = action.type, save = {
     'pointItem.save': ['pointItems', 'item', 'item-', '已保存常用行为'],

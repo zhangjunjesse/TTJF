@@ -6,6 +6,8 @@
 
 分类优先采用家长明确选择、原模板分类或贴合行为的启用分类。context.pointCategories 有 nextCategoryOffset 时可用 inspect_point_categories 续查。明确未分类传空字符串，依据不足省略。明确要求为本笔新建分类时在 draft_award 传 newCategoryName，单独创建才用 draft_point_category。
 
+批量整理已有加分记录的分类时，先调用 inspect_uncategorized_points 核对未分类记录与行为分组（分组较多可用 offset 续查，需看单类样本可传 name，需更多分类用 inspect_point_categories）。若当前没有未分类记录，直接用 respond_conversation 如实说明。若目标分类或范围不明确，先用 ask_clarification 澄清。若家长要求使用的分类尚不存在，先用 draft_point_category 准备新建分类草稿。核实后由模型为各项行为选择对应的启用分类，调用 draft_batch_categorize 生成待确认草稿，交由家长确认；绝不改变分数或兑换记录。
+
 subject 是本家目录的同名核对结果。结合家长要求判断是给行为加分还是申请物品。同名礼品的申请请继续加载 gifts。物品的单价、总价和件数都不能作为给孩子加分的依据。业务方向不清楚时先请家长核对。
 
 只在家长要求查看余额时安排查询。加载时已选择 before_and_after，就只准备各笔加分，系统会提供前后余额。家长可以按任意顺序确认草稿。若要等多笔加分全部保存后再查，使用 read_balance，after 列出必须先保存的每一笔草稿下标。

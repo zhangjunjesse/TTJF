@@ -1695,3 +1695,100 @@ test('calendar rejects ambiguous cancellation in SQLite before asking for parent
   assert.equal(after.find(t=>t.date==='2026-11-17').deleted,true);
   assert.deepEqual(after.find(t=>t.date==='2026-11-18'),before.find(t=>t.date==='2026-11-18'));
 });
+
+test('assistant batch categorization confirms through SQLite, replays idempotently, and formats category counts in receipt', async t => {
+  let stepIndex = 0;
+  const steps = [
+    [['load_skill', { skills: ['points'] }]],
+    [['inspect_uncategorized_points', {}]],
+    [['draft_batch_categorize', { assignments: [{ name: '自主阅读', categoryId: 'study' }, { name: '跳绳', categoryId: 'exercise' }, { name: '整理书包', categoryId: 'habits' }] }]]
+  ];
+  const assistantService = require('../assistant-service.cjs').createAssistantService({
+    chatEnabled: true,
+    apiKey: 'test-key',
+    fetch: async (_url, opts) => {
+      const payload = JSON.parse(opts.body);
+      const step = steps[stepIndex++];
+      return Response.json({
+        id: 'batch-' + stepIndex,
+        model: payload.model,
+        created: 1,
+        object: 'chat.completion',
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: step.map(([name, args], i) => ({
+              id: 'call-' + stepIndex + '-' + i,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) }
+            }))
+          }
+        }]
+      });
+    }
+  });
+  const f = await H.fixture(t, { assistantService });
+  const owner = await H.family(f, await H.register(f, 'batch-cat@example.test'));
+  let revision = 1;
+  for (const awardAction of [
+    { id: 'u1', type: 'points.add', name: '自主阅读', points: 5 },
+    { id: 'u2', type: 'points.add', name: '自主阅读', points: 5 },
+    { id: 'u3', type: 'points.add', name: '跳绳', points: 4 },
+    { id: 'u4', type: 'points.add', name: '整理书包', points: 3 }
+  ]) {
+    const res = await H.request(f.server, 'POST', '/api/action', { revision, action: awardAction }, owner);
+    assert.equal(res.status, 200);
+    revision = res.body.revision;
+  }
+  const initialState = (await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.state;
+  const { generation } = (await read(f, owner)).body;
+  const proposed = await turn(f, owner, generation, '帮我批量整理未分类加分');
+  assert.equal(proposed.status, 200, JSON.stringify(proposed.body));
+  const draft = proposed.body.draft;
+  assert.equal(draft.result.action.type, 'points.categorizeBatch');
+  assert.equal(draft.result.title, '确认批量整理分类');
+  assert.deepEqual((await H.request(f.server, 'GET', '/api/state', undefined, owner)).body.state, initialState);
+
+  // Parent adjusts one group in review (skipping 整理书包) before confirming.
+  const entry = draft.actions[0];
+  const commitBody = {
+    revision,
+    action: {
+      id: entry.actionId,
+      type: 'points.categorizeBatch',
+      assignments: [
+        { name: '自主阅读', categoryId: 'study' },
+        { name: '跳绳', categoryId: 'exercise' }
+      ]
+    },
+    assistantDraft: { generation, turnId: draft.turnId }
+  };
+  const committed = await H.request(f.server, 'POST', '/api/action', commitBody, owner);
+  assert.equal(committed.status, 200, JSON.stringify(committed.body));
+  assert.equal(committed.body.state.points.find(p => p.id === 'points-u1').categoryId, 'study');
+  assert.equal(committed.body.state.points.find(p => p.id === 'points-u2').categoryId, 'study');
+  assert.equal(committed.body.state.points.find(p => p.id === 'points-u3').categoryId, 'exercise');
+  assert.equal(committed.body.state.points.find(p => p.id === 'points-u4').categoryId || '', '');
+  assert.deepEqual(M.totals(committed.body.state), M.totals(initialState));
+
+  // Idempotent replay does not re-apply or alter revision.
+  const replay = await H.request(f.server, 'POST', '/api/action', commitBody, owner);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.revision, committed.body.revision);
+  assert.deepEqual(replay.body.state, committed.body.state);
+
+  const history = (await read(f, owner)).body;
+  assert.equal(history.draft, undefined);
+  const lastMsg = history.messages.at(-1);
+  assert.equal(lastMsg.committed, true);
+  assert.equal(lastMsg.result.title, '已批量整理分类');
+  assert.match(lastMsg.result.summary, /已整理 3 笔：学习 2 笔、运动 1 笔/);
+  assert.equal(lastMsg.result.receipt.record.totalMatched, 3);
+  assert.deepEqual(lastMsg.result.receipt.record.byCategory, [
+    { categoryId: 'study', categoryName: '学习', count: 2, points: 10 },
+    { categoryId: 'exercise', categoryName: '运动', count: 1, points: 4 }
+  ]);
+});
