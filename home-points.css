@@ -841,7 +841,7 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .points-week-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .points-summary-range { color: #5c636e; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .points-week-filter { display: flex; align-items: center; min-width: 0; max-width: 55%; color: #5c636e; font-size: 13px; }
-.points-week-filter select { min-width: 0; max-width: 100%; min-height: 36px; height: 36px; padding: 0 12px; border: 1px solid #d2dde9; border-radius: 999px; color: #1e242e; background: #ffffff; font: inherit; font-size: 13px; font-weight: 550; }
+.points-week-filter select { min-width: 0; max-width: 100%; min-height: 36px; height: 36px; padding: 0 10px; border: 1px solid #d2dde9; border-radius: 999px; color: #1e242e; background: #ffffff; font: inherit; font-size: 16px; font-weight: 550; }
 .week-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin: 0 0 14px; padding: 3px; border: 0; border-radius: 14px; background: #f1efe8; box-shadow: none; }
 .week-tabs .day-tab { min-width: 0; min-height: 44px; padding: 8px 4px; border: 0; border-radius: 11px; color: var(--ledger-muted, #5c636e); background: transparent; box-shadow: none; font-size: 14px; font-weight: 500; line-height: 20px; }
 .week-tabs .day-tab.active { color: #2a5182; background: #ffffff; box-shadow: 0 1px 3px rgba(30, 36, 46, .08); font-weight: 650; }
@@ -1253,7 +1253,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .batch-cat-copy strong { font-size: 15px; line-height: 22px; font-weight: 600; color: #1e242e; overflow-wrap: anywhere; }
 .batch-cat-row.is-skipped .batch-cat-copy strong { color: #5c636e; }
 .batch-cat-copy small { font-size: 12px; line-height: 18px; color: #5c636e; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.batch-cat-select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #c6c1b7; border-radius: 12px; background: #ffffff; color: #1e242e; font: inherit; font-size: 14px; line-height: 20px; }
+.batch-cat-select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #c6c1b7; border-radius: 12px; background: #ffffff; color: #1e242e; font: inherit; font-size: 16px; line-height: 20px; }
 .batch-cat-select:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
 .batch-cat-row.is-skipped .batch-cat-select { color: #5c636e; }
 .sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer { gap: 10px; }
@@ -1917,7 +1917,7 @@ body .saas-main .saas-card {
 .home-range-dates > label { display: grid; gap: 6px; min-width: 0; color: #5c636e; font-size: 13px; font-weight: 550; }
 .home-range-dates input[type="date"] {
   width: 100%; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid #d5d0c7; border-radius: 11px;
-  background: #ffffff; color: #1e242e; font: inherit; font-size: 15px; font-variant-numeric: tabular-nums;
+  background: #ffffff; color: #1e242e; font: inherit; font-size: 16px; font-variant-numeric: tabular-nums;
 }
 .home-range-dates input[type="date"]:focus { border-color: #2e578b; outline: 2px solid #2e578b; outline-offset: 1px; }
 .home-range-to { padding-bottom: 12px; color: #5c636e; font-size: 13px; }
@@ -1967,7 +1967,7 @@ body .saas-main .saas-card {
 .category-name-hint { min-height: 18px; margin: 6px 0 0; color: #5c636e; font-size: 12.5px; line-height: 18px; }
 .category-name-hint.is-err { color: #a63c3a; font-weight: 550; }
 .sheet.ledger-sheet[data-form-kind="pointCategory"] .category-note-field { margin-top: 8px; }
-.sheet.ledger-sheet[data-form-kind="pointCategory"] .category-note-field textarea { min-height: 92px; padding: 10px 12px; font-size: 15px; line-height: 1.5; }
+.sheet.ledger-sheet[data-form-kind="pointCategory"] .category-note-field textarea { min-height: 92px; padding: 10px 12px; font-size: 16px; line-height: 1.5; }
 .category-row-note {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   margin-top: 2px; color: #47505c; font-size: 12.5px; line-height: 18px; font-weight: 400; overflow-wrap: anywhere;
