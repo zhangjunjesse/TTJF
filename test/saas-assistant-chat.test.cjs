@@ -1801,3 +1801,104 @@ test('assistant batch categorization confirms through SQLite, replays idempotent
     { categoryId: 'exercise', categoryName: '运动', count: 1, points: 4 }
   ]);
 });
+
+test('invited parent member succeeds on points+analysis synthesis and 60-group batch categorization', async t => {
+  const assignments60 = Array.from({ length: 60 }, (_, idx) => ({
+    name: '行为' + String(idx + 1).padStart(2, '0'),
+    categoryId: idx % 2 === 0 ? 'study' : 'habits'
+  }));
+  let stepIndex = 0;
+  const steps = [
+    [['load_skill', { skills: ['points', 'analysis'], synthesis: 'parent' }]],
+    [['read_ledger', { period: 'all', categoryId: '', limit: 50 }]],
+    [['respond_conversation', { message: '未分类共 60 笔，可先核对行为再批量归类。' }]],
+    [['load_skill', { skills: ['points'] }]],
+    [['inspect_uncategorized_points', {}]],
+    [['inspect_uncategorized_points', { offset: 25 }]],
+    [['inspect_uncategorized_points', { offset: 50 }]],
+    [['draft_batch_categorize', { assignments: assignments60 }]]
+  ];
+  const assistantService = require('../assistant-service.cjs').createAssistantService({
+    chatEnabled: true,
+    apiKey: 'test-key',
+    fetch: async (_url, opts) => {
+      const payload = JSON.parse(opts.body);
+      const step = steps[stepIndex++];
+      assert.ok(step, 'unexpected provider step');
+      return Response.json({
+        id: 'member-batch-' + stepIndex,
+        model: payload.model,
+        created: 1,
+        object: 'chat.completion',
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: step.map(([name, args], i) => ({
+              id: 'call-' + stepIndex + '-' + i,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) }
+            }))
+          }
+        }]
+      });
+    }
+  });
+  const f = await H.fixture(t, { assistantService });
+  const owner = await H.family(f, await H.register(f, 'batch60-owner@example.test'));
+  let revision = 1;
+  for (let i = 1; i <= 60; i++) {
+    const res = await H.request(f.server, 'POST', '/api/action', {
+      revision,
+      action: { id: 'seed-' + i, type: 'points.add', name: '行为' + String(i).padStart(2, '0'), points: 1 }
+    }, owner);
+    assert.equal(res.status, 200);
+    revision = res.body.revision;
+  }
+
+  // Invite and join a new account, then select parent device role.
+  const invited = await H.register(f, 'batch60-member@example.test', true, { role: null });
+  const sent = await H.request(f.server, 'POST', '/api/families/' + owner.familyId + '/invitations', { email: invited.email }, owner);
+  assert.equal(sent.status, 200);
+  const inviteToken = H.mailToken(f, invited.email, 'invite');
+  const accepted = await H.request(f.server, 'POST', '/api/invitations/accept', { token: inviteToken }, invited);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.family.role, 'parent');
+  const memberRole = await H.request(f.server, 'POST', '/api/auth/role', { role: 'parent' }, invited);
+  assert.equal(memberRole.status, 200);
+  const member = { ...invited, familyId: owner.familyId, session: memberRole.body };
+
+  const initialChat = await read(f, member);
+  assert.equal(initialChat.status, 200);
+  const { generation } = initialChat.body;
+  const beforeState = (await H.request(f.server, 'GET', '/api/state', undefined, member)).body.state;
+
+  // Turn 1: model selects ['points', 'analysis'] + synthesis='parent'.
+  const synthRes = await turn(f, member, generation, '看下所有未分类记录并给我整理建议');
+  assert.equal(synthRes.status, 200, JSON.stringify(synthRes.body));
+  const synthSteps = synthRes.body.messages.at(-1).result.steps;
+  assert.deepEqual(synthSteps.map(step => [step.kind, step.scope || step.query?.type]), [
+    ['answer', 'ledger'],
+    ['answer', 'conversation']
+  ]);
+  assert.equal(synthSteps[0].data.earned, 60);
+  assert.deepEqual((await H.request(f.server, 'GET', '/api/state', undefined, member)).body.state, beforeState);
+
+  // Turn 2: model paginates 60 uncategorized groups and submits all 60 assignments.
+  const batchRes = await turn(f, member, generation, '把这 60 种行为全部按类别归好');
+  assert.equal(batchRes.status, 200, JSON.stringify(batchRes.body));
+  const draft = batchRes.body.draft;
+  assert.equal(draft.result.action.type, 'points.categorizeBatch');
+  assert.equal(draft.result.action.payload.assignments.length, 60);
+  assert.deepEqual((await H.request(f.server, 'GET', '/api/state', undefined, member)).body.state, beforeState);
+
+  const commitBody = command(draft);
+  const committed = await H.request(f.server, 'POST', '/api/action', commitBody, member);
+  assert.equal(committed.status, 200, JSON.stringify(committed.body));
+  assert.equal(committed.body.state.points.filter(p => p.categoryId === 'study').length, 30);
+  assert.equal(committed.body.state.points.filter(p => p.categoryId === 'habits').length, 30);
+  assert.deepEqual(M.totals(committed.body.state), M.totals(beforeState));
+  assert.equal(stepIndex, steps.length);
+});

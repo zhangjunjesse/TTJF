@@ -509,3 +509,24 @@ test('category note records why a category was created, preserves across renames
     assert.throws(() => M.normalize(broken), /分类备注/);
   }
 });
+
+test('points.categorizeBatch accepts 60 to 100 behavior assignments and rejects 101', () => {
+  for (const count of [60, 100]) {
+    let state = empty();
+    const assignments = [];
+    for (let i = 1; i <= count; i++) {
+      const name = '行为' + String(i).padStart(3, '0');
+      state = M.apply(state, { id: 'p-' + i, type: 'points.add', name, points: 2 }, '2026-12-01T10:00:00Z', 'Asia/Shanghai');
+      assignments.push({ name, categoryId: i % 2 === 0 ? 'study' : 'habits' });
+    }
+    const beforeTotals = M.totals(state);
+    const preview = M.previewBatchCategorize(state, { assignments }, 'Asia/Shanghai');
+    assert.equal(preview.totalMatched, count);
+    const next = apply(state, 'points.categorizeBatch', { assignments });
+    assert.equal(next.points.length, count);
+    assert.ok(next.points.every(row => row.categoryId === 'study' || row.categoryId === 'habits'));
+    assert.deepEqual(M.totals(next), beforeTotals);
+  }
+  const overLimit = Array.from({ length: 101 }, (_, idx) => ({ name: '超限' + idx, categoryId: 'study' }));
+  assert.throws(() => apply(empty(), 'points.categorizeBatch', { assignments: overLimit }), /1 至 100 条/);
+});
