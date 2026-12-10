@@ -904,6 +904,17 @@
     if (!auth.recoveryAward) {
       if (!awardPhotosReady(auth.tx.form)) { showError('请先处理照片：重试、重拍或移除后继续。'); return; }
       if (auth.tx.action.type === 'points.add') {
+        var confirmVals = fields('parent-form');
+        if (confirmVals.categoryId !== undefined || confirmVals.newCategoryName !== undefined) {
+          syncPointCategoryFromValues(auth.tx.form, confirmVals);
+          setCategoryFromForm(auth.tx.action, auth.tx.form);
+          var nextSig = awardSignature(auth.tx.action);
+          if (nextSig !== auth.tx.signature) {
+            auth.tx.signature = nextSig;
+            auth.tx.grant = null;
+            saveFormDraft(auth.tx.form);
+          }
+        }
         var problem = awardCategoryProblem(auth.tx.form);
         if (problem) { showError(problem); return; }
         if (auth.tx.action.newCategoryName !== undefined) {
@@ -1314,6 +1325,16 @@
     return { id: id, note: note, source: source, canSuggest: !saved, newName: d.newCategoryName,
       canCreate: (f.kind === 'points' && !!(f.assistantDraft || d.suggestedCategoryName || d.newCategoryName !== undefined)) || f.kind === 'reviewPointRequest' };
   }
+  function syncPointCategoryFromValues(f, values) {
+    if (!f || !values || values === f.data || ['points', 'reviewPointRequest', 'pointItem', 'awardCategory'].indexOf(f.kind) < 0) return;
+    if (typeof values.categoryId === 'string') {
+      var expected = pointCategoryOptionData(formPointCategory(f, values)).selected;
+      if (values.categoryId !== expected) choosePointCategory(f, values.categoryId);
+    }
+    if (f.data && f.data.newCategoryName !== undefined && typeof values.newCategoryName === 'string') {
+      f.data.newCategoryName = values.newCategoryName;
+    }
+  }
   function setCategoryFromForm(target, f, values) {
     var choice = formPointCategory(f, values);
     delete target.newCategoryName;
@@ -1321,7 +1342,7 @@
     else target.categoryId = choice.id;
     if (choice.newName !== undefined) target.newCategoryName = choice.newName.trim();
   }
-  function pointCategoryOptions(choice) {
+  function pointCategoryOptionData(choice) {
     var options = [['', '未分类']], noMatch = choice.source === 'auto' && !choice.id;
     if (choice.canSuggest) options.unshift(['@auto', noMatch ? '未分类（暂无建议）' : '按行为自动匹配']);
     if (choice.source === 'unresolved') options.unshift(['@choose', '请选择积分分类']);
@@ -1330,21 +1351,42 @@
     });
     if (choice.canCreate) options.push(['@new', '新建分类…']);
     var selected = choice.newName !== undefined ? '@new' : choice.source === 'unresolved' ? '@choose' : choice.source === 'onUse' || noMatch ? '@auto' : choice.id || '';
-    return selectOptions(selected, options);
+    return { options: options, selected: String(selected) };
+  }
+  function pointCategoryOptions(choice) {
+    var data = pointCategoryOptionData(choice);
+    return selectOptions(data.selected, data.options);
+  }
+  function pointCategorySelectField(f, precomputed) {
+    var choice = precomputed || formPointCategory(f);
+    return '<label class="field point-category-field"><span>积分分类<small id="point-category-origin" class="point-category-origin" aria-live="polite">' + esc(choice.note) + '</small></span><select name="categoryId" aria-label="积分分类" aria-describedby="point-category-origin">' + pointCategoryOptions(choice) + '</select></label>';
+  }
+  function pointCategoryExtraFields(f, precomputed) {
+    var choice = precomputed || formPointCategory(f);
+    if (!choice.canCreate) return '';
+    var html = '', creating = choice.newName !== undefined, suggestion = f.data.suggestedCategoryName;
+    if (suggestion) html += '<button type="button" class="text-button point-category-create" data-action="use-suggested-category"' + (choice.source === 'unresolved' ? '' : ' hidden') + '>新建「' + esc(suggestion) + '」并使用</button>';
+    return html + '<label class="field point-category-new"' + (creating ? '' : ' hidden') + '><span>新分类名称</span><input type="text" name="newCategoryName" maxlength="24" required value="' + esc(choice.newName) + '"' + (creating ? '' : ' disabled') + '></label>';
   }
   function pointCategoryField(f) {
     var choice = formPointCategory(f);
-    var html = '<label class="field point-category-field"><span>积分分类<small id="point-category-origin" class="point-category-origin" aria-live="polite">' + esc(choice.note) + '</small></span><select name="categoryId" aria-label="积分分类" aria-describedby="point-category-origin">' + pointCategoryOptions(choice) + '</select></label>';
-    if (!choice.canCreate) return html;
-    var creating = choice.newName !== undefined, suggestion = f.data.suggestedCategoryName;
-    if (suggestion) html += '<button type="button" class="text-button point-category-create" data-action="use-suggested-category"' + (choice.source === 'unresolved' ? '' : ' hidden') + '>新建「' + esc(suggestion) + '」并使用</button>';
-    return html + '<label class="field point-category-new"' + (creating ? '' : ' hidden') + '><span>新分类名称</span><input type="text" name="newCategoryName" maxlength="24" required value="' + esc(choice.newName) + '"' + (creating ? '' : ' disabled') + '></label>';
+    return pointCategorySelectField(f, choice) + pointCategoryExtraFields(f, choice);
   }
   function refreshPointCategory(f) {
     var field = document.querySelector('.point-category-field');
     if (!field) return;
-    var choice = formPointCategory(f);
-    field.querySelector('select').innerHTML = pointCategoryOptions(choice);
+    var choice = formPointCategory(f), data = pointCategoryOptionData(choice), select = field.querySelector('select');
+    var sameValues = select.options.length === data.options.length && data.options.every(function (pair, i) {
+      return select.options[i].value === String(pair[0]);
+    });
+    if (sameValues) {
+      data.options.forEach(function (pair, i) {
+        if (select.options[i].textContent !== pair[1]) select.options[i].textContent = pair[1];
+      });
+      if (select.value !== data.selected) select.value = data.selected;
+    } else {
+      select.innerHTML = selectOptions(data.selected, data.options);
+    }
     field.querySelector('small').textContent = choice.note;
     var newInput = document.querySelector('.point-category-new input'), suggestion = document.querySelector('.point-category-create');
     if (newInput) {
@@ -1355,12 +1397,13 @@
     if (suggestion) suggestion.hidden = choice.source !== 'unresolved';
   }
   function choosePointCategory(f, value) {
-    delete f.data.newCategoryName;
     if (value === '@new') {
       delete f.data.categoryId; f.data.categorySource = 'manual';
-      f.data.newCategoryName = f.data.suggestedCategoryName || '';
+      if (f.data.newCategoryName === undefined) f.data.newCategoryName = f.data.suggestedCategoryName || '';
+      return;
     }
-    else if (value === '@auto') { delete f.data.categoryId; delete f.data.categorySource; }
+    delete f.data.newCategoryName;
+    if (value === '@auto') { delete f.data.categoryId; delete f.data.categorySource; }
     else if (value === '@choose') { f.data.categoryId = ''; f.data.categorySource = 'unresolved'; }
     else { f.data.categoryId = value; f.data.categorySource = 'manual'; }
   }
@@ -3140,7 +3183,7 @@
           (AwardPhotos && pendingReq.photoIds && pendingReq.photoIds.length ? AwardPhotos.details(pendingReq.photoIds) : '') +
           '<input type="hidden" name="itemId" value="' + esc(d.itemId || pendingReq.itemId || '') + '">' +
           field('行为名称', 'name', d.name !== undefined ? d.name : pendingReq.name, 'required maxlength="120"') +
-          '<div class="field-pair">' + field('实际加分', 'points', d.points != null ? d.points : pendingReq.points, 'required min="1" step="1" inputmode="numeric"', 'number') + pointCategoryField(f) + '</div>' +
+          '<div class="field-pair">' + field('实际加分', 'points', d.points != null ? d.points : pendingReq.points, 'required min="1" step="1" inputmode="numeric"', 'number') + pointCategorySelectField(f) + '</div>' + pointCategoryExtraFields(f) +
           area('原因说明（选填）', 'reason', d.reason !== undefined ? d.reason : (pendingReq.reason || ''), 'maxlength="2000"') +
           area('家长回复（选填）', 'reviewNote', d.reviewNote || '', 'maxlength="500"') +
           '</section>';
@@ -3757,7 +3800,9 @@
     else if (action === 'point-request-review') {
       item = find(state.pointRequests, id);
       if (item && item.status === 'pending') {
-        openForm('reviewPointRequest', { requestId: item.id, itemId: item.itemId || '', name: item.name, points: item.points, reason: item.reason || '', reviewNote: '' });
+        var reviewData = { requestId: item.id, itemId: item.itemId || '', name: item.name, points: item.points, reason: item.reason || '', reviewNote: '' };
+        if (item.categoryId !== undefined) reviewData.categoryId = item.categoryId;
+        openForm('reviewPointRequest', reviewData);
       }
     }
     else if (action === 'point-request-reject') {
@@ -3835,7 +3880,6 @@
       }
       return;
     }
-    if (input.name === 'categoryId' && event.type === 'input') return;
     if ((input.name === 'categoryId' || input.name === 'newCategoryName') && form && ui.form) {
       var review = form.id === 'parent-form' && ui.auth && ui.auth.phase === 'confirm' && !ui.auth.recoveryAward && !ui.auth.busy && !pending && ui.auth.tx.action.type === 'points.add';
       if (form.id === 'editor-form' || review) {
@@ -3843,8 +3887,11 @@
         else if (!input.disabled) { ui.form.data.newCategoryName = input.value; ui.form.data.categorySource = 'manual'; }
         if (review) {
           setCategoryFromForm(ui.auth.tx.action, ui.form);
-          ui.auth.tx.signature = awardSignature(ui.auth.tx.action);
-          ui.auth.tx.grant = null;
+          var nextSig = awardSignature(ui.auth.tx.action);
+          if (nextSig !== ui.auth.tx.signature) {
+            ui.auth.tx.signature = nextSig;
+            ui.auth.tx.grant = null;
+          }
           saveFormDraft(ui.form); refreshPointCategory(ui.form);
           var confirm = form.querySelector('[data-action="points-confirm"]');
           confirm.textContent = awardConfirmationLabel(ui.auth);
@@ -3932,6 +3979,7 @@
     if (event.target.id === 'parent-form') { event.preventDefault(); submitParent(event.target); return; }
     if (event.target.id !== 'editor-form') return; event.preventDefault(); if (pending || (ui.form && ui.form.kind === 'voice' && ui.assistantBusy)) return;
     rememberDraft();
+    syncPointCategoryFromValues(ui.form, fields());
     if (setupTx && setupTx.uncertain && setupTx.form === ui.form && !setupTx.auth) { submitSetup(setupTx); return; }
     if (ui.form.kind === 'profile' && ui.form.avatarBusy) { showError('照片处理中'); return; }
     if (!awardPhotosReady(ui.form)) { showError('请先处理照片：重试、重拍或移除后继续。'); return; }
