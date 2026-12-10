@@ -572,3 +572,41 @@ test('a withheld reminder is visible alongside the shortage, price conflict or f
     assert.deepEqual(state,before);
   }
 });
+
+test('points+analysis co-selection with synthesis stays analysis-only, preserves privacy, and rejects invalid combinations',async()=>{
+  const state=records(7,4), before=structuredClone(state);
+  const analysisTools=['ask_clarification','inspect_point_categories','inspect_point_rules','inspect_point_summary',
+    'read_balance','read_category_trends','read_ledger','read_week_summary'];
+  for (const [skills,synthesis,message] of [
+    [['points','analysis'],'parent','学习共 7 分，下周可以继续巩固。'],
+    [['analysis','points'],'child_message','这周记录了 11 分，为你点赞！']
+  ]) {
+    const {service,requests}=replay(
+      [['load_skill',{skills,synthesis}]],
+      [['read_ledger',{period:'all',categoryId:'',limit:50}]],
+      [['respond_conversation',{message}]]
+    );
+    const result=await service.chat('整理所有未分类记录给我看',state,now);
+    assert.deepEqual(result.steps.map(s=>s.query?.type??s.scope),['ledger','conversation']);
+    assert.equal(result.steps[1].answer,message);
+    const observation=JSON.parse(requests[1].messages.at(-1).content);
+    assert.deepEqual(observation.map(item=>item.skill),['analysis']);
+    assert.deepEqual(names(requests[1]).sort(),analysisTools);
+    assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_ACTIVITY|PRIVATE_NOTE/);
+    assert.deepEqual(state,before);
+  }
+  for (const end of [[['draft_award',{name:'阅读',points:2,amountSource:'explicit'}]],[['load_skill',{skills:['points']}]]]) {
+    const attempt=replay([['load_skill',{skills:['points','analysis'],synthesis:'parent'}]],[['read_ledger',{days:7}]],end);
+    await assert.rejects(attempt.service.chat('分析并写入',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+  for (const bad of [
+    [[['load_skill',{skills:['points'],synthesis:'parent'}]]],
+    [[['load_skill',{skills:['gifts','analysis'],synthesis:'parent'}]]],
+    [[['load_skill',{skills:['calendar','analysis'],synthesis:'parent'}]]],
+    [[['load_skill',{skills:['points','analysis'],synthesis:'parent',balance:'before_and_after'}]]],
+    [[['load_skill',{skills:['points']}]],[['load_skill',{skills:['analysis'],synthesis:'parent'}]]]
+  ]) {
+    await assert.rejects(replay(...bad).service.chat('分析记录',state,now),/ASSISTANT_UNAVAILABLE/);
+  }
+  assert.deepEqual(state,before);
+});
