@@ -57,17 +57,46 @@ Q.execute(async () => {
           more: el.querySelector('.calendar-day-more')?.textContent || ''
         };
       });
+      const pills = Array.from(document.querySelectorAll('.reminder-calendar .calendar-day-pill')).map(el => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          text: el.textContent,
+          whiteSpace: cs.whiteSpace,
+          overflowWrap: cs.overflowWrap,
+          lineClamp: cs.webkitLineClamp || cs.lineClamp,
+          width: r.width,
+          height: r.height
+        };
+      });
+      const headerButtons = Array.from(document.querySelectorAll('.app-header .header-tools button')).map(el => {
+        const r = el.getBoundingClientRect();
+        return { action: el.dataset.action, text: el.innerText.trim(), width: r.width, height: r.height };
+      });
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth,
         minDayWidth: Math.min(...days.map(d => d.width)),
         minDayHeight: Math.min(...days.map(d => d.height)),
+        pills,
+        headerButtons,
         days
       };
     });
     assert.ok(measured.scrollWidth <= measured.innerWidth + 1, viewportName + ': no horizontal overflow (' + measured.scrollWidth + ' <= ' + measured.innerWidth + ')');
     assert.ok(measured.minDayWidth >= 47.9, viewportName + ': calendar cells >= 48px wide (' + measured.minDayWidth + ')');
     assert.ok(measured.minDayHeight >= 47.9, viewportName + ': calendar cells >= 48px tall (' + measured.minDayHeight + ')');
+    assert.ok(measured.pills.length > 0, viewportName + ': calendar has inline event pills');
+    for (const pill of measured.pills) {
+      assert.equal(pill.whiteSpace, 'normal', viewportName + ': pill wraps text (' + pill.text + ')');
+      assert.equal(pill.lineClamp, '2', viewportName + ': pill clamps at 2 lines (' + pill.text + ')');
+      assert.ok(pill.height >= 14, viewportName + ': pill has readable height (' + pill.text + ')');
+    }
+    for (const btn of measured.headerButtons) {
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, viewportName + ': header button >= 48px (' + btn.action + ')');
+    }
+    const manageBtn = measured.headerButtons.find(b => b.action === 'preferences');
+    assert.equal(manageBtn?.text, '管理', viewportName + ': header preferences button shows 管理');
     return measured;
   }
 
@@ -84,6 +113,7 @@ Q.execute(async () => {
     assert.deepEqual(dec10.pills, ['儿童体检', '游泳训练']);
     assert.equal(dec10.more, '');
     assert.deepEqual(dec18.pills, ['班级秋游']);
+    assert.ok(m.pills.find(p => p.text === '期末家长会').height >= 20, 'phone-390: multi-char event title wraps across 2 lines');
     assert.ok(await page.$('.calendar-day[data-id="2026-12-10"] .calendar-day-pill.is-event'));
     assert.ok(await page.$('.calendar-day[data-id="2026-12-10"] .calendar-day-pill.is-task'));
     await Q.shot(page, 'reminders-calendar-phone');
@@ -128,6 +158,49 @@ Q.execute(async () => {
     await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 1 });
     await measureCalendar('desktop-1024');
     await Q.shot(page, 'reminders-calendar-desktop');
+  });
+
+  await Q.check('Parent header 管理 button surfaces 积分分类, 常用行为 and 礼品管理 cleanly', async () => {
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+    await click(page, a('preferences'));
+    await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
+    assert.equal(await page.$eval('.sheet[data-form-kind="preferences"] .sheet-heading h2', el => el.textContent.trim()), '管理与设置');
+    assert.equal(await page.$eval('.sheet[data-form-kind="preferences"] #preferences-manage-heading', el => el.textContent.trim()), '规则与内容管理');
+    for (const action of ['point-categories', 'point-list', 'reward-list']) {
+      await page.waitForSelector('.sheet[data-form-kind="preferences"] ' + a(action), { visible: true });
+    }
+    await Q.shot(page, 'parent-manage-menu');
+
+    await click(page, '.sheet[data-form-kind="preferences"] ' + a('point-categories'));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    await click(page, '.sheet[data-form-kind="pointCategories"] .sheet-back-btn');
+    await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
+
+    await click(page, '.sheet[data-form-kind="preferences"] ' + a('point-list'));
+    await page.waitForSelector('.sheet[data-form-kind="point-list"]', { visible: true });
+    await click(page, '.sheet[data-form-kind="point-list"] .sheet-back-btn');
+    await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
+
+    await click(page, '.sheet[data-form-kind="preferences"] ' + a('reward-list'));
+    await page.waitForSelector('.sheet[data-form-kind="reward-list"]', { visible: true });
+    await click(page, '.sheet[data-form-kind="reward-list"] .sheet-back-btn');
+    await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
+
+    await click(page, '.sheet[data-form-kind="preferences"] [data-action="form-close"]');
+    await page.waitForFunction(() => !document.querySelector('.sheet[data-form-kind="preferences"]'));
+  });
+
+  await Q.check('Rewards sheet shows explicit 管理礼品 label', async () => {
+    await Q.B.navigate(page, 'points');
+    await click(page, a('jump-rewards'));
+    await page.waitForSelector('.sheet[data-form-kind="rewards"]', { visible: true });
+    const manageRewards = await page.$eval('.sheet[data-form-kind="rewards"] ' + a('reward-list'), el => {
+      const r = el.getBoundingClientRect();
+      return { text: el.innerText.trim(), width: r.width, height: r.height };
+    });
+    assert.equal(manageRewards.text, '管理礼品');
+    assert.ok(manageRewards.width >= 47.9 && manageRewards.height >= 47.9, 'reward-list button >= 48px');
+    await click(page, '.sheet[data-form-kind="rewards"] [data-action="form-close"]');
   });
 
   assert.deepEqual(Q.report.pageErrors, []);

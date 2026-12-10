@@ -1432,7 +1432,7 @@
       profileBtn = button('profile-edit', '<span class="child-avatar">' + avatarImage(state.childAvatar, state.childName) + '<span class="avatar-camera-badge" aria-hidden="true">' + icon('camera') + '</span></span><span class="child-profile-copy"><strong>' + esc(state.childName) + '</strong><small class="profile-edit-hint">' + avatarAction + '</small><small id="connection-state" class="connection-state">' + connText + '</small></span>', 'child-profile home-profile', '', avatarAction + '，修改' + state.childName + '的昵称和头像');
     }
     var modeSwitch = saas || ui.view !== 'points' ? '' : homeModeSwitch();
-    return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + '<div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
+    return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + '<div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings') + '<span>管理</span>', 'icon-button header-manage-btn', '', '管理与设置') + '</div></header>';
   }
   function navTab(view, glyph, label) {
     var current = ui.view === view;
@@ -2334,6 +2334,12 @@
       var childIdentity = menuRow('switch-to-parent', '切换到家长模式', '需验证账号密码', 'lock');
       return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">身份与账号</h3><div class="menu-group">' + childIdentity + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) + '</div>';
     }
+    var categoryCount = M.pointCategories(state).filter(function (item) { return !item.archived; }).length;
+    var templateCount = (state.pointItems || []).filter(function (item) { return item.enabled; }).length;
+    var rewardCount = (state.rewards || []).filter(function (item) { return item.enabled; }).length;
+    var manage = menuRow('point-categories', '积分分类', categoryCount + ' 个分类', 'list') +
+      menuRow('point-list', '常用行为', templateCount + ' 项启用', 'star') +
+      menuRow('reward-list', '礼品管理', rewardCount + ' 项可兑', 'gift');
     var family = saas
       ? menuRow('saas-account', '账号与家庭', SaaS.identity().family.name, 'people') +
         menuRow('family-settings', '家庭设置', state.childName, 'settings') +
@@ -2341,7 +2347,7 @@
       : menuRow('family-settings', '家庭设置', state.childName, 'settings') +
         menuRow('parent-config', '家长验证', parentNote, 'lock', { inline: true });
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', assistantLabel()]], 'capability-values') + '</details>';
-    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
+    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-manage-heading"><h3 id="preferences-manage-heading">规则与内容管理</h3><div class="menu-group">' + manage + '</div></section><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;
@@ -2586,8 +2592,8 @@
       body = field('分类名称', 'name', d.name || '', 'required maxlength="24"');
       if (d.id) body += select('状态', 'archived', String(d.archived), [['false', '使用中'], ['true', '已归档']]) + '<p class="template-help">归档后，已有记录会保留这个分类。</p>';
     }
-    else if (f.kind === 'preferences') { title = '设置'; body = preferencesBody(); }
-    else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = isChildRole() ? '' : button('reward-list', icon('edit'), 'icon-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
+    else if (f.kind === 'preferences') { title = saas && isChildRole() ? '设置' : '管理与设置'; body = preferencesBody(); }
+    else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = isChildRole() ? '' : button('reward-list', '管理礼品', 'text-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'petGrowth') { title = '成长足迹'; body = growthBody(); }
     else if (f.kind === 'petHub') { title = saas ? '伙伴档案' : '伙伴'; body = petHubBody(f); actions = button('pet-growth', icon('spark'), 'icon-button', '', '成长足迹') + button('pet-config', icon('settings'), 'icon-button', '', '伙伴设置'); }
     else if (f.kind === 'petBuy') {
