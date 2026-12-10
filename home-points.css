@@ -63,7 +63,7 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
   width: auto; min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
   border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
   color: #2a5182; background-color: #ffffff; background-clip: padding-box;
-  box-shadow: inset 0 0 0 1px #d2dde9, 0 1px 2px rgba(30, 36, 46, .04);
+  box-shadow: inset 0 0 0 1px #d2dde9;
   font-size: 13px; font-weight: 600; white-space: nowrap;
 }
 .app-shell .header-tools .header-manage-btn .icon { width: 16px; height: 16px; color: #2a5182; }
@@ -509,13 +509,13 @@ body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { ba
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   width: auto; min-width: 48px; height: 48px; min-height: 48px; padding: 0 14px;
   border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
-  color: #ffffff; background: #2e578b; background-clip: padding-box;
+  color: #ffffff; background-color: #2e578b; background-clip: padding-box;
   box-shadow: inset 0 0 0 1px #22436c; font-size: 13.5px; font-weight: 600; white-space: nowrap;
 }
 .reminders-screen .nav-add .icon { width: 16px; height: 16px; margin: 0; stroke-width: 2.3; }
 .reminders-screen .nav-add:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (hover: hover) {
-  .reminders-screen .nav-add:enabled:hover { background: #22436c; box-shadow: inset 0 0 0 1px #1c385c; }
+  .reminders-screen .nav-add:enabled:hover { background-color: #22436c; box-shadow: inset 0 0 0 1px #1c385c; }
 }
 .calendar-actions, .calendar-month { display: flex; align-items: center; gap: 8px; }
 .calendar-actions .btn { min-height: 48px; color: var(--action-secondary-ink); border-color: var(--rule); background: var(--paper); }
@@ -1498,7 +1498,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
   border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
   color: #2a5182; background-color: #ffffff; background-clip: padding-box;
-  box-shadow: inset 0 0 0 1px #d2dde9, 0 1px 2px rgba(30, 36, 46, .04);
+  box-shadow: inset 0 0 0 1px #d2dde9;
   font-size: 13.5px; font-weight: 600; white-space: nowrap;
 }
 .reminders-screen .reminder-toolbar .text-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
@@ -1523,7 +1523,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   border-block: 6px solid transparent; border-inline: 0; border-radius: 999px;
   background-color: transparent; background-clip: padding-box; font-size: 13.5px;
 }
-.reminders-screen .day-tab.active { color: #2a5182; background-color: #ffffff; box-shadow: 0 1px 2px rgba(30, 36, 46, .08); }
+.reminders-screen .day-tab.active { color: #2a5182; background-color: #ffffff; background-clip: padding-box; box-shadow: inset 0 0 0 1px #e2ded6; }
 .reminders-screen .calendar-day { border-radius: 0; }
 .reminders-screen .calendar-day[aria-pressed="true"] { border-radius: 10px; }
 @media (hover: hover) {
