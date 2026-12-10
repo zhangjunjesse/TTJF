@@ -40,9 +40,8 @@ Q.execute(async () => {
   let taskId;
   await Q.check('Select a date next year and create an ordinary reminder on that day', async () => {
     assert.equal(await selected(), '2026-12-02');
-    assert.equal(await page.$('.reminder-calendar'), null, 'Today-first agenda collapses the month calendar by default');
-    await click('reminder-calendar-toggle');
-    await page.waitForSelector('.reminder-calendar');
+    await page.waitForSelector('.reminder-calendar', { visible: true });
+    assert.equal(await page.$eval('[data-action="reminder-calendar-toggle"]', el => el.getAttribute('aria-expanded')), 'true');
     await Q.click(page, 'button[aria-label="下个月"]');
     await click('calendar-date', '2027-01-08');
     await click('task-new');

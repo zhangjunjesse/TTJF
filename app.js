@@ -35,7 +35,7 @@
     var compact = window.innerWidth < 700 || window.innerHeight < 520;
     return savedHomeMode() || (compact ? 'points' : 'companion');
   }
-  function freshUI() { return { view: 'points', childTab: 'home', reminderDate: '', reminderMode: 'near', reminderCalendarOpen: false, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
+  function freshUI() { return { view: 'points', childTab: 'home', reminderDate: '', reminderMode: 'near', reminderCalendarOpen: true, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
   var ui = freshUI();
   function currentRole() { return saas && SaaS && SaaS.deviceRole ? SaaS.deviceRole() : 'parent'; }
   function isChildRole() { return saas && currentRole() === 'child'; }
@@ -1432,7 +1432,7 @@
       profileBtn = button('profile-edit', '<span class="child-avatar">' + avatarImage(state.childAvatar, state.childName) + '<span class="avatar-camera-badge" aria-hidden="true">' + icon('camera') + '</span></span><span class="child-profile-copy"><strong>' + esc(state.childName) + '</strong><small class="profile-edit-hint">' + avatarAction + '</small><small id="connection-state" class="connection-state">' + connText + '</small></span>', 'child-profile home-profile', '', avatarAction + '，修改' + state.childName + '的昵称和头像');
     }
     var modeSwitch = saas || ui.view !== 'points' ? '' : homeModeSwitch();
-    return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + '<div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings'), 'icon-button', '', '设置') + '</div></header>';
+    return '<header class="app-header home-header">' + profileBtn + modeSwitch + '<div class="header-tools">' + (ui.display ? button('display', icon('close'), 'icon-button', '', '恢复自动锁定') : '') + '<div id="home-inbox-slot">' + homeInboxButton() + '</div>' + button('preferences', icon('settings') + '<span>管理</span>', 'icon-button header-manage-btn', '', '管理与设置') + '</div></header>';
   }
   function navTab(view, glyph, label) {
     var current = ui.view === view;
@@ -1993,7 +1993,7 @@
     var pendingRequest = req ? requestStrip(req, ledger) : '';
     if (!ledger) return '<div class="rewards-sheet-heading"><p>可用 <strong>' + balance + '</strong> 分</p>' + button('rewards-history', icon('list') + '<span>兑换记录</span>', 'text-button rewards-history-entry', '', '查看兑换记录') + '</div>' + pendingRequest + giftFilters(false) + '<div class="rewards-grid">' + ready.join('') + '</div>' + (rewards.length ? '' : emptyGiftCatalog());
     var wallet = '<div class="gift-wallet"><div><span class="gift-balance-label">可兑换积分</span><strong class="gift-balance">' + balance + '<small> 分</small></strong></div>' +
-      button('rewards-history', icon('history'), 'gift-history', '', '查看兑换记录') + '</div>';
+      button('rewards-history', icon('history') + '<span>记录</span>', 'gift-history', '', '查看兑换记录') + '</div>';
     function group(title, cards) {
       return cards.length ? '<section class="gift-group"><h3 class="gift-group-title">' + title + '</h3><div class="rewards-grid">' + cards.join('') + '</div></section>' : '';
     }
@@ -2055,27 +2055,66 @@
     ui.form = null; ui.stack = []; selectReminderDate(date); render(true);
     return true;
   }
+  function calendarMonthIndex(tasks, month) {
+    var byDate = Object.create(null);
+    tasks.forEach(function (task) {
+      if (task.deleted || task.date.slice(0, 7) !== month) return;
+      if (!byDate[task.date]) byDate[task.date] = [];
+      byDate[task.date].push({
+        id: task.id,
+        title: task.title,
+        type: task.type === 'event' ? 'event' : 'task',
+        time: task.time || '',
+        done: !!task.done
+      });
+    });
+    function rank(item) {
+      if (item.done) return 3;
+      if (!item.time) return item.type === 'event' ? 0 : 1;
+      return 2;
+    }
+    Object.keys(byDate).forEach(function (key) {
+      byDate[key].sort(function (a, b) {
+        return rank(a) - rank(b) || a.time.localeCompare(b.time) || a.title.localeCompare(b.title);
+      });
+    });
+    return byDate;
+  }
   function reminderCalendar(date) {
     var month = date.slice(0, 7), first = month + '-01', current = today();
     // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
     var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
-    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], counts = Object.create(null);
-    state.tasks.forEach(function (task) { if (!task.deleted && task.date.slice(0, 7) === month) counts[task.date] = (counts[task.date] || 0) + 1; });
+    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], byDate = calendarMonthIndex(state.tasks, month);
     for (var i = 1; i <= last.getUTCDate(); i++) {
-      var key = month + '-' + pad(i), label = key + (key === current ? ' 今天' : '') + (counts[key] ? '，' + counts[key] + ' 项安排' : '');
+      var key = month + '-' + pad(i), items = byDate[key] || [];
+      var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
+      var label = key + (key === current ? ' 今天' : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
-      days.push(button('calendar-date', String(i), 'calendar-day' + (counts[key] ? ' has-tasks' : ''), key, label).replace('<button ', '<button ' + attrs));
+      var weekdayIdx = (offset + i - 1) % 7;
+      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx >= 5 ? ' is-weekend' : '');
+      var pills = '';
+      if (items.length) {
+        var shown = items.length > 3 ? items.slice(0, 2) : items;
+        pills = '<span class="calendar-day-events" aria-hidden="true">' + shown.map(function (item) {
+          var tone = item.done ? 'is-done' : item.type === 'event' ? 'is-event' : 'is-task';
+          return '<span class="calendar-day-pill ' + tone + '">' + esc(item.title) + '</span>';
+        }).join('') + (items.length > 3 ? '<span class="calendar-day-more">+' + (items.length - 2) + '</span>' : '') + '</span>';
+      }
+      var cellBody = '<span class="calendar-day-num">' + i + '</span>' + pills;
+      days.push(button('calendar-date', cellBody, cellCls, key, label).replace('<button ', '<button ' + attrs));
     }
     function monthButton(step, label) {
       adjacent.setTime(firstDay.getTime()); adjacent.setUTCMonth(adjacent.getUTCMonth() + step);
       if (adjacent.getUTCFullYear() < 1 || adjacent.getUTCFullYear() > 9999) return '<span></span>';
       return button('calendar-date', step < 0 ? '‹' : '›', 'calendar-month-button', adjacent.toISOString().slice(0, 10), label);
     }
-    return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' + monthButton(-1, '上个月') +
-      '<h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + monthButton(1, '下个月') +
+    var todayShortcut = date !== current ? button('calendar-date', '回今天', 'text-button calendar-today-btn', current, '回到今天') : '';
+    return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' +
+      '<div class="calendar-month-title"><h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + todayShortcut + '</div>' +
+      '<div class="calendar-month-nav">' + monthButton(-1, '上个月') + monthButton(1, '下个月') + '</div>' +
       '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
-      '一二三四五六日'.split('').map(function (weekday) { return '<span>' + weekday + '</span>'; }).join('') +
+      '一二三四五六日'.split('').map(function (weekday, idx) { return '<span' + (idx >= 5 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
       '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
   }
   function reminderPage() {
@@ -2087,7 +2126,7 @@
     var all = events ? state.tasks.filter(function (t) { return t.type === 'event' && !t.deleted && (t.date >= today() || !t.done); })
       .sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); }) : dayItems.scheduled;
     var active = all.filter(function (t) { return !t.done; }), done = all.filter(function (t) { return t.done; });
-    var add = isChildRole() || (!events && date < today()) ? '' : button('task-new', icon('plus'), 'icon-button nav-add', '', '新增提醒');
+    var add = isChildRole() || (!events && date < today()) ? '' : button('task-new', icon('plus') + '<span>新增</span>', 'text-button nav-add', '', '新增提醒');
     var toggleCal = events ? '' : button('reminder-calendar-toggle', ui.reminderCalendarOpen ? '收起月历' : '按日历选', 'text-button reminder-calendar-toggle', '', ui.reminderCalendarOpen ? '收起月历' : '展开月历选择其他日期').replace('<button ', '<button aria-expanded="' + !!ui.reminderCalendarOpen + '" ');
     var toolbar = '<div class="reminder-toolbar"><div class="day-tabs">' + (events ? '<span class="events-label">重要事件</span>' :
       ['今天', '明天', '后天'].map(function (label, i) { return button('day', label, 'day-tab' + (date === day(i) ? ' active' : ''), String(i)); }).join('')) +
@@ -2295,6 +2334,12 @@
       var childIdentity = menuRow('switch-to-parent', '切换到家长模式', '需验证账号密码', 'lock');
       return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">身份与账号</h3><div class="menu-group">' + childIdentity + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) + '</div>';
     }
+    var categoryCount = M.pointCategories(state).filter(function (item) { return !item.archived; }).length;
+    var templateCount = (state.pointItems || []).filter(function (item) { return item.enabled; }).length;
+    var rewardCount = (state.rewards || []).filter(function (item) { return item.enabled; }).length;
+    var manage = menuRow('point-categories', '积分分类', categoryCount + ' 个分类', 'list') +
+      menuRow('point-list', '常用行为', templateCount + ' 项启用', 'star') +
+      menuRow('reward-list', '礼品管理', rewardCount + ' 项可兑', 'gift');
     var family = saas
       ? menuRow('saas-account', '账号与家庭', SaaS.identity().family.name, 'people') +
         menuRow('family-settings', '家庭设置', state.childName, 'settings') +
@@ -2302,7 +2347,7 @@
       : menuRow('family-settings', '家庭设置', state.childName, 'settings') +
         menuRow('parent-config', '家长验证', parentNote, 'lock', { inline: true });
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', assistantLabel()]], 'capability-values') + '</details>';
-    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
+    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-manage-heading"><h3 id="preferences-manage-heading">规则与内容管理</h3><div class="menu-group">' + manage + '</div></section><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;
@@ -2547,8 +2592,8 @@
       body = field('分类名称', 'name', d.name || '', 'required maxlength="24"');
       if (d.id) body += select('状态', 'archived', String(d.archived), [['false', '使用中'], ['true', '已归档']]) + '<p class="template-help">归档后，已有记录会保留这个分类。</p>';
     }
-    else if (f.kind === 'preferences') { title = '设置'; body = preferencesBody(); }
-    else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = isChildRole() ? '' : button('reward-list', icon('edit'), 'icon-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
+    else if (f.kind === 'preferences') { title = saas && isChildRole() ? '设置' : '管理与设置'; body = preferencesBody(); }
+    else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = isChildRole() ? '' : button('reward-list', '管理礼品', 'text-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'petGrowth') { title = '成长足迹'; body = growthBody(); }
     else if (f.kind === 'petHub') { title = saas ? '伙伴档案' : '伙伴'; body = petHubBody(f); actions = button('pet-growth', icon('spark'), 'icon-button', '', '成长足迹') + button('pet-config', icon('settings'), 'icon-button', '', '伙伴设置'); }
     else if (f.kind === 'petBuy') {
@@ -2558,7 +2603,7 @@
     }
     else if (f.kind === 'profile') { title = '孩子资料'; submit = '保存资料'; body = profileBody(f); }
     else if (f.kind === 'petConfig') { title = '伙伴设置'; submit = '保存伙伴'; body = petConfigBody(f); }
-    else if (f.kind === 'point-list' || f.kind === 'reward-list') { title = f.kind === 'point-list' ? '常用行为' : '礼品'; body = (f.kind === 'point-list' ? contextAI(f, 'pointItems') : '') + listManagement(f.kind); actions = f.kind === 'point-list' ? button('point-item-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新建常用行为') : button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
+    else if (f.kind === 'point-list' || f.kind === 'reward-list') { title = f.kind === 'point-list' ? '常用行为' : '礼品'; body = (f.kind === 'point-list' ? contextAI(f, 'pointItems') : '') + listManagement(f.kind); actions = f.kind === 'point-list' ? button('point-item-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新建常用行为') : button('reward-new', icon('plus') + '<span>新建</span>', 'text-button template-create', '', '新增礼品'); }
     else if (f.kind === 'points') {
       if (isHomeAwardPicking(f)) {
         title = '立即加分'; submit = '';

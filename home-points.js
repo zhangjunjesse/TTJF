@@ -545,7 +545,7 @@
   function categorySection(report, options, summary) {
     var rows = report.rows;
     var heading = '<div class="points-section-heading"><h3>分类对比</h3>' +
-      button(options, 'point-categories', '管理分类', 'text-button points-section-link') + '</div>';
+      button(options, 'point-categories', '管理分类' + draw(options, 'chevron'), 'text-button points-section-link', '', '管理积分分类') + '</div>';
     if (!rows.length) return '<section class="points-summary-section points-categories">' + heading +
       '<p class="points-summary-empty">这两周暂无加分记录</p></section>';
     var mix = '';
