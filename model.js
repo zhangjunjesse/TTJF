@@ -296,15 +296,22 @@
   function pointCategoryCatalog(state) {
     return state.pointCategories === undefined ? POINT_CATEGORY_DEFAULTS : state.pointCategories;
   }
+  function categoryRecord(row) {
+    var record = { id: row.id, name: row.name, archived: row.archived };
+    var note = row.note === undefined ? '' : categoryNote(row.note);
+    if (note) { record.note = note; }
+    return record;
+  }
   function pointCategories(state) {
-    return pointCategoryCatalog(state).map(function (row) {
-      return { id: row.id, name: row.name, archived: row.archived };
-    });
+    return pointCategoryCatalog(state).map(categoryRecord);
   }
   function categoryName(value) {
     var name = text(value, '分类名称', true, 24);
     if (name === '未分类') { fail('“未分类”是保留名称'); }
     return name;
+  }
+  function categoryNote(value) {
+    return text(value, '分类备注', false, 200);
   }
   function categoryId(value) {
     // Derived 'category-' + action.id must still fit when the public action ID is 200 characters.
@@ -318,6 +325,7 @@
       if (names[name]) { fail('分类名称已使用，可编辑或恢复原分类'); }
       names[name] = true;
       bool(row.archived, '分类停用状态');
+      if (row.note !== undefined) { categoryNote(row.note); }
       byId[row.id] = row;
     }, categoryId);
     return byId;
@@ -335,12 +343,16 @@
   function savePointCategory(categories, action) {
     actionFields(action, ['category']);
     var input = object(action.category, '加分分类');
-    if (Object.keys(input).some(function (key) { return ['id', 'name', 'archived'].indexOf(key) < 0; })) { fail('加分分类包含无效字段'); }
+    if (Object.keys(input).some(function (key) { return ['id', 'name', 'archived', 'note'].indexOf(key) < 0; })) { fail('加分分类包含无效字段'); }
     var key = input.id === undefined || input.id === null || input.id === '' ? '' : categoryId(input.id);
     var previous = key ? find(categories, key) : null;
     if (key && !previous) { fail('加分分类不存在'); }
-    var record = { id: key || categoryId('category-' + action.id), name: categoryName(field(input, previous, 'name')),
-      archived: bool(field(input, previous, 'archived', false), '分类停用状态') };
+    var record = categoryRecord({
+      id: key || categoryId('category-' + action.id),
+      name: categoryName(field(input, previous, 'name')),
+      archived: bool(field(input, previous, 'archived', false), '分类停用状态'),
+      note: categoryNote(field(input, previous, 'note', ''))
+    });
     if (previous) { categories[categories.indexOf(previous)] = record; }
     else { categories.push(record); }
     return record;
@@ -1309,6 +1321,7 @@
     if (next.petScene === undefined) { next.petScene = 'home'; }
     if (next.farm === undefined) { next.farm = null; }
     if (next.pointCategories === undefined) { next.pointCategories = pointCategories(next); }
+    else { next.pointCategories = next.pointCategories.map(categoryRecord); }
     next.tasks.forEach(function (task) {
       if (task.ackAt === undefined) { task.ackAt = ''; }
       if (task.snoozeUntil === undefined) { task.snoozeUntil = ''; }

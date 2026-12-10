@@ -1754,7 +1754,7 @@
     else if (a.type === 'task.save') { kind = 'task'; patch = p.task; previous = patch && find(state.tasks, patch.id); }
     else if (a.type === 'reward.save') { kind = 'reward'; patch = p.reward; previous = patch && find(state.rewards, patch.id); }
     else if (a.type === 'pointItem.save') { kind = 'pointItem'; patch = p.item; previous = patch && find(state.pointItems, patch.id); }
-    else if (a.type === 'pointCategory.save' && p.category && !p.category.id) { kind = 'pointCategory'; patch = { name:p.category.name }; }
+    else if (a.type === 'pointCategory.save' && p.category && !p.category.id) { kind = 'pointCategory'; patch = { name: p.category.name, note: p.category.note || '' }; }
     else if (a.type === 'points.categorizeBatch') {
       kind = 'batchCategorize';
       patch = {
@@ -2501,6 +2501,9 @@
     if (dup) return '已经有「' + dup.name + '」了';
     return '';
   }
+  function categoryNoteProblem(value) {
+    return String(value || '').trim().length > 200 ? '备注最多 200 个字' : '';
+  }
   function pointCategoriesBody() {
     var rows = M.pointCategories(state);
     var uncatCount = (state.points || []).filter(function (row) { return !row.categoryId; }).length;
@@ -2508,12 +2511,12 @@
     var items = rows.map(function (c) {
       var u = categoryUsage(c.id), unused = !u.points && !u.items && !u.requests, text = formatCategoryUsage(u, c.archived);
       return button('point-category-edit',
-        '<span><b>' + esc(c.name) + '</b><small>' + esc(text) + '</small></span>' + icon('chevron'),
+        '<span><b>' + esc(c.name) + '</b>' + (c.note ? '<span class="category-row-note">' + esc(c.note) + '</span>' : '') + '<small>' + esc(text) + '</small></span>' + icon('chevron'),
         'manage-row' + (unused && !c.archived ? ' is-unused' : ''),
         c.id,
-        c.name + '，' + text + '，改名或删除');
+        c.name + (c.note ? '，备注' + c.note : '') + '，' + text + '，编辑备注、改名或删除');
     }).join('');
-    var intro = '<p class="category-list-lead"><span>' + rows.length + ' 个分类</span><span>点分类可改名或删除</span></p>';
+    var intro = '<p class="category-list-lead"><span>' + rows.length + ' 个分类</span><span>点分类可编辑备注、改名或删除</span></p>';
     var legacyNote = legacyCount
       ? '<p class="category-legacy-note">之前停用的分类已放回列表，点开可重新启用或删除。</p>'
       : '';
@@ -2946,14 +2949,18 @@
     else if (f.kind === 'pointCategory') {
       var catTarget = d.id ? find(M.pointCategories(state), d.id) : null;
       var currentName = d.name || '', trimmedName = currentName.trim(), nameErr = categoryNameProblem(currentName, d.id);
-      var unchanged = !!(catTarget && !catTarget.archived && trimmedName === catTarget.name);
+      var currentNote = d.note || '', trimmedNote = currentNote.trim(), noteErr = categoryNoteProblem(currentNote);
+      var unchanged = !!(catTarget && !catTarget.archived && trimmedName === catTarget.name && trimmedNote === (catTarget.note || ''));
       title = d.id ? '编辑积分分类' : '新建积分分类';
       submit = f.assistantDraft ? '确认新建分类' : (catTarget && catTarget.archived ? '重新启用并保存' : '保存分类');
-      submitBlocked = !!nameErr || unchanged;
+      submitBlocked = !!nameErr || !!noteErr || unchanged;
       var usageLine = catTarget ? '<p class="category-editor-usage">' + esc(formatCategoryUsage(categoryUsage(catTarget.id), catTarget.archived)) + '</p>' : '';
       body = usageLine + '<label class="field"><span class="category-name-head"><span>分类名称</span><small id="category-name-len">' + trimmedName.length + ' / 24</small></span>' +
         '<input type="text" name="name" value="' + esc(currentName) + '" required maxlength="30" autocomplete="off" aria-describedby="category-name-hint"></label>' +
-        '<p id="category-name-hint" class="category-name-hint' + (trimmedName && nameErr ? ' is-err' : '') + '" aria-live="polite">' + esc(trimmedName && nameErr ? nameErr : '') + '</p>';
+        '<p id="category-name-hint" class="category-name-hint' + (trimmedName && nameErr ? ' is-err' : '') + '" aria-live="polite">' + esc(trimmedName && nameErr ? nameErr : '') + '</p>' +
+        '<label class="field category-note-field"><span class="category-name-head"><span>分类备注（选填）</span><small id="category-note-len">' + trimmedNote.length + ' / 200</small></span>' +
+        '<textarea name="note" rows="3" maxlength="200" placeholder="记录为什么增加这个分类，例如想重点鼓励哪些行为" aria-describedby="category-note-hint">' + esc(currentNote) + '</textarea></label>' +
+        '<p id="category-note-hint" class="category-name-hint' + (noteErr ? ' is-err' : '') + '" aria-live="polite">' + esc(noteErr) + '</p>';
       if (catTarget && isParentRole()) {
         body += '<div class="category-delete-section">' + button('point-category-delete', icon('trash') + '删除这个分类', 'btn danger full category-delete-trigger', catTarget.id, '删除分类' + catTarget.name) + '</div>';
       }
@@ -3189,6 +3196,8 @@
       target = find(M.pointCategories(state), action.category.id);
       if (target && target.name !== action.category.name) rows.push(['原名称', target.name]);
       rows.push([target ? '分类名称' : '新分类', action.category.name]);
+      if (action.category.note) rows.push(['分类备注', action.category.note]);
+      else if (target && target.note) rows.push(['分类备注', '已清空']);
     }
     else if (action.type === 'pointCategory.delete') {
       target = find(M.pointCategories(state), action.categoryId);
@@ -3484,7 +3493,7 @@
       setCategoryFromForm(item, f, v);
       return { type: 'pointItem.save', item: item };
     }
-    if (f.kind === 'pointCategory') return { type: 'pointCategory.save', category: { id: f.data.id, name: v.name.trim(), archived: false } };
+    if (f.kind === 'pointCategory') return { type: 'pointCategory.save', category: { id: f.data.id, name: v.name.trim(), note: (v.note || '').trim(), archived: false } };
     if (f.kind === 'deleteCategory') {
       var delCatTarget = find(M.pointCategories(state), f.data.id);
       if (!delCatTarget || isChildRole()) throw new Error('加分分类不存在');
@@ -3859,15 +3868,22 @@
         var scored = find(state.points, ui.form.data.pointId), save = document.querySelector('.sheet-save');
         if (save) save.disabled = pending || !scored || (scored.categoryId || '') === formPointCategory(ui.form).id;
       }
-      if (ui.form.kind === 'pointCategory' && input.name === 'name') {
+      if (ui.form.kind === 'pointCategory' && (input.name === 'name' || input.name === 'note')) {
         var catTarget = ui.form.data.id ? find(M.pointCategories(state), ui.form.data.id) : null;
-        var val = input.value, trimmed = val.trim(), problem = categoryNameProblem(val, ui.form.data.id);
-        var unchanged = !!(catTarget && !catTarget.archived && trimmed === catTarget.name);
-        var lenEl = document.getElementById('category-name-len'), hintEl = document.getElementById('category-name-hint'), catSaveBtn = document.querySelector('.sheet-save');
+        var catVals = fields(), nameVal = catVals.name || '', noteVal = catVals.note || '';
+        var trimmed = nameVal.trim(), trimmedNote = noteVal.trim();
+        var problem = categoryNameProblem(nameVal, ui.form.data.id), noteProblem = categoryNoteProblem(noteVal);
+        var unchanged = !!(catTarget && !catTarget.archived && trimmed === catTarget.name && trimmedNote === (catTarget.note || ''));
+        var lenEl = document.getElementById('category-name-len'), hintEl = document.getElementById('category-name-hint');
+        var noteLenEl = document.getElementById('category-note-len'), noteHintEl = document.getElementById('category-note-hint');
+        var nameInput = form.elements.name, noteInput = form.elements.note, catSaveBtn = document.querySelector('.sheet-save');
         if (lenEl) lenEl.textContent = trimmed.length + ' / 24';
         if (hintEl) { hintEl.textContent = trimmed && problem ? problem : ''; hintEl.className = 'category-name-hint' + (trimmed && problem ? ' is-err' : ''); }
-        if (problem && trimmed) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
-        if (catSaveBtn) catSaveBtn.disabled = pending || !!problem || unchanged;
+        if (nameInput) { if (problem && trimmed) nameInput.setAttribute('aria-invalid', 'true'); else nameInput.removeAttribute('aria-invalid'); }
+        if (noteLenEl) noteLenEl.textContent = trimmedNote.length + ' / 200';
+        if (noteHintEl) { noteHintEl.textContent = noteProblem; noteHintEl.className = 'category-name-hint' + (noteProblem ? ' is-err' : ''); }
+        if (noteInput) { if (noteProblem) noteInput.setAttribute('aria-invalid', 'true'); else noteInput.removeAttribute('aria-invalid'); }
+        if (catSaveBtn) catSaveBtn.disabled = pending || !!problem || !!noteProblem || unchanged;
       }
       if (ui.form.kind === 'deleteCategory' && input.name === 'moveTo') {
         var destRow = input.value ? find(M.pointCategories(state), input.value) : null;
@@ -3963,10 +3979,10 @@
     var categoryProblem = awardCategoryProblem(ui.form);
     if (categoryProblem) { showError(categoryProblem); var field = event.target.elements.categoryId; if (field) field.focus(); return; }
     if (ui.form.kind === 'pointCategory') {
-      var catSubmitVals = fields(), catSubmitErr = categoryNameProblem(catSubmitVals.name, ui.form.data.id);
-      if (catSubmitErr) {
-        showError(catSubmitErr);
-        var catSubmitInput = document.querySelector('#editor-form [name="name"]');
+      var catSubmitVals = fields(), catSubmitErr = categoryNameProblem(catSubmitVals.name, ui.form.data.id), catNoteErr = categoryNoteProblem(catSubmitVals.note);
+      if (catSubmitErr || catNoteErr) {
+        showError(catSubmitErr || catNoteErr);
+        var catSubmitInput = document.querySelector('#editor-form [name="' + (catSubmitErr ? 'name' : 'note') + '"]');
         if (catSubmitInput) { catSubmitInput.setAttribute('aria-invalid', 'true'); catSubmitInput.focus(); }
         return;
       }
@@ -3994,7 +4010,8 @@
             ? '已删除「' + delCatRow.name + '」，相关配置已移到「' + (delCatDest ? delCatDest.name : '未分类') + '」'
             : '已删除「' + (delCatRow ? delCatRow.name : '分类') + '」'))
         : action.type === 'pointCategory.save' ? (oldCatRow
-          ? (oldCatRow.name !== action.category.name ? '已改名为「' + action.category.name + '」' : '已启用分类「' + action.category.name + '」')
+          ? (oldCatRow.archived ? '已启用分类「' + action.category.name + '」'
+            : (oldCatRow.name !== action.category.name ? '已改名为「' + action.category.name + '」' : '已更新「' + action.category.name + '」的备注'))
           : '已新建「' + action.category.name + '」')
         : '已保存。';
       beginAction(action, message, confirmed ? 'confirmed' : null);

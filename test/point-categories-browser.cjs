@@ -120,36 +120,65 @@ async function history() {
     await click(page, action('point-category-new'));
     await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
     assert.equal(await page.$('#editor-form [name="archived"]'), null, 'Archived dropdown is removed from UI');
-    await B.fillForm(page, { name: '音乐练习' });
+    await B.fillForm(page, { name: '音乐练习', note: '鼓励每天练琴和乐理打卡' });
+    assert.equal(await page.$eval('#category-note-len', n => n.textContent), '11 / 200');
     await click(page, Q.save); await confirm();
     await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
     const music = M.pointCategories(await stored()).find(row => row.name === '音乐练习');
     assert.ok(music);
+    assert.equal(music.note, '鼓励每天练琴和乐理打卡');
+    assert.equal(await page.$eval('[data-action="point-category-edit"][data-id="' + music.id + '"] .category-row-note', n => n.textContent), '鼓励每天练琴和乐理打卡');
+    await Q.shot(page, 'category-list-with-note');
 
     await click(page, action('point-category-edit', 'study'));
     await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
     assert.equal(await page.$('#editor-form [name="archived"]'), null);
+    assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), true);
     // Live duplicate name validation and character counter.
     await B.fillForm(page, { name: '音乐练习' });
     assert.equal(await page.$eval('#category-name-len', n => n.textContent), '4 / 24');
     assert.match(await page.$eval('#category-name-hint', n => n.textContent), /已经有「音乐练习」了/);
     assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), true);
-    await B.fillForm(page, { name: '自主学习' });
+    await B.fillForm(page, { name: '自主学习', note: '记录阅读和作业习惯' });
+    assert.equal(await page.$eval('#category-note-len', n => n.textContent), '9 / 200');
     assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), false);
+    await Q.shot(page, 'category-editor-with-note');
     await click(page, Q.save); await confirm();
     await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
     const renamed = await stored();
-    assert.ok(M.pointCategories(renamed).some(row => row.id === 'study' && row.name === '自主学习'));
+    assert.ok(M.pointCategories(renamed).some(row => row.id === 'study' && row.name === '自主学习' && row.note === '记录阅读和作业习惯'));
     assert.equal(renamed.points.at(-1).categoryId, 'study');
 
-    // Close and verify homeWeek comparison table reflects the renamed category.
+    // Close and verify homeWeek comparison table and category detail reflect the renamed category and note.
     await click(page, '.sheet[data-form-kind="pointCategories"] .sheet-back-btn');
     await page.waitForSelector('.sheet[data-form-kind="homeWeek"]', { visible: true });
     assert.match(await page.$eval('.points-category-table', node => node.textContent), /自主学习/);
+    await page.select('#home-week-filter', 'category:study');
+    await page.waitForSelector('.trend-category-note', { visible: true });
+    assert.equal(await page.$eval('.trend-category-note', n => n.textContent), '记录阅读和作业习惯');
+    await Q.shot(page, 'category-detail-with-note');
+    await page.select('#home-week-filter', '');
+    await page.waitForSelector('.points-category-table', { visible: true });
 
-    // Open category management again: delete unused '音乐练习'.
+    // Open category management again: edit and clear note on '音乐练习', then delete it.
     await click(page, action('point-categories'));
     await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    await click(page, action('point-category-edit', music.id));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    await B.fillForm(page, { note: '每天练琴二十分钟' });
+    assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), false);
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    assert.equal(M.pointCategories(await stored()).find(row => row.id === music.id).note, '每天练琴二十分钟');
+
+    await click(page, action('point-category-edit', music.id));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    await B.fillForm(page, { note: '' });
+    assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), false);
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    assert.equal(M.pointCategories(await stored()).find(row => row.id === music.id).note, undefined);
+
     await click(page, action('point-category-edit', music.id));
     await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
     await click(page, action('point-category-delete', music.id));

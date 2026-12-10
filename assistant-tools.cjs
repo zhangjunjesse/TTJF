@@ -165,7 +165,7 @@ function validateCall(name, args) {
 }
 function toolDefinitions() { return JSON.parse(JSON.stringify(configured.tools)); }
 function modelPointCategories(state) {
-  return M.pointCategories(state).filter(row=>!row.archived).slice(0,12).map(row=>copy(row,['id','name']));
+  return M.pointCategories(state).filter(row=>!row.archived).slice(0,12).map(row=>copy(row,row.note?['id','name','note']:['id','name']));
 }
 function joinSteps(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length>6) return clarify('一次最多整理六项，请把复杂任务分开说。');
@@ -320,7 +320,7 @@ function normalizeAction(action,state,now,options) {
   const type = action.type, p = JSON.parse(JSON.stringify(action.payload));
   if (type==='pointCategory.save') {
     const named=A.namedPointCategory(state,p.category.name,true);
-    return A.pointCategoryCreationDraft(named,state);
+    return A.pointCategoryCreationDraft(named,state,p.category.note);
   }
   const references = [];
   if (p.itemId) references.push([state.pointItems,p.itemId]);
