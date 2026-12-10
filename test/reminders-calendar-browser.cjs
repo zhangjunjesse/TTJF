@@ -272,16 +272,17 @@ Q.execute(async () => {
           shadow: cs.boxShadow
         };
       };
-      const disclosureEl = document.querySelector('.points-trend .trend-disclosure-toggle');
-      const disclosureStyle = disclosureEl ? getComputedStyle(disclosureEl) : null;
+      const segEl = document.querySelector('.points-trend .cat-period-seg');
+      const segBtns = [...document.querySelectorAll('.points-trend .cat-period-btn')];
+      const segStyle = segEl ? getComputedStyle(segEl) : null;
       return {
         manage: inspect('.app-header .header-manage-btn'),
         week: inspect('.points-trend [data-action="home-week"]'),
         recent: inspect('.points-recent .points-section-link'),
-        disclosure: disclosureEl ? {
-          text: disclosureEl.innerText.trim(),
-          bg: disclosureStyle.backgroundColor,
-          borderWidth: disclosureStyle.borderTopWidth
+        periodSeg: segEl ? {
+          count: segBtns.length,
+          bg: segStyle.backgroundColor,
+          activeText: segBtns.find(b => b.getAttribute('aria-checked') === 'true')?.innerText.trim() || ''
         } : null
       };
     });
@@ -294,9 +295,10 @@ Q.execute(async () => {
       assert.notEqual(btn.bg, 'rgba(0, 0, 0, 0)', label + ' renders visible pill fill');
       assert.notEqual(btn.shadow, 'none', label + ' renders visible pill hairline');
     }
-    assert.ok(homeButtons.disclosure, 'trend disclosure button exists on home');
-    assert.notEqual(homeButtons.disclosure.bg, 'rgba(0, 0, 0, 0)');
-    assert.notEqual(homeButtons.disclosure.borderWidth, '0px');
+    assert.ok(homeButtons.periodSeg, 'period segmented control exists on home');
+    assert.equal(homeButtons.periodSeg.count, 4);
+    assert.notEqual(homeButtons.periodSeg.bg, 'rgba(0, 0, 0, 0)');
+    assert.equal(homeButtons.periodSeg.activeText, '近7天');
     await Q.shot(page, 'parent-home-buttons');
 
     await click(page, '.points-trend [data-action="home-week"]');

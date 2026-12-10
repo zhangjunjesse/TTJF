@@ -9,11 +9,11 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
   html:has(> .saas-connecting), body.saas-connecting, .saas-connecting > #app > .saas-main {
     background-color: var(--app-paper);
   }
-  html:has(.points-home):has(.behavior-picker-sheet, .ledger-award-dialog) { --points-sheet-edge: #a0a2a4; }
+  html:has(.points-home):has(.behavior-picker-sheet, .ledger-award-dialog, [data-form-kind="homeRange"], [data-form-kind="homeOtherCategories"]) { --points-sheet-edge: #a0a2a4; }
   html:has(.points-home):has(.ledger-gift-sheet) { --points-sheet-edge: #a0a2a4; }
   html:has(#family-assistant-host:not([hidden])) { --points-sheet-edge: initial; }
   .app-shell:has(.points-home) > .home-header { position: sticky; top: 0; }
-  .view-points:has(.points-home) .sheet-overlay:has(> :is(.behavior-picker-sheet, .ledger-award-dialog, .ledger-gift-sheet)) > .sheet-status-edge {
+  .view-points:has(.points-home) .sheet-overlay:has(> :is(.behavior-picker-sheet, .ledger-award-dialog, .ledger-gift-sheet, [data-form-kind="homeRange"], [data-form-kind="homeOtherCategories"])) > .sheet-status-edge {
     /* WebKit skips boxes 10px tall or thinner. Keep just the top 6px visible when Safari owns the safe area. */
     display: block; position: fixed; inset: -6px 0 auto;
     --sheet-edge-height: max(12px, calc(6px + env(safe-area-inset-top, 0px)));
@@ -21,7 +21,7 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
   }
 }
 @media (max-width: 699px) and (prefers-reduced-motion: no-preference) {
-  .view-points:has(.points-home) .sheet-overlay:has(> :is(.behavior-picker-sheet, .ledger-award-dialog, .ledger-gift-sheet)) > .sheet-backdrop {
+  .view-points:has(.points-home) .sheet-overlay:has(> :is(.behavior-picker-sheet, .ledger-award-dialog, .ledger-gift-sheet, [data-form-kind="homeRange"], [data-form-kind="homeOtherCategories"])) > .sheet-backdrop {
     animation: points-scrim-in 100ms linear;
   }
   /* The strip animates when it becomes visible. Its opaque background stays available to Safari. */
@@ -488,7 +488,7 @@ body[data-world-layout="page"] .sheet.ledger-sheet[data-form-kind] {
     max-width: none; height: 100%; max-height: 100%; border: 0; border-radius: 0;
     padding-top: env(safe-area-inset-top, 0px);
   }
-  body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet) {
+  body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet, [data-form-kind="homeRange"], [data-form-kind="homeOtherCategories"]) {
     height: auto; max-height: calc(100% - max(12px, env(safe-area-inset-top, 0px)));
     padding-top: 4px; border-radius: 22px 22px 0 0;
   }
@@ -1199,40 +1199,47 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   .sheet.ledger-sheet:is([data-form-kind="pointItem"], [data-form-kind="reward"]) .btn.danger:hover,
   .sheet.ledger-sheet[data-form-kind="recordDetail"] .sheet-footer > .btn.danger:hover { background: #fbeded; }
 }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-body { padding: 20px 22px 24px; color: #1e242e; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary { margin-bottom: 18px; padding: 14px 16px; border: 1px solid #e6e3dc; border-radius: 16px; background: #f7f6f2; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary-head { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(42%); align-items: baseline; gap: 6px 12px; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-kind { display: block; margin-bottom: 2px; color: #5c636e; font-size: 12px; line-height: 18px; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary-head h3 { min-width: 0; margin: 0; font-size: 18px; line-height: 26px; font-weight: 650; overflow-wrap: anywhere; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-body { padding: 20px 22px 24px; color: #1e242e; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-summary { margin-bottom: 18px; padding: 14px 16px; border: 1px solid #e6e3dc; border-radius: 16px; background: #f7f6f2; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-summary-head { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(42%); align-items: baseline; gap: 6px 12px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-kind { display: block; margin-bottom: 2px; color: #5c636e; font-size: 12px; line-height: 18px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-summary-head h3 { min-width: 0; margin: 0; font-size: 18px; line-height: 26px; font-weight: 650; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="deleteCategory"] .delete-record-summary-head { grid-template-columns: minmax(0, 1fr); }
 .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points { color: #2a5182; font-size: 24px; line-height: 30px; font-weight: 650; letter-spacing: -.03em; text-align: right; font-variant-numeric: tabular-nums; }
 .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points.is-spent { color: #7c5629; }
 .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-points small { margin-left: 2px; font-size: 12px; font-weight: 500; letter-spacing: 0; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-meta { display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e6e3dc; color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-group { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-group > legend { margin-bottom: 10px; padding: 0; color: #1e242e; font-size: 15px; line-height: 22px; font-weight: 650; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 12px; min-height: 52px; padding: 14px 16px; border: 1px solid #d5d0c7; border-radius: 14px; background: #ffffff; cursor: pointer; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card > input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; accent-color: #2e578b; cursor: pointer; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:checked) { border-color: #2e578b; background: #edf2f8; box-shadow: 0 0 0 1px #2e578b; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:focus-visible) { outline: 2px solid #2e578b; outline-offset: 2px; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card.is-disabled,
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:disabled) { border-color: #e6e3dc; background: #f4f2ed; color: #555b65; cursor: not-allowed; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:disabled) > input { cursor: not-allowed; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy { display: grid; gap: 3px; min-width: 0; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy strong { color: inherit; font-size: 15px; line-height: 22px; font-weight: 650; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy small { color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-copy .delete-choice-note { color: #8b302b; font-weight: 550; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer { gap: 10px; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn { margin-left: 0; min-height: 48px; border-radius: 13px; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.outline { flex: 1; border: 1px solid #d5d0c7; color: #1e242e; background: #ffffff; }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:enabled { flex: 1.6; border: 1px solid #872e2c; color: #ffffff; background: linear-gradient(180deg, #b04442, #943432); font-weight: 700; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 6px 14px -8px rgba(148, 52, 50, .42); }
-.sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:disabled { flex: 1.6; border: 1px solid #dad6ce; color: #555b65; background: #ebe8e1; box-shadow: none; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-meta { display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e6e3dc; color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-group { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-group > legend { margin-bottom: 10px; padding: 0; color: #1e242e; font-size: 15px; line-height: 22px; font-weight: 650; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 12px; min-height: 52px; padding: 14px 16px; border: 1px solid #d5d0c7; border-radius: 14px; background: #ffffff; cursor: pointer; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card > input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; accent-color: #2e578b; cursor: pointer; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:checked) { border-color: #2e578b; background: #edf2f8; box-shadow: 0 0 0 1px #2e578b; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:focus-visible) { outline: 2px solid #2e578b; outline-offset: 2px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card.is-disabled,
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:disabled) { border-color: #e6e3dc; background: #f4f2ed; color: #555b65; cursor: not-allowed; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:disabled) > input { cursor: not-allowed; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-copy { display: grid; gap: 3px; min-width: 0; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-copy strong { color: inherit; font-size: 15px; line-height: 22px; font-weight: 650; overflow-wrap: anywhere; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-copy small { color: #5c636e; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-copy .delete-choice-note { color: #8b302b; font-weight: 550; }
+.category-delete-safe { display: flex; align-items: flex-start; gap: 7px; margin: 14px 0 0; padding: 10px 12px; border-radius: 12px; background: #f2f8f3; color: #27633b; font-size: 13px; line-height: 19px; }
+.category-delete-safe .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer { gap: 10px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer > .btn { margin-left: 0; min-height: 48px; border-radius: 13px; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer > .btn.outline { flex: 1; border: 1px solid #d5d0c7; color: #1e242e; background: #ffffff; }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer > .btn.danger-primary:enabled { flex: 1.6; border: 1px solid #872e2c; color: #ffffff; background: linear-gradient(180deg, #b04442, #943432); font-weight: 700; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 6px 14px -8px rgba(148, 52, 50, .42); }
+.sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer > .btn.danger-primary:disabled { flex: 1.6; border: 1px solid #dad6ce; color: #555b65; background: #ebe8e1; box-shadow: none; }
+@media (max-width: 420px) {
+  .sheet.ledger-sheet[data-form-kind="deleteCategory"] .sheet-footer { flex-direction: column-reverse; align-items: stretch; gap: 8px; }
+  .sheet.ledger-sheet[data-form-kind="deleteCategory"] .sheet-footer > .btn { flex: none; width: 100%; }
+}
 @media (hover: hover) {
-  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .sheet-footer > .btn.danger-primary:enabled:hover { border-color: #702422; background: linear-gradient(180deg, #a33b39, #842c2a); }
+  .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .sheet-footer > .btn.danger-primary:enabled:hover { border-color: #702422; background: linear-gradient(180deg, #a33b39, #842c2a); }
 }
 @media (forced-colors: active) {
-  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-record-summary,
-  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card { border: 1px solid CanvasText; }
-  .sheet.ledger-sheet[data-form-kind="deleteRecord"] .delete-choice-card:has(> input:checked) { border: 2px solid Highlight; }
+  .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-record-summary,
+  .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card { border: 1px solid CanvasText; }
+  .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:checked) { border: 2px solid Highlight; }
 }
 @media (hover: hover) {
   .sheet[data-form-kind="records"] .points-ledger .record-row:hover { background: #f7f6f2; }
@@ -1543,7 +1550,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
 @media (max-width: 699px) {
-  body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet),
+  body[data-world-layout="page"] .sheet.ledger-sheet:is(.behavior-picker-sheet, .ledger-gift-sheet, [data-form-kind="homeRange"], [data-form-kind="homeOtherCategories"]),
   body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) { border-radius: 26px 26px 0 0; }
 }
 :is(.sheet.ledger-sheet, .sheet.ledger-parent-sheet, .saas-main .saas-card) .btn.primary:enabled,
@@ -1733,8 +1740,8 @@ body .saas-main .saas-card {
 .points-today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .points-home .points-today-label { color: #5c636e; font-size: 13px; font-weight: 550; line-height: 20px; letter-spacing: 0; }
 .points-home .points-today-count {
-  display: inline-flex; align-items: center; min-height: 0; margin: 0; padding: 3px 10px; border-radius: 999px;
-  color: #2a5182; background: #edf2f8; font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap;
+  display: inline; min-height: 0; margin: 0; padding: 0; border-radius: 0; background: transparent;
+  color: #5c636e; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap;
 }
 .points-home .points-today-score {
   margin: 10px 0 0; color: #1e242e; font-size: clamp(44px, 12vw, 54px); font-weight: 650; line-height: 1; letter-spacing: -.05em;
@@ -1756,8 +1763,8 @@ body .saas-main .saas-card {
 .points-home .points-main-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .points-home .points-main-actions .btn { min-height: 50px; border-radius: 14px; font-size: 15px; font-weight: 650; }
 
-/* Tier 2 · one headline number, a quiet ratio strip, one chart. Details fold away. */
-.points-home .points-trend { padding: 20px 22px 12px; }
+/* Tier 2 · selectable period + vertical category comparison bars. */
+.points-home .points-trend { padding: 20px 22px 16px; }
 .points-home .trend-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
 .points-home .trend-heading h2,
 .points-home .points-recent .points-section-heading h2,
@@ -1767,47 +1774,178 @@ body .saas-main .saas-card {
 .points-home .child-requests-card .points-section-link.text-button {
   min-height: 48px; margin-block: -10px; padding: 0 11px 0 13px; color: #2a5182; font-size: 13px; font-weight: 600;
 }
-.points-home .trend-brief { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 0; }
-.points-home .trend-brief strong { color: #1e242e; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -.03em; }
-.points-home .trend-brief strong small { color: #5c636e; font-size: 13px; font-weight: 500; letter-spacing: 0; }
-.points-home .trend-brief > span:not(.trend-delta-pill), .points-home .trend-range { margin: 2px 0 0; color: #5c636e; font-size: 13px; line-height: 20px; }
-.points-home .trend-brief .trend-delta-pill { margin: 2px 0 0; padding: 2px 8px; font-size: 11px; line-height: 16px; }
-.points-home .trend-brief .trend-delta-pill.is-up { color: #2a5182; background: #edf2f8; }
-.points-home .trend-brief .trend-delta-pill.is-down { color: #7c5629; background: #f8f3ea; }
-.points-home .trend-brief .trend-delta-pill.is-flat { color: #5c636e; background: #f1efe8; }
-.trend-ratio { margin: 14px 0 0; }
-.trend-ratio-bar { display: flex; gap: 2px; height: 6px; overflow: hidden; border-radius: 999px; background: #efede7; }
-.ratio-seg { display: block; min-width: 6px; height: 100%; }
-.ratio-seg.donut-series-0 { background: #2e578b; }
-.ratio-seg.donut-series-1 { background: #64748b; }
-.ratio-seg.donut-series-2 { background: #9b6c34; }
-.ratio-seg.donut-series-3 { background: #c5bfb4; }
-.trend-ratio-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 9px 0 0; padding: 0; list-style: none; }
-.trend-ratio-item { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: #5c636e; font-size: 12px; line-height: 18px; }
-.trend-ratio-item > span { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trend-ratio-item b { color: #1e242e; font-weight: 650; font-variant-numeric: tabular-nums; }
-.trend-share-dot.donut-series-3 { background: #c5bfb4; }
-.points-home .points-trend-chart { grid-template-rows: clamp(92px, 22vw, 128px) 17px; margin: 20px 6px 6px 0; }
-.points-home .trend-grid line:not(:last-child) { stroke: #edeae3; stroke-dasharray: 3 4; }
-.points-home .trend-grid line:last-child { stroke: #dcd8cf; }
-.points-home .trend-disclosure { margin-top: 12px; border-top: 0; }
-.points-home .trend-disclosure-toggle {
-  min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid #d2dde9; border-radius: 12px;
-  color: #2a5182; background: #f4f8fc; font-size: 13px; font-weight: 600;
-  transition: background-color .14s ease, border-color .14s ease;
+.cat-period-seg {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px;
+  margin: 12px 0 0; padding: 3px; border-radius: 12px; background: #f1efe8;
+}
+.cat-period-btn {
+  min-width: 0; min-height: 36px; padding: 6px 4px; border: 0; border-radius: 9px;
+  background: transparent; color: #5c636e; font: inherit; font-size: 13px; font-weight: 550; line-height: 18px;
+  white-space: nowrap; cursor: pointer;
+}
+.cat-period-btn.is-active,
+.cat-period-btn[aria-checked="true"] {
+  background: #ffffff; color: #1e242e; font-weight: 650;
+  box-shadow: 0 1px 3px rgba(30, 36, 46, .09);
+}
+.points-trend .cat-period-btn:focus-visible { outline: 2px solid #2e578b; outline-offset: -2px; }
+@media (hover: hover) {
+  .cat-period-btn:not(.is-active):hover { color: #1e242e; }
+}
+.cat-summary-bar {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px;
+  margin: 14px 0 0;
+}
+.cat-total {
+  color: #1e242e; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -.03em; font-variant-numeric: tabular-nums;
+}
+.cat-total.cat-total-long { font-size: 17px; line-height: 23px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.cat-total small { margin-left: 3px; color: #5c636e; font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.cat-range-slot { min-width: 0; max-width: 100%; }
+.cat-range-text { color: #5c636e; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.cat-range-btn {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 32px; padding: 4px 10px;
+  border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; color: #2a5182;
+  font: inherit; font-size: 12px; font-weight: 600; line-height: 16px; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.cat-range-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-range-btn .icon { width: 12px; height: 12px; flex: none; margin: 0; }
+.cat-range-btn:focus-visible { outline: 2px solid #2e578b; outline-offset: 1px; }
+@media (hover: hover) {
+  .cat-range-btn:hover { color: #22436c; background: #dfe9f5; border-color: #b8cde3; }
+}
+.cat-range-btn:active { background: #d5e4f5; border-color: #2e578b; }
+.cat-bar-plot {
+  display: flex; flex-direction: column; justify-content: flex-end; min-height: 204px; margin: 14px 0 0;
+}
+.cat-bar-chart {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); align-items: end; gap: 6px; width: 100%;
+}
+.cat-bar-chart[data-bar-count="1"] { grid-template-columns: minmax(0, 76px); justify-content: center; }
+.cat-bar-chart[data-bar-count="2"] { grid-template-columns: repeat(2, minmax(0, 76px)); justify-content: center; gap: 20px; }
+.cat-bar-chart[data-bar-count="3"] { grid-template-columns: repeat(3, minmax(0, 76px)); justify-content: center; gap: 16px; }
+.cat-bar-col {
+  display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 48px;
+  padding: 4px 2px 6px; border: 0; border-radius: 10px; background: transparent;
+  color: #1e242e; font: inherit; text-align: center; cursor: pointer;
 }
 @media (hover: hover) {
-  .points-home .trend-disclosure-toggle:hover { border-color: #b8cde3; background: #edf2f8; }
+  .cat-bar-col:hover { background: #f5f4ef; }
 }
-.points-home .trend-disclosure-body { padding: 6px 0 8px; }
-.points-home .trend-compare-caption { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid #efede7; color: #5c636e; font-size: 12px; line-height: 18px; }
-.points-home .trend-week-stats { gap: 0; margin: 6px 0 12px; padding: 4px 0 6px; border: 0; }
-.points-home .trend-week-stats .stat-delta { padding: 1px 5px; font-size: 10.5px; }
-.points-home .trend-week-stats > div { padding: 0 clamp(8px, 2.6vw, 14px); border: 0; border-radius: 0; background: transparent; }
-.points-home .trend-week-stats > div:first-child { padding-left: 0; }
-.points-home .trend-week-stats > div:last-child { padding-right: 0; }
-.points-home .trend-week-stats > div + div { border-left: 1px solid #efede7; }
-.points-home .trend-limit { border-top: 0; }
+.cat-bar-col:active { background: #edf2f8; }
+.cat-bar-val {
+  display: inline-flex; align-items: baseline; justify-content: center; gap: 1px;
+  max-width: 100%; margin-bottom: 5px; color: #1e242e; font-size: 13px; line-height: 16px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.cat-bar-val b { font-weight: 700; }
+.cat-bar-val small { color: #5c636e; font-size: 10.5px; font-weight: 500; }
+.cat-bar-col.is-compact .cat-bar-val { font-size: 11.5px; }
+.cat-bar-col.is-compact .cat-bar-val small { font-size: 9.5px; }
+.cat-bar-stage {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  width: 100%; height: 138px; border-bottom: 1px solid #e6e3dc;
+}
+.cat-bar-fill {
+  display: block; width: min(32px, 74%); min-height: 8px;
+  border-radius: 7px 7px 2px 2px; background: linear-gradient(180deg, #356096, #294e7d);
+  transform-origin: bottom;
+}
+.cat-bar-col.is-other .cat-bar-fill { background: linear-gradient(180deg, #8aa5c7, #728fb5); }
+.cat-bar-col.is-uncat .cat-bar-fill { background: #b8b1a6; }
+@media (prefers-reduced-motion: no-preference) {
+  .cat-bar-fill { transition: height .2s ease; }
+}
+.cat-bar-meta { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; min-width: 0; margin-top: 7px; }
+.cat-bar-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  min-height: 30px; max-width: 100%; color: #1e242e; font-size: 12px; font-weight: 550; line-height: 15px;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.cat-bar-count { color: #5c636e; font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cat-bar-empty {
+  display: grid; place-content: center; justify-items: center; gap: 4px;
+  min-height: 184px; padding: 16px 12px; border: 1px dashed #e0ddd5; border-radius: 14px; background: #faf9f5; text-align: center;
+}
+.cat-bar-empty strong { color: #1e242e; font-size: 14px; font-weight: 600; }
+.cat-bar-empty p { max-width: 24em; margin: 0; color: #5c636e; font-size: 12.5px; line-height: 19px; }
+
+/* Custom range, other categories overflow, category management & editor */
+.home-range-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+.home-range-quick > .btn {
+  min-width: 0; min-height: 40px; padding: 6px 4px; border: 1px solid #d5d0c7; border-radius: 11px;
+  background: #ffffff; color: #1e242e; font-size: 13px; font-weight: 550;
+}
+.home-range-quick > .btn[aria-pressed="true"] {
+  border-color: #2e578b; background: #edf2f8; color: #2a5182; font-weight: 650;
+}
+@media (hover: hover) {
+  .home-range-quick > .btn:hover { background: #edf2f8; border-color: #b8cde3; color: #22436c; }
+}
+.home-range-quick > .btn:active { background: #dfe9f5; border-color: #2e578b; }
+.home-range-dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: end; gap: 8px; }
+.home-range-dates > label { display: grid; gap: 6px; min-width: 0; color: #5c636e; font-size: 13px; font-weight: 550; }
+.home-range-dates input[type="date"] {
+  width: 100%; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid #d5d0c7; border-radius: 11px;
+  background: #ffffff; color: #1e242e; font: inherit; font-size: 15px; font-variant-numeric: tabular-nums;
+}
+.home-range-dates input[type="date"]:focus { border-color: #2e578b; outline: 2px solid #2e578b; outline-offset: 1px; }
+.home-range-to { padding-bottom: 12px; color: #5c636e; font-size: 13px; }
+.home-range-hint { margin: 12px 0 0; color: #5c636e; font-size: 13px; line-height: 19px; }
+.home-range-hint.is-err { color: #a63c3a; font-weight: 550; }
+.other-cat-sub { margin: 0 0 12px; color: #5c636e; font-size: 13px; line-height: 19px; }
+.other-cat-list {
+  margin: 0; padding: 0; list-style: none; border: 1px solid #e6e3dc; border-radius: 16px; background: #ffffff; overflow: hidden;
+}
+.other-cat-list li + li { border-top: 1px solid #efede7; }
+.other-cat-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 72px auto 12px; align-items: center; gap: 10px;
+  width: 100%; min-height: 52px; padding: 10px 14px; border: 0; background: transparent;
+  color: #1e242e; text-align: left; font: inherit; cursor: pointer;
+}
+@media (hover: hover) {
+  .other-cat-row:hover { background: #f7f6f2; }
+}
+.other-cat-name { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.other-cat-track { display: block; height: 7px; border-radius: 999px; background: #efede7; overflow: hidden; }
+.other-cat-track i { display: block; height: 100%; border-radius: 999px; background: #2e578b; }
+.other-cat-val { white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+.other-cat-val b { color: #1e242e; font-weight: 700; }
+.other-cat-val small { color: #5c636e; }
+.other-cat-row > .icon { width: 12px; height: 12px; margin: 0; color: #78808a; }
+.category-list-lead {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0 0 10px; color: #5c636e; font-size: 13px; line-height: 19px;
+}
+.category-legacy-note {
+  margin: 0 0 10px; padding: 10px 12px; border: 1px solid #e4d8c3; border-radius: 12px;
+  background: #fcf7ee; color: #7c5629; font-size: 12.5px; line-height: 18px;
+}
+.category-uncat-card { margin-top: 14px; padding: 2px 14px; border: 1px solid #e6e3dc; border-radius: 16px; background: #f7f6f2; }
+.category-uncat-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; min-height: 52px; padding: 10px 0; border-bottom: 0; text-align: left;
+}
+.category-uncat-go { display: inline-flex; align-items: center; gap: 2px; color: #2a5182; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.category-uncat-go .icon { width: 12px; height: 12px; margin: 0; }
+.category-editor-usage {
+  margin: 0 0 14px; padding: 10px 12px; border: 1px solid #e6e3dc; border-radius: 12px;
+  background: #f7f6f2; color: #5c636e; font-size: 13px; line-height: 19px;
+}
+.category-name-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; }
+#category-name-len { color: #5c636e; font-size: 12px; font-variant-numeric: tabular-nums; }
+.category-name-hint { min-height: 18px; margin: 6px 0 0; color: #5c636e; font-size: 12.5px; line-height: 18px; }
+.category-name-hint.is-err { color: #a63c3a; font-weight: 550; }
+.category-delete-section { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e6e3dc; }
+.category-delete-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 48px; border: 1px solid #e8c7c6; border-radius: 13px;
+  color: #a63c3a; background: #ffffff; font-weight: 600;
+}
+@media (hover: hover) {
+  .category-delete-trigger:enabled:hover { background: #fdf3f3; border-color: #d79c9a; }
+}
+.category-delete-trigger .icon { width: 16px; height: 16px; margin: 0; }
 
 /* Level 2 keeps the donut in the seven-day summary sheet. */
 .points-week-detail .trend-mix { margin: 10px 0 14px; padding: 14px; border: 1px solid #ebe8e1; border-radius: 16px; background: #f7f6f2; }
@@ -1836,6 +1974,14 @@ body .saas-main .saas-card {
   .points-home .trend-week-stats strong { font-size: 19px; }
   .points-home .trend-week-stats small { font-size: 10.5px; line-height: 15px; }
   .points-home .trend-week-stats .stat-delta { display: inline-block; margin-bottom: 1px; }
+  .cat-period-btn { font-size: 12px; padding-inline: 2px; }
+  .cat-bar-chart { gap: 3px; }
+  .cat-bar-fill { width: min(26px, 78%); }
+  .cat-bar-val { font-size: 12px; }
+  .cat-bar-col.is-compact .cat-bar-val { font-size: 10.5px; }
+  .cat-bar-name { font-size: 11px; line-height: 14px; min-height: 28px; }
+  .home-range-dates { grid-template-columns: minmax(0, 1fr); }
+  .home-range-to { display: none; }
 }
 @media (max-width: 350px) {
   .points-home { gap: 16px; padding: 16px 14px 28px; }
@@ -1843,6 +1989,11 @@ body .saas-main .saas-card {
   .points-home .points-recent,
   .points-home .child-requests-card { padding-block: 16px 10px; }
   .points-home .points-balance-row + .points-balance-row { padding-left: 12px; }
+}
+@media (forced-colors: active) {
+  .cat-period-seg, .other-cat-list, .category-uncat-card, .cat-bar-empty { border: 1px solid CanvasText; }
+  .cat-period-btn.is-active { border: 2px solid Highlight; }
+  .cat-bar-fill, .other-cat-track i { background: Highlight; forced-color-adjust: none; }
 }
 @media (min-width: 960px) and (min-aspect-ratio: 11/10) {
   .points-home { max-width: 980px; gap: 24px 28px; padding: 24px 28px 40px; }

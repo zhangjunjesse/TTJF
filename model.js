@@ -18,7 +18,7 @@
     { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
   ];
   var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
-  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'pointCategory.save', 'pointItem.save',
+  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
     'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
 
   function allowsParentDevice(action, scopeVersion) {
@@ -344,6 +344,25 @@
     if (previous) { categories[categories.indexOf(previous)] = record; }
     else { categories.push(record); }
     return record;
+  }
+  function deletePointCategory(state, action) {
+    actionFields(action, ['categoryId', 'moveTo']);
+    var targetId = categoryId(action.categoryId);
+    var target = find(state.pointCategories, targetId);
+    if (!target) { fail('加分分类不存在'); }
+    var moveTo = action.moveTo === undefined || action.moveTo === null || action.moveTo === '' ? '' : categoryId(action.moveTo);
+    if (moveTo) {
+      if (moveTo === target.id) { fail('目标分类不能与要删除的分类相同'); }
+      var destination = find(state.pointCategories, moveTo);
+      if (!destination) { fail('目标分类不存在'); }
+      if (destination.archived) { fail('目标分类已停用，请重新选择'); }
+    }
+    [state.points, state.pointItems, state.pointRequests].forEach(function (rows) {
+      rows.forEach(function (row) {
+        if (row.categoryId === target.id) { row.categoryId = moveTo; }
+      });
+    });
+    state.pointCategories.splice(state.pointCategories.indexOf(target), 1);
   }
   function awardCategoryByName(categories, action) {
     if (own.call(action, 'categoryId')) { fail('请选择已有分类或新建一个分类'); }
@@ -984,12 +1003,7 @@
   function suggestPointCategory(state, input) {
     return pointCategorySuggestion(state, input).categoryId || '';
   }
-  function categoryAnalysis(state, now, days, zone, previousOffsetDays) {
-    days = integer(days === undefined ? 7 : days, '统计天数', 1);
-    previousOffsetDays = integer(previousOffsetDays === undefined ? days : previousOffsetDays, '对比间隔天数', days);
-    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
-    var to = dateKey(now, zone), from = addDays(to, 1 - days, zone);
-    var previousTo = addDays(to, -previousOffsetDays, zone), previousFrom = addDays(from, -previousOffsetDays, zone);
+  function aggregateCategories(state, from, to, previousFrom, previousTo, zone) {
     var categories = pointCategories(state).concat([{ id: '', name: '未分类' }]);
     var byId = Object.create(null);
     var rows = categories.map(function (category) {
@@ -1004,8 +1018,30 @@
       if (day <= previousTo) { row.previousPoints += record.points; row.previousCount += 1; }
       else if (day >= from) { row.points += record.points; row.count += 1; }
     });
+    return rows.filter(function (row) { return row.count || row.previousCount; });
+  }
+  function categoryAnalysis(state, now, days, zone, previousOffsetDays) {
+    days = integer(days === undefined ? 7 : days, '统计天数', 1);
+    previousOffsetDays = integer(previousOffsetDays === undefined ? days : previousOffsetDays, '对比间隔天数', days);
+    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
+    var to = dateKey(now, zone), from = addDays(to, 1 - days, zone);
+    var previousTo = addDays(to, -previousOffsetDays, zone), previousFrom = addDays(from, -previousOffsetDays, zone);
     return { from: from, to: to, previousFrom: previousFrom, previousTo: previousTo,
-      rows: rows.filter(function (row) { return row.count || row.previousCount; }) };
+      rows: aggregateCategories(state, from, to, previousFrom, previousTo, zone) };
+  }
+  function categoryAnalysisRange(state, from, to, zone) {
+    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
+    calendarKey(from);
+    calendarKey(to);
+    if (from > to) { fail('开始日期不能晚于结束日期'); }
+    var fromParts = from.split('-'), toParts = to.split('-');
+    var fromUtc = Date.UTC(+fromParts[0], +fromParts[1] - 1, +fromParts[2]);
+    var toUtc = Date.UTC(+toParts[0], +toParts[1] - 1, +toParts[2]);
+    var days = Math.round((toUtc - fromUtc) / 86400000) + 1;
+    var previousTo = addDays(from, -1, zone);
+    var previousFrom = addDays(from, -days, zone);
+    return { from: from, to: to, days: days, previousFrom: previousFrom, previousTo: previousTo,
+      rows: aggregateCategories(state, from, to, previousFrom, previousTo, zone) };
   }
   function growthStages(kind) {
     kind = member(kind === undefined ? 'plant' : kind, ['plant', 'capybara'], '伙伴种类');
@@ -1249,6 +1285,8 @@
       }
     } else if (action.type === 'pointCategory.save') {
       savePointCategory(next.pointCategories, action);
+    } else if (action.type === 'pointCategory.delete') {
+      deletePointCategory(next, action);
     } else if (action.type === 'points.categorize') {
       actionFields(action, ['pointId', 'categoryId']);
       record = find(next.points, id(action.pointId, '加分记录标识'));
@@ -1560,6 +1598,6 @@
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
     sameRequestedGift: sameRequestedGift, matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
-    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis,
+    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis, categoryAnalysisRange: categoryAnalysisRange,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));

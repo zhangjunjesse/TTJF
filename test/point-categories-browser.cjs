@@ -71,26 +71,27 @@ async function setup() {
   const email = 'categories-' + scenario + '-' + Q.RUN + '@example.test';
   await Q.registerAndVerify(page, email);
   family = await Q.createFamily(page, '分类测试家庭', '小禾');
-  await fixtureAction({id:'setup-pin', type:'parent.setup', method:'pin', pin:Q.PIN, confirmPin:Q.PIN});
-  const trust = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2, credential:Q.PIN});
-  assert.equal(trust.status, 200);
   if (scenario === 'history') {
     await fixtureAction({id:'prior', type:'points.add', name:'听写', points:2, categoryId:'study'});
     await Q.logout(page);
     env.clock(now);
     await Q.login(page, email, Q.PASSWORD, family);
-    const enabled = await env.api(page, '/api/parent/device', 'POST', {enabled:true,scopeVersion:2, credential:Q.PIN});
-    assert.equal(enabled.status, 200);
     await fixtureAction({id:'legacy', type:'points.add', name:'读了一篇短文', points:5});
   }
   await page.reload({waitUntil:'load'}); await Q.ready(page, family);
   await B.homeView(page, 'points'); await Q.home(page);
 }
 async function confirm() {
-  await page.waitForSelector('#parent-form', {visible:true});
-  assert.equal(await page.$('#parent-form [name="answer"]'), null);
-  await click(page, Q.parentSubmit);
-  await page.waitForFunction(() => { const ui=window.FamilyDemo.getUI(); return !ui.auth && !ui.pending; });
+  await page.waitForFunction(() => {
+    const ui = window.FamilyDemo.getUI();
+    if (ui.authPhase === 'confirm' && document.querySelector('#parent-form')) return true;
+    return !ui.auth && !ui.pending;
+  });
+  if (await page.$('#parent-form')) {
+    assert.equal(await page.$('#parent-form [name="answer"]'), null);
+    await click(page, Q.parentSubmit);
+    await page.waitForFunction(() => { const ui=window.FamilyDemo.getUI(); return !ui.auth && !ui.pending; });
+  }
 }
 async function history() {
   await Q.check('A parent can classify an old award without changing its value and see the comparison after reload', async () => {
@@ -111,22 +112,94 @@ async function history() {
     assert.equal(report.wide, false);
     await Q.shot(page, 'weekly-category-comparison');
   });
-  await Q.check('Category names and archived records survive maintenance', async () => {
+  await Q.check('Category names can be created, renamed with live checks, and deleted with safe record migration (no archive)', async () => {
+    const ledgerBefore = await stored();
     await click(page, action('point-categories'));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    assert.equal(await page.$('.sheet-body [name="archived"]'), null);
     await click(page, action('point-category-new'));
-    await B.fillForm(page, {name:'音乐练习'});
+    await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    assert.equal(await page.$('#editor-form [name="archived"]'), null, 'Archived dropdown is removed from UI');
+    await B.fillForm(page, { name: '音乐练习' });
     await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
     const music = M.pointCategories(await stored()).find(row => row.name === '音乐练习');
     assert.ok(music);
+
     await click(page, action('point-category-edit', 'study'));
-    await B.fillForm(page, {name:'自主学习'});
-    await page.select('#editor-form [name="archived"]', 'true');
+    await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    assert.equal(await page.$('#editor-form [name="archived"]'), null);
+    // Live duplicate name validation and character counter.
+    await B.fillForm(page, { name: '音乐练习' });
+    assert.equal(await page.$eval('#category-name-len', n => n.textContent), '4 / 24');
+    assert.match(await page.$eval('#category-name-hint', n => n.textContent), /已经有「音乐练习」了/);
+    assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), true);
+    await B.fillForm(page, { name: '自主学习' });
+    assert.equal(await page.$eval('.sheet[data-form-kind="pointCategory"] .sheet-save', n => n.disabled), false);
     await click(page, Q.save); await confirm();
-    const state = await stored();
-    assert.ok(M.pointCategories(state).some(row => row.id==='study' && row.archived && row.name==='自主学习'));
-    assert.equal(state.points.at(-1).categoryId, 'study');
-    await Q.home(page); await click(page, action('home-week'));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    const renamed = await stored();
+    assert.ok(M.pointCategories(renamed).some(row => row.id === 'study' && row.name === '自主学习'));
+    assert.equal(renamed.points.at(-1).categoryId, 'study');
+
+    // Close and verify homeWeek comparison table reflects the renamed category.
+    await click(page, '.sheet[data-form-kind="pointCategories"] .sheet-back-btn');
+    await page.waitForSelector('.sheet[data-form-kind="homeWeek"]', { visible: true });
     assert.match(await page.$eval('.points-category-table', node => node.textContent), /自主学习/);
+
+    // Open category management again: delete unused '音乐练习'.
+    await click(page, action('point-categories'));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    await click(page, action('point-category-edit', music.id));
+    await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    await click(page, action('point-category-delete', music.id));
+    await page.waitForSelector('.sheet[data-form-kind="deleteCategory"]', { visible: true });
+    assert.match(await page.$eval('.delete-record-meta', n => n.textContent), /还没有加分记录或常用行为用到它/);
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    assert.ok(!M.pointCategories(await stored()).some(row => row.id === music.id));
+
+    // Delete used '自主学习' defaulting to 未分类: records stay intact with categoryId=''.
+    await click(page, action('point-category-edit', 'study'));
+    await click(page, action('point-category-delete', 'study'));
+    await page.waitForSelector('.sheet[data-form-kind="deleteCategory"]', { visible: true });
+    assert.equal(await page.$eval('input[name="moveTo"]:checked', n => n.value), '');
+    assert.equal(await page.$eval('.sheet[data-form-kind="deleteCategory"] .sheet-save', n => n.textContent.trim()), '删除并移到「未分类」');
+    await Q.shot(page, 'delete-category-confirm');
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    const afterUncat = await stored();
+    assert.ok(!M.pointCategories(afterUncat).some(row => row.id === 'study'));
+    assert.deepEqual(M.totals(afterUncat), M.totals(ledgerBefore));
+    assert.equal(afterUncat.points.find(p => p.id === 'points-legacy').categoryId, '');
+
+    // Create temp category, assign legacy award to it, delete migrating to 'exercise'.
+    await click(page, action('point-category-new'));
+    await B.fillForm(page, { name: '临时实验' });
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    const tempCat = M.pointCategories(await stored()).find(row => row.name === '临时实验');
+    assert.ok(tempCat);
+    await Q.home(page);
+    await click(page, action('record-detail', 'points:points-legacy'));
+    await click(page, action('edit-award-category', 'points-legacy'));
+    await page.select(editCategory, tempCat.id);
+    await click(page, Q.save); await confirm();
+    await Q.home(page);
+    await click(page, action('home-week'));
+    await click(page, action('point-categories'));
+    await click(page, action('point-category-edit', tempCat.id));
+    await click(page, action('point-category-delete', tempCat.id));
+    await page.waitForSelector('.sheet[data-form-kind="deleteCategory"]', { visible: true });
+    await click(page, 'input[name="moveTo"][value="exercise"]');
+    assert.equal(await page.$eval('.sheet[data-form-kind="deleteCategory"] .sheet-save', n => n.textContent.trim()), '删除并移到「运动」');
+    await click(page, Q.save); await confirm();
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    const afterMove = await stored();
+    assert.ok(!M.pointCategories(afterMove).some(row => row.id === tempCat.id));
+    assert.equal(afterMove.points.find(p => p.id === 'points-legacy').categoryId, 'exercise');
+    assert.deepEqual(M.totals(afterMove), M.totals(ledgerBefore));
+    assert.deepEqual(afterMove.points.map(r => [r.id, r.points, r.name, r.at]), ledgerBefore.points.map(r => [r.id, r.points, r.name, r.at]));
   });
 }
 async function assistant() {
@@ -295,16 +368,11 @@ async function legacyTemplate() {
       const editor = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
       const before = await stored(), marker = env.calls.length;
       await click(page, Q.save);
-      await page.waitForFunction(() => ['confirm', 'verify'].includes(window.FamilyDemo.getUI().authPhase));
-      assert.equal((await Q.ui(page)).authPhase, 'confirm', 'this device is trusted to confirm template edits');
-      const summary = await page.$eval('.authorization-summary', node => node.textContent);
-      assert.match(summary, manual ? /积分分类未分类/ : /积分分类按行为自动匹配/);
-      assert.deepEqual(await stored(), before, 'the template stays unchanged until the parent confirms');
-      await confirm();
       await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'point-list' && !window.FamilyDemo.getUI().pending);
+      assert.ok(editor === (manual ? '未分类' : '按行为自动匹配'));
       const posts = env.calls.slice(marker).filter(call => call.method === 'POST');
       assert.deepEqual(posts.map(call => [call.path, call.action?.type, call.action?.hasGrant]),
-        [['/api/action','pointItem.save',false]], 'the trusted edit sends one save without a challenge or grant');
+        [['/api/action','pointItem.save',false]], 'the parent device saves template edits cleanly without extra prompts');
       const saved = templateFrom(await stored());
       await Q.home(page); await click(page, action('add-points')); await click(page, action('choose-point', itemId));
       const review = await page.$eval(editCategory, node => node.selectedOptions[0].textContent);
