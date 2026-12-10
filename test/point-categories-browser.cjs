@@ -474,8 +474,92 @@ async function matching() {
   });
 }
 
+async function requestReview() {
+  await Q.check('Submitting a point request review preserves a category selected via input event without change', async () => {
+    await fixtureAction({ id: 'req-input-only', type: 'points.request', name: '帮忙拿快递', points: 5, reason: '下楼取了两个快递' });
+    await page.reload({ waitUntil: 'load' }); await Q.ready(page, family); await B.homeView(page, 'points'); await Q.home(page);
+    await click(page, '.points-pending-banner[data-action="home-inbox"]');
+    await page.waitForSelector('.sheet[data-form-kind="homeInbox"]', { visible: true });
+    await click(page, action('point-request-review', 'preq-req-input-only'));
+    await page.waitForSelector('.sheet[data-form-kind="reviewPointRequest"]', { visible: true });
+    const optionPreserved = await page.$eval(editCategory, sel => {
+      const opt = sel.querySelector('option[value="study"]');
+      window.__studyOption = opt;
+      sel.value = 'study';
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      return sel.querySelector('option[value="study"]') === window.__studyOption && sel.value === 'study';
+    });
+    assert.equal(optionPreserved, true);
+    await click(page, Q.save);
+    await page.waitForFunction(() => {
+      const u = window.FamilyDemo.getUI();
+      return !u.pending && !u.auth && u.form !== 'reviewPointRequest';
+    });
+    const after = await stored();
+    const req = after.pointRequests.find(r => r.id === 'preq-req-input-only');
+    assert.equal(req.status, 'approved');
+    const record = after.points.find(p => p.id === req.pointId);
+    assert.equal(record.categoryId, 'study');
+  });
+  await Q.check('Selecting a category via change event updates options in place without tearing down WebKit DOM nodes', async () => {
+    await fixtureAction({ id: 'req-change-in-place', type: 'points.request', name: '整理积木', points: 3 });
+    await page.reload({ waitUntil: 'load' }); await Q.ready(page, family); await B.homeView(page, 'points'); await Q.home(page);
+    await click(page, '.points-pending-banner[data-action="home-inbox"]');
+    await page.waitForSelector('.sheet[data-form-kind="homeInbox"]', { visible: true });
+    await click(page, action('point-request-review', 'preq-req-change-in-place'));
+    await page.waitForSelector('.sheet[data-form-kind="reviewPointRequest"]', { visible: true });
+    await page.$eval(editCategory, sel => { window.__habitsOption = sel.querySelector('option[value="habits"]'); });
+    await page.select(editCategory, 'habits');
+    const stateAfterChange = await page.$eval(editCategory, sel => ({
+      sameNode: sel.querySelector('option[value="habits"]') === window.__habitsOption,
+      value: sel.value,
+      note: document.getElementById('point-category-origin')?.textContent
+    }));
+    assert.deepEqual(stateAfterChange, { sameNode: true, value: 'habits', note: '手动选择' });
+    await click(page, Q.save);
+    await page.waitForFunction(() => {
+      const u = window.FamilyDemo.getUI();
+      return !u.pending && !u.auth && u.form !== 'reviewPointRequest';
+    });
+    const after = await stored();
+    const req = after.pointRequests.find(r => r.id === 'preq-req-change-in-place');
+    assert.equal(req.status, 'approved');
+    const record = after.points.find(p => p.id === req.pointId);
+    assert.equal(record.categoryId, 'habits');
+  });
+  await Q.check('Opening a point request with a saved category preserves it and supports creating a new category cleanly', async () => {
+    await fixtureAction({ id: 'req-saved-cat', type: 'points.request', name: '跳绳打卡', points: 4, categoryId: 'exercise' });
+    await page.reload({ waitUntil: 'load' }); await Q.ready(page, family); await B.homeView(page, 'points'); await Q.home(page);
+    await click(page, '.points-pending-banner[data-action="home-inbox"]');
+    await page.waitForSelector('.sheet[data-form-kind="homeInbox"]', { visible: true });
+    await click(page, action('point-request-review', 'preq-req-saved-cat'));
+    await page.waitForSelector('.sheet[data-form-kind="reviewPointRequest"]', { visible: true });
+    const initialLayout = await page.evaluate(sel => ({
+      value: document.querySelector(sel).value,
+      pairCount: document.querySelectorAll('.field-pair > .field').length,
+      newInsidePair: !!document.querySelector('.field-pair .point-category-new')
+    }), editCategory);
+    assert.deepEqual(initialLayout, { value: 'exercise', pairCount: 2, newInsidePair: false });
+    await page.select(editCategory, '@new');
+    await page.waitForSelector('.point-category-new input:not([disabled])', { visible: true });
+    await B.fillForm(page, { newCategoryName: '体能训练' });
+    await click(page, Q.save);
+    await page.waitForFunction(() => {
+      const u = window.FamilyDemo.getUI();
+      return !u.pending && !u.auth && u.form !== 'reviewPointRequest';
+    });
+    const after = await stored();
+    const created = M.pointCategories(after).find(c => c.name === '体能训练');
+    assert.ok(created);
+    const req = after.pointRequests.find(r => r.id === 'preq-req-saved-cat');
+    assert.equal(req.status, 'approved');
+    const record = after.points.find(p => p.id === req.pointId);
+    assert.equal(record.categoryId, created.id);
+  });
+}
+
 Q.execute(async () => {
-  const cases = {history, assistant, template, matching, 'live-compound':liveCompound, 'live-amount':liveCompound, 'live-guarded':liveCompound, 'live-chinese':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
+  const cases = {history, assistant, template, matching, 'request-review':requestReview, 'live-compound':liveCompound, 'live-amount':liveCompound, 'live-guarded':liveCompound, 'live-chinese':liveCompound, 'assistant-replace':assistantReplacement, 'template-edit':legacyTemplate};
   assert.ok(Object.hasOwn(cases, scenario));
   await setup();
   await cases[scenario]();
