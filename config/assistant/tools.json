@@ -475,8 +475,9 @@
             },
             "assignments": {
               "type": "array",
+              "description": "按行为名称、记录 ID 或全部范围映射到启用分类，单次最多 100 条；超过 100 组时先整理前一批，确认后再继续剩余记录。",
               "minItems": 1,
-              "maxItems": 50,
+              "maxItems": 100,
               "items": {
                 "type": "object",
                 "properties": {

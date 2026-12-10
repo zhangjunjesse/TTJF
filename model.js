@@ -408,8 +408,8 @@
       to = action.to;
     }
     if (from && to && from > to) { fail('开始日期不能晚于结束日期'); }
-    if (!Array.isArray(action.assignments) || action.assignments.length < 1 || action.assignments.length > 50) {
-      fail('批量整理规则须为 1 至 50 条');
+    if (!Array.isArray(action.assignments) || action.assignments.length < 1 || action.assignments.length > 100) {
+      fail('批量整理规则须为 1 至 100 条');
     }
 
     var categories = pointCategories(state);
