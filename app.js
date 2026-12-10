@@ -1993,7 +1993,7 @@
     var pendingRequest = req ? requestStrip(req, ledger) : '';
     if (!ledger) return '<div class="rewards-sheet-heading"><p>可用 <strong>' + balance + '</strong> 分</p>' + button('rewards-history', icon('list') + '<span>兑换记录</span>', 'text-button rewards-history-entry', '', '查看兑换记录') + '</div>' + pendingRequest + giftFilters(false) + '<div class="rewards-grid">' + ready.join('') + '</div>' + (rewards.length ? '' : emptyGiftCatalog());
     var wallet = '<div class="gift-wallet"><div><span class="gift-balance-label">可兑换积分</span><strong class="gift-balance">' + balance + '<small> 分</small></strong></div>' +
-      button('rewards-history', icon('history'), 'gift-history', '', '查看兑换记录') + '</div>';
+      button('rewards-history', icon('history') + '<span>记录</span>', 'gift-history', '', '查看兑换记录') + '</div>';
     function group(title, cards) {
       return cards.length ? '<section class="gift-group"><h3 class="gift-group-title">' + title + '</h3><div class="rewards-grid">' + cards.join('') + '</div></section>' : '';
     }

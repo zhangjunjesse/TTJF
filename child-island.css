@@ -418,9 +418,15 @@ body.role-child .points-section-heading h2 {
 body.role-child .points-section-link.text-button {
   min-height: 48px;
   margin-block: -10px;
+  padding: 0 10px 0 12px;
   color: #2563eb;
   font-size: 13px;
   font-weight: 700;
+}
+
+body.role-child .points-section-link.text-button::before {
+  border-color: #bfdbfe;
+  background: #eff6ff;
 }
 
 body.role-child .child-req-count {
@@ -647,7 +653,12 @@ body.role-child .island-page-banner .points-section-link.text-button {
   flex: none;
   min-height: 44px;
   margin-block: 0;
+  padding: 0 10px 0 12px;
   white-space: nowrap;
+}
+
+body.role-child .island-page-banner .points-section-link.text-button::before {
+  inset: 6px 0;
 }
 
 .island-page-banner h2 {

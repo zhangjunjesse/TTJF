@@ -40,6 +40,11 @@ Q.execute(async () => {
   await saveAction({ type: 'task.save', task: { type: 'task', title: '游泳训练', date: '2026-12-10', time: '17:00', note: '', remindDays: 0 } });
   await saveAction({ type: 'task.save', task: { type: 'event', title: '班级秋游', date: '2026-12-18', time: '', note: '带水壶', remindDays: 3 } });
   await saveAction({ type: 'task.save', task: { type: 'task', title: '寒假计划', date: '2027-01-08', time: '10:00', note: '', remindDays: 0 } });
+  const categories = doneAdded.state.pointCategories || [];
+  const studyCategoryId = categories[0] ? categories[0].id : '';
+  const habitCategoryId = categories[1] ? categories[1].id : studyCategoryId;
+  await saveAction({ type: 'points.add', name: '每日自主阅读', points: 5, reason: '专心完成', categoryId: studyCategoryId });
+  await saveAction({ type: 'points.add', name: '按时整理书包', points: 3, reason: '自己检查', categoryId: habitCategoryId });
 
   await page.goto(env.origin, { waitUntil: 'load' });
   await Q.ready(page, familyId);
@@ -190,16 +195,107 @@ Q.execute(async () => {
     await page.waitForFunction(() => !document.querySelector('.sheet[data-form-kind="preferences"]'));
   });
 
-  await Q.check('Rewards sheet shows explicit 管理礼品 label', async () => {
+  await Q.check('Parent home and week summary expose unmistakable pill affordances including 管理分类', async () => {
+    await Q.B.navigate(page, 'points');
+    await page.waitForSelector('.points-home', { visible: true });
+
+    const homeButtons = await page.evaluate(() => {
+      const inspect = selector => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const before = getComputedStyle(el, '::before');
+        return {
+          text: el.innerText.trim(),
+          width: r.width,
+          height: r.height,
+          hasChevron: !!el.querySelector('.icon'),
+          beforeBg: before.backgroundColor,
+          beforeBorderWidth: before.borderTopWidth
+        };
+      };
+      const disclosureEl = document.querySelector('.points-trend .trend-disclosure-toggle');
+      const disclosureStyle = disclosureEl ? getComputedStyle(disclosureEl) : null;
+      return {
+        manage: inspect('.app-header .header-manage-btn'),
+        week: inspect('.points-trend [data-action="home-week"]'),
+        recent: inspect('.points-recent .points-section-link'),
+        disclosure: disclosureEl ? {
+          text: disclosureEl.innerText.trim(),
+          bg: disclosureStyle.backgroundColor,
+          borderWidth: disclosureStyle.borderTopWidth
+        } : null
+      };
+    });
+
+    for (const [label, btn] of Object.entries({ manage: homeButtons.manage, week: homeButtons.week, recent: homeButtons.recent })) {
+      assert.ok(btn, label + ' button exists on home');
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, label + ' button >= 48px');
+      assert.notEqual(btn.beforeBg, 'rgba(0, 0, 0, 0)', label + ' renders visible pill fill via ::before');
+      assert.notEqual(btn.beforeBorderWidth, '0px', label + ' renders visible pill border via ::before');
+    }
+    assert.ok(homeButtons.disclosure, 'trend disclosure button exists on home');
+    assert.notEqual(homeButtons.disclosure.bg, 'rgba(0, 0, 0, 0)');
+    assert.notEqual(homeButtons.disclosure.borderWidth, '0px');
+    await Q.shot(page, 'parent-home-buttons');
+
+    await click(page, '.points-trend [data-action="home-week"]');
+    await page.waitForSelector('.sheet[data-form-kind="homeWeek"] .points-categories', { visible: true });
+    const manageCat = await page.$eval('.sheet[data-form-kind="homeWeek"] .points-categories [data-action="point-categories"]', el => {
+      const r = el.getBoundingClientRect();
+      const before = getComputedStyle(el, '::before');
+      return {
+        text: el.innerText.trim(),
+        width: r.width,
+        height: r.height,
+        hasChevron: !!el.querySelector('.icon'),
+        beforeBg: before.backgroundColor,
+        beforeBorderWidth: before.borderTopWidth
+      };
+    });
+    assert.equal(manageCat.text, '管理分类');
+    assert.equal(manageCat.hasChevron, true, '管理分类 shows directional chevron icon');
+    assert.ok(manageCat.width >= 47.9 && manageCat.height >= 47.9, '管理分类 target >= 48px');
+    assert.notEqual(manageCat.beforeBg, 'rgba(0, 0, 0, 0)', '管理分类 renders visible pill fill');
+    assert.notEqual(manageCat.beforeBorderWidth, '0px', '管理分类 renders visible pill border');
+    await Q.shot(page, 'week-summary-manage-category');
+
+    await click(page, '.sheet[data-form-kind="homeWeek"] .points-categories [data-action="point-categories"]');
+    await page.waitForSelector('.sheet[data-form-kind="pointCategories"]', { visible: true });
+    await click(page, '.sheet[data-form-kind="pointCategories"] .sheet-back-btn');
+    await page.waitForSelector('.sheet[data-form-kind="homeWeek"]', { visible: true });
+    await click(page, '.sheet[data-form-kind="homeWeek"] [data-action="form-close"]');
+    await page.waitForFunction(() => !document.querySelector('.sheet[data-form-kind="homeWeek"]'));
+  });
+
+  await Q.check('Rewards sheet shows explicit 管理礼品 and 记录 pill buttons', async () => {
     await Q.B.navigate(page, 'points');
     await click(page, a('jump-rewards'));
     await page.waitForSelector('.sheet[data-form-kind="rewards"]', { visible: true });
     const manageRewards = await page.$eval('.sheet[data-form-kind="rewards"] ' + a('reward-list'), el => {
       const r = el.getBoundingClientRect();
-      return { text: el.innerText.trim(), width: r.width, height: r.height };
+      const before = getComputedStyle(el, '::before');
+      return {
+        text: el.innerText.trim(),
+        width: r.width,
+        height: r.height,
+        beforeBg: before.backgroundColor,
+        beforeBorderWidth: before.borderTopWidth
+      };
     });
     assert.equal(manageRewards.text, '管理礼品');
     assert.ok(manageRewards.width >= 47.9 && manageRewards.height >= 47.9, 'reward-list button >= 48px');
+    assert.notEqual(manageRewards.beforeBg, 'rgba(0, 0, 0, 0)', 'reward-list renders visible pill fill');
+    assert.notEqual(manageRewards.beforeBorderWidth, '0px', 'reward-list renders visible pill border');
+
+    const giftHistory = await page.$eval('.sheet[data-form-kind="rewards"] .gift-history', el => {
+      const r = el.getBoundingClientRect();
+      return { text: el.innerText.trim(), width: r.width, height: r.height };
+    });
+    assert.equal(giftHistory.text, '记录');
+    assert.ok(giftHistory.width >= 47.9 && giftHistory.height >= 47.9, 'gift-history button >= 48px');
+    await Q.shot(page, 'rewards-sheet-buttons');
+
     await click(page, '.sheet[data-form-kind="rewards"] [data-action="form-close"]');
   });
 
