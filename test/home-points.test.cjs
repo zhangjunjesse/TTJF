@@ -227,7 +227,7 @@ test('behavior summaries use the latest equal-time saved name and reason after a
     assert.equal(summary.behaviors[0].name, '最近名称');
     assert.equal(summary.behaviors[0].description, '最近原因');
     assert.deepEqual([summary.behaviors[0].count, summary.behaviors[0].points], [2, 10]);
-    assert.match(Home.categoryTrend({summary}), /多次使用的常用项 · 最近一笔/);
+    assert.match(Home.summaryBody({summary, weekTab: 'behaviors'}), /常用行为 · 含不同记录名称 · 最近原因/);
     assert.equal(JSON.stringify(candidate), before);
   }
 });
@@ -316,7 +316,7 @@ test('empty families have seven zero days and clear empty states', () => {
   assert.equal(summary.days.length, 7);
   const html = Home.render({ state, summary });
   assert.match(html, /暂无积分记录/);
-  assert.match(html, /记下一笔加分，就能看到对应分类的每日变化/);
+  assert.match(html, /记下一笔加分，就能看到各分类的对比/);
   assert.match(Home.summaryBody({ summary }), /这 7 天暂无加分记录/);
 });
 
@@ -346,12 +346,17 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.deepEqual(summary.days.map((_, i) => [...rows.values()].reduce((total, row) => total + row.dailyPoints[i], 0)),
     summary.days.map(day => day.points));
   const chart = Home.categoryTrend({ summary });
+  assert.match(chart, /class="cat-period-seg"/);
+  assert.doesNotMatch(chart, /<polyline/);
   assert.deepEqual([...chart.matchAll(/data-action="home-category" data-id="([^"]*)"/g)].map(match => match[1]), ['study', 'exercise', '']);
-  assert.deepEqual([...chart.matchAll(/<time datetime="([^"]+)"/g)].map(match => match[1]), summary.days.map(day => day.key));
-  assert.match(chart, /学习，近 7 天 9 分，上个 7 天 10 分/);
-  assert.match(chart, /亲子运动，近 7 天 3 分，上个 7 天 0 分/);
-  assert.match(chart, /11月15日 5 分，11月16日 0 分/);
-  assert.match(chart, /查看全部 4 类/);
+  assert.match(chart, /学习，9 分，3 次/);
+  assert.match(chart, /亲子运动，3 分，1 次/);
+  assert.match(chart, /未分类，1 分，1 次/);
+  assert.match(chart, /class="cat-bar-val"><b>9<\/b><small>分<\/small><\/span>[\s\S]*class="cat-bar-count">3次<\/small>/);
+  assert.doesNotMatch(chart, />家务<|>生活习惯</);
+  const weekSummaryHtml = Home.summaryBody({ state, summary });
+  assert.match(weekSummaryHtml, /学习[\s\S]*9 分[\s\S]*3 次/);
+  assert.match(weekSummaryHtml, /<th scope="row">家务<\/th>/);
   assert.equal(JSON.stringify(state), before);
 
   const filtered = Home.summaryBody({ state, summary, categoryId: 'study' });
@@ -402,13 +407,14 @@ test('both weeks count their own Shanghai calendar days, awards and points acros
   assert.deepEqual([summary.from, summary.to, summary.earned, summary.count, summary.activeDays], ['2026-12-28', '2027-01-03', 8, 2, 2]);
   assert.deepEqual([prior.earned, prior.count, prior.activeDays], [9, 3, 2]);
   assert.deepEqual(prior.records.map(row => row.id), ['last-previous', 'same-previous-day', 'first-previous']);
-  const chart = Home.categoryTrend({summary});
-  assert.match(chart, /上个 7 天 9 分/);
-  assert.match(chart, /上个 7 天 3 次/);
-  assert.match(chart, /上个 7 天 2 天/);
-  assert.match(chart, /data-action="home-behavior" data-id="custom:自主阅读"/);
-  assert.match(chart, /2 天里记了 2 次/);
-  assert.doesNotMatch(chart, /% 增长|能力/);
+  const detailOverview = Home.summaryBody({summary});
+  assert.match(detailOverview, /上个 7 天 9 分/);
+  assert.match(detailOverview, /上个 7 天 3 次/);
+  assert.match(detailOverview, /上个 7 天 2 天/);
+  const detailBehaviors = Home.summaryBody({summary, weekTab: 'behaviors'});
+  assert.match(detailBehaviors, /data-action="home-behavior" data-id="custom:自主阅读"/);
+  assert.match(detailBehaviors, /2 天里记了 2 次/);
+  assert.doesNotMatch(detailOverview + detailBehaviors, /% 增长|能力/);
 });
 
 test('repeated behavior highlights distinct days and opens only awards for that saved identity', () => {
@@ -425,10 +431,10 @@ test('repeated behavior highlights distinct days and opens only awards for that 
   ];
   const summary = Home.analyze({state, now, zone});
   assert.equal(summary.behaviors[0].key, 'item:reading-b', 'the weekly ranking still ranks by total awards');
-  const chart = Home.categoryTrend({summary});
-  assert.match(chart, /data-action="home-behavior" data-id="item:reading-a"/);
-  assert.match(chart, /学习 · 默认 \+3 分/);
-  assert.match(chart, /2 天里记了 2 次/);
+  const detailBehaviors = Home.summaryBody({summary, weekTab: 'behaviors'});
+  assert.match(detailBehaviors, /data-action="home-behavior" data-id="item:reading-a"/);
+  assert.match(detailBehaviors, /学习 · 默认 \+3 分/);
+  assert.match(detailBehaviors, /2 天里记了 2 次/);
   const selected = Home.summaryBody({state, summary, behaviorKey:'item:reading-a'});
   assert.match(selected, /data-week-filter="behavior:item:reading-a"/);
   assert.match(selected, /近 7 天记了 2 次，共 2 天/);
@@ -493,4 +499,79 @@ test('home renders inline photo icon badges without photo text and modularizes s
   assert.match(dailyHtml, /data-week-tab="daily"/);
   assert.match(dailyHtml, /data-week-panel="overview" hidden/);
   assert.match(dailyHtml, /data-week-panel="daily">/);
+});
+
+test('home category bar chart hides zero-point categories, rolls >6 categories into 其他, keeps today pinned across periods, and formats large scores', () => {
+  let state = empty();
+  ['音乐', '编程', '社交', '健康', '阅读'].forEach((name, idx) => {
+    state = M.apply(state, { id: 'cat-' + idx, type: 'pointCategory.save', category: { name } }, now, zone);
+  });
+  const cats = M.pointCategories(state);
+  const byName = name => cats.find(c => c.name === name).id;
+  // 7 active named categories with non-zero points (>6 triggers top 5 + 其他 2 类) + 未分类 (placed last) + 2 zero-point categories (omitted).
+  const awards = [
+    ['学习', 12000],
+    ['运动', 40],
+    ['生活习惯', 30],
+    ['音乐', 25],
+    ['编程', 20],
+    ['社交', 12],
+    ['健康', 8]
+  ];
+  awards.forEach(([catName, pts], i) => {
+    state = M.apply(state, {
+      id: 'award-7d-' + i, type: 'points.add', name: catName + '练习', points: pts, categoryId: byName(catName), at: '2026-11-20T16:04:00.000Z'
+    }, now, zone);
+  });
+  // Unclassified award today:
+  state = M.apply(state, {
+    id: 'award-uncat', type: 'points.add', name: '其他加分', points: 5, categoryId: '', at: '2026-11-20T16:04:30.000Z'
+  }, now, zone);
+  // Historical award 20 days ago under zero-in-7d category '阅读' and 100 days ago outside 30d window:
+  state = M.apply(state, {
+    id: 'award-20d', type: 'points.add', name: '二十天前阅读', points: 15, categoryId: byName('阅读'), at: '2026-11-01T10:00:00.000Z'
+  }, '2026-11-01T10:00:00.000Z', zone);
+  state = M.apply(state, {
+    id: 'award-100d', type: 'points.add', name: '百天前家务', points: 9, categoryId: byName('家务'), at: '2026-08-10T10:00:00.000Z'
+  }, '2026-08-10T10:00:00.000Z', zone);
+
+  // 1. Default 7-day chart
+  const sum7 = Home.analyze({ state, now, zone });
+  assert.equal(sum7.period, '7');
+  assert.equal(sum7.todayEarned, 12140);
+  assert.equal(sum7.todayCount, 8);
+  assert.deepEqual(sum7.chartBars.map(b => b.name), ['学习', '运动', '生活习惯', '音乐', '编程', '其他 2 类', '未分类']);
+  assert.equal(sum7.chartBars[5].points, 20);
+  assert.equal(sum7.chartBars[5].count, 2);
+  assert.deepEqual(sum7.otherCategories.map(c => c.name), ['社交', '健康']);
+
+  const chartHtml = Home.categoryTrend({ state, summary: sum7 });
+  assert.match(chartHtml, /1\.2万<\/b><small>分<\/small>/);
+  assert.match(chartHtml, /学习，12000 分，1 次/);
+  assert.match(chartHtml, /data-action="home-other-categories"/);
+  assert.match(chartHtml, /其他<br>2 类/);
+  assert.doesNotMatch(chartHtml, />家务<|>阅读</);
+
+  const otherSheet = Home.otherCategoriesBody({ state, summary: sum7 });
+  assert.match(otherSheet, /data-action="home-category" data-id="[^"]+"[^>]*>.*社交.*12<\/b><small> 分 · 1 次/);
+  assert.match(otherSheet, /健康/);
+  assert.doesNotMatch(otherSheet, /学习|运动/);
+
+  // 2. Switching period to 30 days / month / custom preserves todayEarned/todayCount pinned to today.
+  const sum30 = Home.analyze({ state, now, zone, period: '30' });
+  assert.equal(sum30.period, '30');
+  assert.equal(sum30.earned, 12155);
+  assert.equal(sum30.todayEarned, 12140);
+  assert.equal(sum30.todayCount, 8);
+  assert.deepEqual(sum30.otherCategories.map(c => c.name), ['阅读', '社交', '健康']);
+
+  const sumCustom = Home.analyze({ state, now, zone, period: 'custom', from: '2026-08-01', to: '2026-11-05' });
+  assert.equal(sumCustom.period, 'custom');
+  assert.equal(sumCustom.earned, 24);
+  assert.equal(sumCustom.todayEarned, 12140);
+  assert.equal(sumCustom.todayCount, 8);
+  assert.deepEqual(sumCustom.chartBars.map(b => b.name), ['阅读', '家务']);
+  const customChart = Home.categoryTrend({ state, summary: sumCustom });
+  assert.match(customChart, /data-action="home-range-edit"/);
+  assert.match(customChart, /8\.1 — 11\.5/);
 });

@@ -228,7 +228,7 @@ async function measurements(page) {
         reachable: !!hit && (hit === node || node.contains(hit)) };
     }).filter(node => node.displayed);
     const rows = [...document.querySelectorAll('.points-recent-row')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
-    const chartLabels = [...document.querySelectorAll('.trend-x time')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
+    const chartLabels = [...document.querySelectorAll('.cat-bar-col .cat-bar-name')].map(node => ({ text: node.textContent.trim(), ...box(node) }));
     const appearance = node => {
       if (!node) return null;
       const style = getComputedStyle(node);
@@ -329,7 +329,7 @@ async function verifyHomeContent(page, summary, items) {
   assert.ok(!report.initial.controls.some(node => node.action === 'choose-point'), 'Saved behaviors are chosen within the award form');
   const award = report.initial.controls.find(node => node.action === 'add-points');
   assert.ok(award.inViewport && award.reachable, 'The primary award action is immediately available');
-  assert.equal(report.initial.chartLabels.length, 7, 'Family awards occupy seven dated positions');
+  assert.equal(report.initial.chartLabels.length, summary.chartBars.length, 'Home category chart renders each active bar label');
   await Q.click(page, '.points-wallet [data-action="add-points"]');
   await page.waitForSelector('#editor-form', {visible:true});
   for (const item of items) {
@@ -489,15 +489,11 @@ async function scenario() {
     for (const target of targets) assert.ok(target.inViewport && target.reachable && target.width >= 47.9 && target.height >= 47.9,
       'Initial control is reachable with a 48px target: ' + JSON.stringify(target));
   }
-  if (await page.$('.trend-disclosure')) {
-    assert.equal(await page.$eval('.trend-disclosure', node => node.open), false, 'Trend details start collapsed for ADHD focus');
-    await Q.click(page, '.trend-disclosure-toggle');
-  }
   await page.$eval('.app-main', node => { node.scrollTop = node.scrollHeight; }); await Q.B.delay(80);
   report.bottom = await measurements(page); await screenshot(page, 'home-bottom');
-  assert.equal(report.bottom.chartLabels.length, 7, 'Seven daily chart labels are rendered');
-  for (const label of report.bottom.chartLabels) assert.ok(label.height > 0 && label.height <= parseFloat(label.lineHeight) + 1,
-    'Daily chart label stays on one line: ' + JSON.stringify(label));
+  assert.equal(report.bottom.chartLabels.length, summary.chartBars.length, 'Category bar labels match active chart bars');
+  for (const label of report.bottom.chartLabels) assert.ok(label.height > 0 && label.height <= parseFloat(label.lineHeight) * 2 + 2,
+    'Category bar label fits cleanly within two lines: ' + JSON.stringify(label));
   if (acceptance === 'final') {
     await verifyHomeContent(page, summary, state.pointItems.filter(item => item.enabled));
     await verifyHomeEntryRoutes(page, state);

@@ -103,6 +103,7 @@ test('child role isolation blocks parent actions, assistant endpoints, family ma
     { id: 'c-block-4', type: 'points.categorize', pointId: 'p1', categoryId: '' },
     { id: 'c-block-5', type: 'pointItem.save', item: { name: '阅读', points: 5, enabled: true } },
     { id: 'c-block-6', type: 'pointCategory.save', category: { name: '阅读', archived: false } },
+    { id: 'c-block-6b', type: 'pointCategory.delete', categoryId: 'study', moveTo: '' },
     { id: 'c-block-7', type: 'reward.save', reward: { name: '冰淇淋', points: 5, category: 'daily', enabled: true, icon: 'burger' } },
     { id: 'c-block-8', type: 'redemption.approve', requestId: 'req-1', expectedPoints: 5 },
     { id: 'c-block-9', type: 'task.save', task: { type: 'task', title: '练琴', date: '2026-11-17', time: '' } },

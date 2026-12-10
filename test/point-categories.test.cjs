@@ -238,7 +238,11 @@ test('categoryAnalysis and home-points safely fall back orphan categoryIds to �
   assert.equal(summary.recent[0].categoryName, '未分类');
   assert.equal(summary.days[6].points, 6);
   const valid = award(empty(), '有效记录', 'study');
-  sandbox.FamilyModel = { ...M, categoryAnalysis: (...args) => ({ ...M.categoryAnalysis(...args), rows: [] }) };
+  sandbox.FamilyModel = {
+    ...M,
+    categoryAnalysis: (...args) => ({ ...M.categoryAnalysis(...args), rows: [] }),
+    categoryAnalysisRange: (...args) => ({ ...M.categoryAnalysisRange(...args), rows: [] })
+  };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'home-points.js'), 'utf8'), sandbox);
   const missingBucket = sandbox.FamilyHomePoints.analyze({ state: valid, now, zone: 'Asia/Shanghai' });
   assert.equal(missingBucket.recent[0].categoryName, '未分类');
@@ -253,4 +257,82 @@ test('categoryAnalysis and home-points safely fall back orphan categoryIds to �
   assert.equal(longState.points.at(-1).categoryId, created.id);
   longState = M.apply(longState, { id: 'archive-long-cat', type: 'pointCategory.save', category: { id: created.id, archived: true } }, now, 'Asia/Shanghai');
   assert.equal(longState.pointCategories.find(row => row.id === created.id).archived, true);
+});
+
+test('categoryAnalysisRange aggregates arbitrary closed date ranges across months and years', () => {
+  let state = empty();
+  state = M.apply(state, { id: 'r-prev', type: 'points.add', name: '上年学习', points: 4, categoryId: 'study', at: '2026-12-20T10:00:00Z' }, '2026-12-20T10:00:00Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'r-in-1', type: 'points.add', name: '跨年阅读', points: 6, categoryId: 'study', at: '2026-12-28T10:00:00Z' }, '2026-12-28T10:00:00Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'r-in-2', type: 'points.add', name: '新年散步', points: 3, categoryId: 'exercise', at: '2027-01-03T10:00:00Z' }, '2027-01-03T10:00:00Z', 'Asia/Shanghai');
+  state.points.push({ id: 'orphan-r', itemId: '', name: '孤儿记录', points: 2, reason: '', categoryId: 'gone-id', at: '2027-01-02T10:00:00Z' });
+  const range = M.categoryAnalysisRange(state, '2026-12-25', '2027-01-03', 'Asia/Shanghai');
+  assert.equal(range.from, '2026-12-25');
+  assert.equal(range.to, '2027-01-03');
+  assert.equal(range.days, 10);
+  assert.equal(range.previousFrom, '2026-12-15');
+  assert.equal(range.previousTo, '2026-12-24');
+  const rows = new Map(range.rows.map(row => [row.categoryId, row]));
+  assert.deepEqual(rows.get('study'), { categoryId: 'study', name: '学习', points: 6, count: 1, previousPoints: 4, previousCount: 1 });
+  assert.deepEqual(rows.get('exercise'), { categoryId: 'exercise', name: '运动', points: 3, count: 1, previousPoints: 0, previousCount: 0 });
+  assert.deepEqual(rows.get(''), { categoryId: '', name: '未分类', points: 2, count: 1, previousPoints: 0, previousCount: 0 });
+
+  const singleDay = M.categoryAnalysisRange(state, '2027-01-03', '2027-01-03', 'Asia/Shanghai');
+  assert.equal(singleDay.days, 1);
+  assert.equal(singleDay.previousFrom, '2027-01-02');
+  assert.equal(singleDay.previousTo, '2027-01-02');
+  assert.equal(singleDay.rows.find(r => r.categoryId === 'exercise').points, 3);
+  assert.equal(singleDay.rows.find(r => r.categoryId === '').previousPoints, 2);
+
+  for (const [f, t, err] of [['bad', '2026-12-01', /YYYY-MM-DD/], ['2026-12-01', 'bad', /YYYY-MM-DD/], ['2026-12-05', '2026-12-01', /晚于/]]) {
+    assert.throws(() => M.categoryAnalysisRange(state, f, t, 'Asia/Shanghai'), err);
+  }
+});
+
+test('pointCategory.delete removes category cleanly, migrates points/items/requests, preserves totals/photos, and validates inputs', () => {
+  let state = empty();
+  state = M.apply(state, { id: 'p-study', type: 'points.add', name: '看书', points: 5, categoryId: 'study', at: '2026-12-01T08:00:00Z', photoIds: ['11111111-1111-4111-8111-111111111111'], saveAsTemplate: true }, now, 'Asia/Shanghai');
+  state = M.apply(state, { id: 'p-chores', type: 'points.add', name: '收玩具', points: 3, categoryId: 'chores', at: '2026-12-01T09:00:00Z' }, now, 'Asia/Shanghai');
+  state = M.apply(state, { id: 'req-study', type: 'points.request', name: '背古诗', points: 4, categoryId: 'study' }, now, 'Asia/Shanghai');
+  // Seed a historical pointRequest still carrying categoryId directly.
+  state.pointRequests.push({ id: 'preq-hist', name: '练习钢琴', points: 4, reason: '', itemId: '', categoryId: 'study', status: 'pending', createdAt: now, updatedAt: now, photoIds: [], reviewNote: '', pointId: '' });
+
+  // 1. Delete unused category ('exercise').
+  const beforeUnusedTotals = M.totals(state);
+  const afterUnused = apply(state, 'pointCategory.delete', { categoryId: 'exercise' });
+  assert.ok(!M.pointCategories(afterUnused).some(row => row.id === 'exercise'));
+  assert.deepEqual(M.totals(afterUnused), beforeUnusedTotals);
+
+  // 2. Delete 'study' defaulting to '' (未分类) — points, balance, timestamp, photos intact; template & request migrated.
+  const delAction = { id: 'del-study-uncat', type: 'pointCategory.delete', categoryId: 'study' };
+  const afterUncat = M.apply(afterUnused, delAction, now, 'Asia/Shanghai');
+  assert.ok(!M.pointCategories(afterUncat).some(row => row.id === 'study'));
+  assert.deepEqual(M.totals(afterUncat), beforeUnusedTotals);
+  const movedPoint = afterUncat.points.find(p => p.id === 'points-p-study');
+  assert.equal(movedPoint.categoryId, '');
+  assert.equal(movedPoint.points, 5);
+  assert.equal(movedPoint.at, '2026-12-01T08:00:00.000Z');
+  assert.deepEqual(movedPoint.photoIds, ['11111111-1111-4111-8111-111111111111']);
+  assert.equal(afterUncat.pointItems[0].categoryId, '');
+  assert.equal(afterUncat.pointRequests.find(r => r.id === 'preq-hist').categoryId, '');
+  assert.equal(afterUncat.points.find(p => p.id === 'points-p-chores').categoryId, 'chores');
+
+  // Idempotent replay with same action.id leaves state identical and does not throw.
+  const replayed = M.apply(afterUncat, delAction, now, 'Asia/Shanghai');
+  assert.deepEqual(replayed, afterUncat);
+
+  // 3. Delete 'chores' migrating to 'habits'.
+  const afterMove = apply(afterUncat, 'pointCategory.delete', { categoryId: 'chores', moveTo: 'habits' });
+  assert.ok(!M.pointCategories(afterMove).some(row => row.id === 'chores'));
+  assert.equal(afterMove.points.find(p => p.id === 'points-p-chores').categoryId, 'habits');
+  assert.deepEqual(M.totals(afterMove), beforeUnusedTotals);
+
+  // 4. Reject invalid delete inputs and archived targets.
+  const withArchived = save(afterMove, { id: 'habits', archived: true });
+  assert.throws(() => apply(withArchived, 'pointCategory.delete', { categoryId: '' }), /标识无效/);
+  assert.throws(() => apply(withArchived, 'pointCategory.delete', { categoryId: 'missing' }), /分类不存在/);
+  assert.throws(() => apply(withArchived, 'pointCategory.delete', { categoryId: 'habits', moveTo: 'habits' }), /相同/);
+  assert.throws(() => apply(withArchived, 'pointCategory.delete', { categoryId: 'habits', moveTo: 'nope' }), /目标分类/);
+  const plusNew = save(withArchived, { name: '审美' });
+  const aestheticId = plusNew.pointCategories.find(c => c.name === '审美').id;
+  assert.throws(() => apply(plusNew, 'pointCategory.delete', { categoryId: aestheticId, moveTo: 'habits' }), /目标分类/);
 });
