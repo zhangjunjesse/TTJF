@@ -35,7 +35,7 @@
     var compact = window.innerWidth < 700 || window.innerHeight < 520;
     return savedHomeMode() || (compact ? 'points' : 'companion');
   }
-  function freshUI() { return { view: 'points', childTab: 'home', reminderDate: '', reminderMode: 'near', reminderCalendarOpen: false, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
+  function freshUI() { return { view: 'points', childTab: 'home', reminderDate: '', reminderMode: 'near', reminderCalendarOpen: true, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
   var ui = freshUI();
   function currentRole() { return saas && SaaS && SaaS.deviceRole ? SaaS.deviceRole() : 'parent'; }
   function isChildRole() { return saas && currentRole() === 'child'; }
@@ -2055,27 +2055,66 @@
     ui.form = null; ui.stack = []; selectReminderDate(date); render(true);
     return true;
   }
+  function calendarMonthIndex(tasks, month) {
+    var byDate = Object.create(null);
+    tasks.forEach(function (task) {
+      if (task.deleted || task.date.slice(0, 7) !== month) return;
+      if (!byDate[task.date]) byDate[task.date] = [];
+      byDate[task.date].push({
+        id: task.id,
+        title: task.title,
+        type: task.type === 'event' ? 'event' : 'task',
+        time: task.time || '',
+        done: !!task.done
+      });
+    });
+    function rank(item) {
+      if (item.done) return 3;
+      if (!item.time) return item.type === 'event' ? 0 : 1;
+      return 2;
+    }
+    Object.keys(byDate).forEach(function (key) {
+      byDate[key].sort(function (a, b) {
+        return rank(a) - rank(b) || a.time.localeCompare(b.time) || a.title.localeCompare(b.title);
+      });
+    });
+    return byDate;
+  }
   function reminderCalendar(date) {
     var month = date.slice(0, 7), first = month + '-01', current = today();
     // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
     var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
-    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], counts = Object.create(null);
-    state.tasks.forEach(function (task) { if (!task.deleted && task.date.slice(0, 7) === month) counts[task.date] = (counts[task.date] || 0) + 1; });
+    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], byDate = calendarMonthIndex(state.tasks, month);
     for (var i = 1; i <= last.getUTCDate(); i++) {
-      var key = month + '-' + pad(i), label = key + (key === current ? ' 今天' : '') + (counts[key] ? '，' + counts[key] + ' 项安排' : '');
+      var key = month + '-' + pad(i), items = byDate[key] || [];
+      var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
+      var label = key + (key === current ? ' 今天' : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
-      days.push(button('calendar-date', String(i), 'calendar-day' + (counts[key] ? ' has-tasks' : ''), key, label).replace('<button ', '<button ' + attrs));
+      var weekdayIdx = (offset + i - 1) % 7;
+      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx >= 5 ? ' is-weekend' : '');
+      var pills = '';
+      if (items.length) {
+        var shown = items.length > 3 ? items.slice(0, 2) : items;
+        pills = '<span class="calendar-day-events" aria-hidden="true">' + shown.map(function (item) {
+          var tone = item.done ? 'is-done' : item.type === 'event' ? 'is-event' : 'is-task';
+          return '<span class="calendar-day-pill ' + tone + '">' + esc(item.title) + '</span>';
+        }).join('') + (items.length > 3 ? '<span class="calendar-day-more">+' + (items.length - 2) + '</span>' : '') + '</span>';
+      }
+      var cellBody = '<span class="calendar-day-num">' + i + '</span>' + pills;
+      days.push(button('calendar-date', cellBody, cellCls, key, label).replace('<button ', '<button ' + attrs));
     }
     function monthButton(step, label) {
       adjacent.setTime(firstDay.getTime()); adjacent.setUTCMonth(adjacent.getUTCMonth() + step);
       if (adjacent.getUTCFullYear() < 1 || adjacent.getUTCFullYear() > 9999) return '<span></span>';
       return button('calendar-date', step < 0 ? '‹' : '›', 'calendar-month-button', adjacent.toISOString().slice(0, 10), label);
     }
-    return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' + monthButton(-1, '上个月') +
-      '<h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + monthButton(1, '下个月') +
+    var todayShortcut = date !== current ? button('calendar-date', '回今天', 'text-button calendar-today-btn', current, '回到今天') : '';
+    return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' +
+      '<div class="calendar-month-title"><h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + todayShortcut + '</div>' +
+      '<div class="calendar-month-nav">' + monthButton(-1, '上个月') + monthButton(1, '下个月') + '</div>' +
       '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
-      '一二三四五六日'.split('').map(function (weekday) { return '<span>' + weekday + '</span>'; }).join('') +
+      '一二三四五六日'.split('').map(function (weekday, idx) { return '<span' + (idx >= 5 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
       '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
   }
   function reminderPage() {
