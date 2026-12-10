@@ -59,7 +59,11 @@ function ledgerReceipt(action, state, before, committing) {
 function configurationReceipt(action, state, before) {
   if (action.type === 'pointCategory.save') {
     const category = recordOf(M.pointCategories(state), 'category-' + action.id);
-    return { payload: { category: pick(category, ['id', 'name', 'archived']) }, title: '已创建积分分类', summary: category.name };
+    return {
+      payload: { category: pick(category, category.note ? ['id', 'name', 'archived', 'note'] : ['id', 'name', 'archived']) },
+      title: '已创建积分分类',
+      summary: category.note ? category.name + ' · ' + brief(category.note) : category.name
+    };
   }
   if (action.type === 'points.categorizeBatch') {
     const preview = M.previewBatchCategorize(before, action, 'Asia/Shanghai');

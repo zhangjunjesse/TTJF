@@ -43,12 +43,15 @@
     }
     return {};
   }
-  function pointCategoryCreationDraft(choice, state) {
+  function pointCategoryCreationDraft(choice, state, rawNote) {
     if (choice.question) { return clarify(choice.question); }
     if (choice.suggestedCategoryName) { return clarify('家里还没有「' + choice.suggestedCategoryName + '」。要新建这个积分分类吗？'); }
     if (choice.newCategoryName) {
-      return {kind:'action',action:{type:'pointCategory.save',payload:{category:{name:choice.newCategoryName}}},
-        title:'新建积分分类',summary:'新建「' + choice.newCategoryName + '」，确认后可供家庭加分使用。'};
+      var note = typeof rawNote === 'string' ? trim(rawNote) : '';
+      if (note.length > 200) { return clarify('分类备注最多 200 个字，请精简后再试。'); }
+      var categoryPayload = note ? { name: choice.newCategoryName, note: note } : { name: choice.newCategoryName };
+      return {kind:'action',action:{type:'pointCategory.save',payload:{category:categoryPayload}},
+        title:'新建积分分类',summary:'新建「' + choice.newCategoryName + '」' + (note ? '（备注：' + note + '）' : '') + '，确认后可供家庭加分使用。'};
     }
     var row = find(M.pointCategories(state), choice.categoryId);
     return row ? answer('「' + row.name + '」已在家庭分类中，加分时可以直接选用。') : clarify('请说要创建的积分分类名称。');
@@ -146,7 +149,7 @@
       if (payload.reason === undefined || payload.reason === null) { payload.reason = ''; }
       if (typeof payload.reason === 'string') { payload.reason = trim(payload.reason); }
     } else if (type === 'pointCategory.save' && plain(p.category)) {
-      return pointCategoryCreationDraft(namedPointCategory(state,p.category.name,true), state);
+      return pointCategoryCreationDraft(namedPointCategory(state,p.category.name,true), state, p.category.note);
     } else if (type === 'pointItem.save' && plain(p.item)) {
       payload = {item:copyFields(p.item, ['id','name','points','reason','enabled','categoryId'])};
       if (options && options.targetId) {

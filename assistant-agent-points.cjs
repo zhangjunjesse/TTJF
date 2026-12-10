@@ -46,7 +46,7 @@ function createPoints({state,now,options={}}) {
   const activeCategories=()=>M.pointCategories(state).filter(row=>!row.archived);
   function categories() {
     const {rows,nextOffset}=page(activeCategories());
-    return {pointCategories:rows.map(row=>T.copy(row,['id','name'])),
+    return {pointCategories:rows.map(row=>T.copy(row,row.note?['id','name','note']:['id','name'])),
       ...(nextOffset?{nextCategoryOffset:nextOffset}:{})};
   }
   function context() {

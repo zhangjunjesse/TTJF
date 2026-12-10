@@ -37,7 +37,8 @@ test('config: system prompts and 29 public tool contracts are readable and serve
   assert.equal(T.validateCall('read_ledger',{days:0}),false);
   assert.equal(T.validateCall('read_tasks',{date:'2026-11-22',includeDone:'true'}),false);
   assert.equal(T.validateCall('draft_point_category',{name:'饮食习惯'}),true);
-  for (const args of [{name:'钓鱼',id:'foreign'},{name:'旧分类',archived:false},{name:''}]) {
+  assert.equal(T.validateCall('draft_point_category',{name:'音乐练习',note:'鼓励每天练琴'}),true);
+  for (const args of [{name:'钓鱼',id:'foreign'},{name:'旧分类',archived:false},{name:''},{name:'音乐练习',note:123},{name:'音乐练习',note:'x'.repeat(201)}]) {
     assert.equal(T.validateCall('draft_point_category',args),false);
   }
   assert.equal(T.validateCall('draft_award',{name:'吃饭很快',points:5,categoryId:'',newCategoryName:'饮食习惯'}),false);

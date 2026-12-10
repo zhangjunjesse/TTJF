@@ -214,6 +214,12 @@ test('a standalone category can be created, selected next time, reused by name a
     assert.equal(archived.kind,'clarify'); assert.match(archived.question,/已归档/);
   }
   assert.ok(state.pointCategories.find(row=>row.id===id).archived);
+  const notedCategory=modelTool('draft_point_category',{name:'音乐练习',note:'  记录每天练琴和乐理打卡  '});
+  const notedDraft=await notedCategory.chat('创建音乐练习分类，备注记录每天练琴和乐理打卡',state,now);
+  assert.deepEqual(notedDraft.action,{type:'pointCategory.save',payload:{category:{name:'音乐练习',note:'记录每天练琴和乐理打卡'}}});
+  assert.match(notedDraft.summary,/记录每天练琴和乐理打卡/);
+  const savedNoted=M.apply(state,{id:'music-noted',type:notedDraft.action.type,...notedDraft.action.payload},now);
+  assert.equal(savedNoted.pointCategories.at(-1).note,'记录每天练琴和乐理打卡');
 });
 
 test('excluding a category asks for a choice before preparing any award',async()=>{

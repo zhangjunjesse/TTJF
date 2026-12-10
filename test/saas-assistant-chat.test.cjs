@@ -162,7 +162,8 @@ test('family chat recommends an existing category and creates a requested catego
     tool('draft_award',{name:'吃饭很快',points:5,categoryId:'habits'}),
     clarify('要创建餐桌礼仪分类吗？'),
     tool('draft_award',{name:'收好餐具',points:5,newCategoryName:'餐桌礼仪'}),
-    tool('draft_point_category',{name:'亲子时光'}));
+    tool('draft_point_category',{name:'亲子时光'}),
+    tool('draft_point_category',{name:'天文探索',note:'鼓励户外观察星空和天文科普阅读'}));
   const f = await H.fixture(t, { assistantService });
   const owner = await H.family(f, await H.register(f, 'meal-habits@example.test'));
   await H.setup(f, owner, 'math');
@@ -203,6 +204,14 @@ test('family chat recommends an existing category and creates a requested catego
   const third = await confirm(separate);
   assert.ok(third.pointCategories.some(row => row.name === '亲子时光'));
   assert.deepEqual(third.points, second.points);
+  const noted = await draft('创建积分分类『天文探索』，备注鼓励户外观察星空和天文科普阅读');
+  assert.equal(noted.result.action.payload.category.note, '鼓励户外观察星空和天文科普阅读');
+  const fourth = await confirm(noted);
+  const astronomy = fourth.pointCategories.find(row => row.name === '天文探索');
+  assert.equal(astronomy.note, '鼓励户外观察星空和天文科普阅读');
+  const chatHistory = (await read(f, owner)).body.messages.at(-1).result;
+  assert.equal(chatHistory.action.payload.category.note, '鼓励户外观察星空和天文科普阅读');
+  assert.match(chatHistory.summary, /鼓励户外观察星空和天文科普阅读/);
 });
 
 test('template use, declined awards and template maintenance have distinct persisted effects', async t => {
