@@ -361,6 +361,7 @@
     if ((f.kind === 'reward' && d.id) || f.kind === 'request') { target = find(state.rewards, d.id || d.rewardId); if (!target || (f.kind === 'request' && !target.enabled)) return { kind: 'rewards', data: {}, openedRevision: revision }; }
     if (f.kind === 'pointCategory' && d.id) { target = find(M.pointCategories(state), d.id); if (!target) return { kind: 'pointCategories', data: {}, openedRevision: revision }; }
     if (f.kind === 'deleteCategory') { target = find(M.pointCategories(state), d.id); if (!target || isChildRole()) return null; }
+    if (f.kind === 'batchCategorize' && isChildRole()) return null;
     if (f.kind === 'deleteRecord') { target = detailRecord(d); if (!target || isChildRole() || (d.recordKind !== 'points' && d.recordKind !== 'redemption')) return null; }
     if (f.kind === 'approve') { target = find(state.requests, d.requestId); if (!target || target.status !== 'pending') return { kind: 'homeInbox', data: {}, openedRevision: revision }; }
     if (f.kind === 'reviewPointRequest' || f.kind === 'pointRequestDetail') { target = find(state.pointRequests, d.requestId); if (!target || (f.kind === 'reviewPointRequest' && target.status !== 'pending')) return f.kind === 'reviewPointRequest' ? { kind: 'homeInbox', data: {}, openedRevision: revision } : null; }
@@ -613,7 +614,7 @@
     });
     credential = ''; delete body.credential;
   }
-  function isCategoryAction(type) { return type === 'pointCategory.save' || type === 'pointCategory.delete' || type === 'points.categorize'; }
+  function isCategoryAction(type) { return type === 'pointCategory.save' || type === 'pointCategory.delete' || type === 'points.categorize' || type === 'points.categorizeBatch'; }
   function canSkipParent(action) {
     if (saas) return true;
     return false;
@@ -1009,7 +1010,7 @@
             }
           });
         }
-        if (tx.action.type === 'pointCategory.save') {
+        if (tx.action.type === 'pointCategory.save' || tx.action.type === 'points.categorizeBatch') {
           [ui.form].concat(ui.stack).forEach(function (entry) {
             if (entry && ['pointCategories', 'homeWeek', 'records', 'point-list'].indexOf(entry.kind) >= 0) entry.openedRevision = revision;
           });
@@ -1037,6 +1038,7 @@
       if (savedTask) { discardOpenAwardPhotos(); ui.form = null; ui.stack = []; selectReminderDate(savedTask.date); }
     }
     var message = tx.message || '已保存';
+    if (tx.action.type === 'points.categorizeBatch' && !tx.message) { message = '已批量整理分类'; }
     if (tx.action.type === 'points.request') { discardAwardPhotos(tx.form, tx.action.photoIds || []); discardOpenAwardPhotos(); stopRecognition(); ui.form = null; ui.stack = []; ui.view = 'points'; message = '加分申请已提交，等待家长审批'; }
     if (tx.action.type === 'points.requestCancel') { message = '已撤销加分申请'; }
     if (tx.action.type === 'points.approve') { var approvedPoint = find(state.points, 'points-' + tx.action.id); message = approvedPoint ? '已通过：' + approvedPoint.name + ' +' + approvedPoint.points + ' 分' : '已通过加分申请'; }
@@ -1588,7 +1590,17 @@
       });
       if (kept.length) return Object.assign({}, result, {formPreview:'填入表单时会保留你手填的' + kept.join('、') + '。'});
     }
-    if (!state || !p || action.type !== 'points.add') return result;
+    if (!state || !p) return result;
+    if (action.type === 'points.categorizeBatch') {
+      try {
+        var batchPreview = M.previewBatchCategorize(state, p, calendarZone());
+        if (!batchPreview.totalMatched) return Object.assign({}, result, { summary: '没有符合条件的待整理记录，请查看或回到助手重新核对。' });
+      } catch (e) {
+        return Object.assign({}, result, { summary: '部分记录或分类已变化，请查看后核对。' });
+      }
+      return result;
+    }
+    if (action.type !== 'points.add') return result;
     var rule = p.categoryId === undefined && p.newCategoryName === undefined && !result.suggestedCategoryName && p.itemId ? find(state.pointItems, p.itemId) : null;
     var effectiveCategoryId = p.categoryId !== undefined ? p.categoryId : (rule && rule.categoryId);
     if (effectiveCategoryId) {
@@ -1604,6 +1616,15 @@
     if (ui.form || !result.action) return null;
     var a = result.action, p = a.payload || {};
     if (a.type === 'pointCategory.save' && p.category && !p.category.id) return { confirm: '确认新建「' + p.category.name + '」' };
+    if (a.type === 'points.categorizeBatch') {
+      try {
+        var batchPreview = M.previewBatchCategorize(state, p, calendarZone());
+        if (!batchPreview.totalMatched) return null;
+        return { confirm: '确认归类 ' + batchPreview.totalMatched + ' 笔', applyLabel: '查看与调整' };
+      } catch (e) {
+        return null;
+      }
+    }
     if (a.type !== 'points.add') return null;
     var name = (p.newCategoryName !== undefined ? p.newCategoryName : (result.suggestedCategoryName || '')).trim();
     if (p.newCategoryName !== undefined && !name) return { category: true };
@@ -1663,7 +1684,7 @@
     if (!binding || draft.sourceRevision !== revision || draft.familyDay !== today()) {
       toast('家庭记录已变化，请在助手中重新核对'); sync(); return false;
     }
-    if (binding.type === 'points.add') result = presentAssistantDraft(result);
+    if (binding.type === 'points.add' || binding.type === 'points.categorizeBatch') result = presentAssistantDraft(result);
     var editor = assistantEditor(result);
     if (!editor) { toast('无法办理这项操作，请在助手中重新选择'); return false; }
     var mode = meta.mode, controls = mode && assistantCardControls(result);
@@ -1672,7 +1693,7 @@
     var sameTarget = ui.form && ['id','itemId','rewardId','requestId','taskId'].every(function (field) {
       return (ui.form.data[field] || '') === (editor.data[field] || '');
     });
-    var reuseEditor = sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview';
+    var reuseEditor = sameTarget && ui.form.kind === editor.kind && editor.kind !== 'assistantReview' && editor.kind !== 'batchCategorize';
     if (reuseEditor) {
       if (staleTaskEditor()) { toast(reopenTask); return false; }
       if (!ui.form.originalTask) applyAssistantFields(ui.form, editor.patch, editor.kind === 'task' ? newTaskPatchKeys(ui.form, result, editor.patch) : null);
@@ -1708,7 +1729,12 @@
     if (mode) {
       try {
         var action = makeAction(ui.form, ui.form.data);
-        beginAction(action, action.type === 'points.add' ? '已加 ' + action.points + ' 分。' : '分类已保存', mode === 'confirm' ? 'confirmed' : null);
+        var confirmMessage = action.type === 'points.add'
+          ? '已加 ' + action.points + ' 分。'
+          : action.type === 'points.categorizeBatch'
+            ? '已批量整理 ' + M.previewBatchCategorize(state, action, calendarZone()).totalMatched + ' 笔分类'
+            : '分类已保存';
+        beginAction(action, confirmMessage, mode === 'confirm' ? 'confirmed' : null);
       } catch (e) { showError(errorText(e)); }
     } else if (binding.type === 'reward.redeem') beginAction(clone(ui.form.data.command), '已兑换');
     return true;
@@ -1729,6 +1755,16 @@
     else if (a.type === 'reward.save') { kind = 'reward'; patch = p.reward; previous = patch && find(state.rewards, patch.id); }
     else if (a.type === 'pointItem.save') { kind = 'pointItem'; patch = p.item; previous = patch && find(state.pointItems, patch.id); }
     else if (a.type === 'pointCategory.save' && p.category && !p.category.id) { kind = 'pointCategory'; patch = { name:p.category.name }; }
+    else if (a.type === 'points.categorizeBatch') {
+      kind = 'batchCategorize';
+      patch = {
+        onlyUncategorized: p.onlyUncategorized !== false,
+        from: p.from || '',
+        to: p.to || '',
+        assignments: clone(Array.isArray(p.assignments) ? p.assignments : [])
+      };
+      previous = {};
+    }
     else if (a.type === 'redemption.request') { kind = 'request'; patch = {rewardId:p.rewardId, quantity:p.quantity || 1}; }
     else if (a.type === 'redemption.approve') { kind = 'approve'; patch = {requestId:p.requestId, note:p.note || ''}; }
     else if (['task.toggle','task.ack','task.snooze'].indexOf(a.type) >= 0) { kind = 'taskAction'; patch = {type:a.type, taskId:p.taskId, minutes:p.minutes, title:result.title || '处理提醒'}; }
@@ -2515,6 +2551,182 @@
     var safe = '<p class="category-delete-safe">' + icon('check') + '<span>只改归类。积分、余额、记录时间和照片都不变。</span></p>';
     return summary + choices + safe;
   }
+  function hasOwn(obj, key) { return !!obj && Object.prototype.hasOwnProperty.call(obj, key); }
+  function batchCategorizeBuild(data, v) {
+    var payload = { type: 'points.categorizeBatch', assignments: [] };
+    payload.onlyUncategorized = data.onlyUncategorized !== false;
+    if (data.from) payload.from = data.from;
+    if (data.to) payload.to = data.to;
+    var list = Array.isArray(data.assignments) ? data.assignments : [];
+    list.forEach(function (item, index) {
+      var chosen = v && hasOwn(v, 'assign-' + index) ? v['assign-' + index] : item.categoryId;
+      if (chosen === '__skip__') return;
+      if (chosen === '__invalid__') throw new Error('请选择有效的目标分类');
+      var entry = { categoryId: chosen };
+      if (hasOwn(item, 'name')) entry.name = item.name;
+      else if (hasOwn(item, 'pointIds')) entry.pointIds = item.pointIds.slice();
+      else if (item.all === true) entry.all = true;
+      payload.assignments.push(entry);
+    });
+    return payload;
+  }
+  function batchCategorizeState(f, v) {
+    var data = f.data || {};
+    var activeCats = M.pointCategories(state).filter(function (row) { return !row.archived; });
+    var activeIds = {};
+    activeCats.forEach(function (row) { activeIds[row.id] = true; });
+    var onlyUncat = data.onlyUncategorized !== false;
+    var list = Array.isArray(data.assignments) ? data.assignments : [];
+    var rows = [], activeAssignments = [], activeMap = [];
+    var fallbackCatId = activeCats.length ? activeCats[0].id : '';
+    var skippedGroups = 0, invalidRows = 0;
+
+    list.forEach(function (item, index) {
+      var chosen = v && hasOwn(v, 'assign-' + index) ? v['assign-' + index] : item.categoryId;
+      var skipped = chosen === '__skip__';
+      var validChoice = skipped || (chosen === '' ? !onlyUncat : !!activeIds[chosen]);
+      if (skipped) skippedGroups += 1;
+      if (!validChoice) invalidRows += 1;
+
+      var previewCatId = validChoice && !skipped
+        ? chosen
+        : (item.categoryId && activeIds[item.categoryId] ? item.categoryId : (onlyUncat ? fallbackCatId : ''));
+      var entry = { categoryId: previewCatId };
+      if (hasOwn(item, 'name')) entry.name = item.name;
+      else if (hasOwn(item, 'pointIds')) entry.pointIds = item.pointIds.slice();
+      else if (item.all === true) entry.all = true;
+
+      var singleCount = 0, singlePoints = 0;
+      if (entry.categoryId !== '' || !onlyUncat) {
+        try {
+          var singlePreview = M.previewBatchCategorize(state, {
+            onlyUncategorized: onlyUncat,
+            from: data.from || undefined,
+            to: data.to || undefined,
+            assignments: [entry]
+          }, calendarZone());
+          singleCount = singlePreview.totalMatched;
+          singlePoints = singlePreview.changes.reduce(function (sum, c) { return sum + c.points; }, 0);
+        } catch (e) {}
+      }
+
+      if (!skipped && validChoice) {
+        activeMap.push(index);
+        activeAssignments.push(entry);
+      }
+      rows.push({
+        index: index,
+        item: item,
+        chosen: validChoice ? chosen : '__invalid__',
+        skipped: skipped,
+        invalid: !validChoice,
+        count: singleCount,
+        points: singlePoints
+      });
+    });
+
+    var totalMatched = 0, totalPoints = 0, error = '';
+    if (activeAssignments.length && invalidRows === 0) {
+      try {
+        var preview = M.previewBatchCategorize(state, {
+          onlyUncategorized: onlyUncat,
+          from: data.from || undefined,
+          to: data.to || undefined,
+          assignments: activeAssignments
+        }, calendarZone());
+        totalMatched = preview.totalMatched;
+        totalPoints = preview.changes.reduce(function (sum, c) { return sum + c.points; }, 0);
+        preview.byAssignment.forEach(function (row, idx) {
+          var target = rows[activeMap[idx]];
+          if (target) { target.count = row.count; target.points = row.points; }
+        });
+      } catch (e) {
+        error = errorText(e);
+      }
+    }
+    return {
+      activeCats: activeCats,
+      onlyUncat: onlyUncat,
+      rows: rows,
+      skippedGroups: skippedGroups,
+      invalidRows: invalidRows,
+      totalMatched: totalMatched,
+      totalPoints: totalPoints,
+      error: error
+    };
+  }
+  function batchCategorizeRowLabel(item, totalRows) {
+    if (hasOwn(item, 'name')) return item.name;
+    if (hasOwn(item, 'pointIds')) {
+      var names = [];
+      item.pointIds.forEach(function (pid) {
+        var rec = find(state.points, pid);
+        if (rec && names.indexOf(rec.name) < 0) names.push(rec.name);
+      });
+      if (names.length) return names.slice(0, 2).join('、') + (names.length > 2 ? ' 等 ' + item.pointIds.length + ' 笔' : '（指定 ' + item.pointIds.length + ' 笔）');
+      return '指定 ' + item.pointIds.length + ' 笔记录';
+    }
+    return totalRows > 1 ? '其余待整理记录' : '全部待整理记录';
+  }
+  function batchCategorizeRowMeta(row) {
+    var base = row.count > 0 ? row.count + ' 笔 · +' + row.points + ' 分' : '暂无符合条件的记录';
+    return row.skipped ? base + ' · 本次暂不归类' : row.invalid ? base + ' · 原分类已停用' : base;
+  }
+  function batchCategorizeScopeLabel(data, info) {
+    var parts = [];
+    if (data.from && data.to) parts.push(data.from + ' 至 ' + data.to);
+    else if (data.from) parts.push(data.from + ' 起');
+    else if (data.to) parts.push('截至 ' + data.to);
+    parts.push(info.onlyUncat ? '仅包含未分类记录' : '包含已分类记录');
+    if (info.skippedGroups > 0) parts.push('已跳过 ' + info.skippedGroups + ' 组');
+    return parts.join(' · ');
+  }
+  function batchCategorizeSummaryHTML(data, info) {
+    var headline = info.error ? info.error : info.totalMatched > 0 ? '待归类 ' + info.totalMatched + ' 笔 · 共 ' + info.totalPoints + ' 分' : '当前没有待归类的记录';
+    return '<strong>' + esc(headline) + '</strong><small>' + esc(batchCategorizeScopeLabel(data, info)) + '</small>';
+  }
+  function batchCategorizeBody(f, info) {
+    var data = f.data || {};
+    var totalRows = info.rows.length;
+    var safe = '<p class="category-delete-safe">' + icon('check') + '<span>只更新记录所属分类，不改变已得分数和兑换积分</span></p>';
+    var rowsHtml = info.rows.map(function (row) {
+      var label = batchCategorizeRowLabel(row.item, totalRows);
+      var options = '';
+      if (row.invalid) options += '<option value="__invalid__" selected disabled>请选择分类</option>';
+      options += info.activeCats.map(function (cat) {
+        return '<option value="' + esc(cat.id) + '"' + (row.chosen === cat.id ? ' selected' : '') + '>' + esc(cat.name) + '</option>';
+      }).join('');
+      if (!info.onlyUncat) options += '<option value=""' + (row.chosen === '' ? ' selected' : '') + '>未分类</option>';
+      options += '<option value="__skip__"' + (row.chosen === '__skip__' ? ' selected' : '') + '>暂不归类</option>';
+      return '<div class="batch-cat-row' + (row.skipped ? ' is-skipped' : '') + '" data-assign-index="' + row.index + '">' +
+        '<div class="batch-cat-copy"><strong>' + esc(label) + '</strong><small id="batch-cat-row-meta-' + row.index + '">' + esc(batchCategorizeRowMeta(row)) + '</small></div>' +
+        '<select class="batch-cat-select" name="assign-' + row.index + '" data-assign-index="' + row.index + '" aria-label="为' + esc(label) + '选择分类">' + options + '</select>' +
+        '</div>';
+    }).join('');
+    return '<section id="batch-cat-summary" class="batch-cat-summary" aria-live="polite">' + batchCategorizeSummaryHTML(data, info) + '</section>' +
+      safe +
+      (rowsHtml ? '<div class="batch-cat-list">' + rowsHtml + '</div>' : empty('没有可整理的分配规则'));
+  }
+  function refreshBatchCategorize() {
+    if (!ui.form || ui.form.kind !== 'batchCategorize') return;
+    var info = batchCategorizeState(ui.form, fields());
+    var summaryEl = document.getElementById('batch-cat-summary');
+    if (summaryEl) summaryEl.innerHTML = batchCategorizeSummaryHTML(ui.form.data, info);
+    info.rows.forEach(function (row) {
+      var rowEl = document.querySelector('.batch-cat-row[data-assign-index="' + row.index + '"]');
+      if (rowEl) rowEl.classList.toggle('is-skipped', row.skipped);
+      var metaEl = document.getElementById('batch-cat-row-meta-' + row.index);
+      if (metaEl) metaEl.textContent = batchCategorizeRowMeta(row);
+    });
+    var saveBtn = document.querySelector('.sheet-save');
+    if (saveBtn) {
+      var label = '确认归类 ' + info.totalMatched + ' 笔';
+      saveBtn.textContent = pending ? '保存中' : label;
+      saveBtn.setAttribute('data-label', label);
+      saveBtn.setAttribute('aria-label', label);
+      saveBtn.disabled = pending || !!info.error || info.invalidRows > 0 || info.totalMatched === 0;
+    }
+  }
   function assistantLabel() {
     return meta.assistant.label || 'AI 暂不可用';
   }
@@ -2764,6 +2976,18 @@
         }
       }
     }
+    else if (f.kind === 'batchCategorize') {
+      title = '核对批量整理分类';
+      if (isChildRole()) {
+        body = empty('此操作仅家长可用');
+      } else {
+        var batchInfo = batchCategorizeState(f, d);
+        body = batchCategorizeBody(f, batchInfo);
+        footer = button('form-close', '返回', 'btn outline');
+        submit = '确认归类 ' + batchInfo.totalMatched + ' 笔';
+        submitBlocked = !!batchInfo.error || batchInfo.invalidRows > 0 || batchInfo.totalMatched === 0;
+      }
+    }
     else if (f.kind === 'preferences') { title = saas && isChildRole() ? '设置' : '管理与设置'; body = preferencesBody(); }
     else if (f.kind === 'rewards') { title = '礼品兑换'; body = rewardsBody(); actions = isChildRole() ? '' : button('reward-list', '管理礼品', 'text-button', '', '管理礼品') + button('reward-new', icon('plus'), 'icon-button nav-add', '', '新增礼品'); }
     else if (f.kind === 'petGrowth') { title = '成长足迹'; body = growthBody(); }
@@ -2933,7 +3157,7 @@
       title = '指令'; sub = assistantLabel(); submit = ui.assistantBusy ? '整理中' : '发送';
       body = '<div class="voice-box">' + button('listen', icon('mic') + (recognition ? '停止听写' : '听写'), 'btn voice-start') + '<p id="voice-status">' + (recognition ? '听写中' : '') + '</p></div>' + area('指令内容', 'speech', d.speech || '', 'required maxlength="1000"') + (d.answer ? '<div class="assistant-answer" role="status">' + esc(d.answer) + '</div>' : '');
     }
-    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
+    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'batchCategorize', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
     if (!chat && ['points', 'pointItem', 'point-list'].indexOf(f.kind) >= 0 && !isHomeAwardPicking(f)) actions = button('ai-toggle', icon('spark'), 'icon-button' + (f.aiOpen ? ' active' : ''), '', '指令填写').replace('<button ', '<button aria-expanded="' + !!f.aiOpen + '" ') + actions;
     if (submit) {
       var submitBusy = pending || (f.kind === 'voice' && ui.assistantBusy) || (f.kind === 'profile' && f.avatarBusy) || (['parentConfig', 'parentDevice'].indexOf(f.kind) >= 0 && parentDevice.busy);
@@ -2974,6 +3198,18 @@
     else if (action.type === 'points.categorize') {
       target = find(state.points, action.pointId);
       rows = [['加分记录', target ? target.name : '已更新'], ['原分类', pointCategoryName(target && target.categoryId)], ['改为', pointCategoryName(action.categoryId)]];
+    }
+    else if (action.type === 'points.categorizeBatch') {
+      try {
+        var batchSummary = M.previewBatchCategorize(state, action, calendarZone());
+        rows = [['整理笔数', batchSummary.totalMatched + ' 笔']].concat(
+          batchSummary.byCategory.slice(0, 8).map(function (item) {
+            return [item.categoryName, item.count + ' 笔（+' + item.points + ' 分）'];
+          })
+        );
+      } catch (e) {
+        rows = [['批量整理分类', (action.assignments ? action.assignments.length : 0) + ' 组规则']];
+      }
     }
     else if (action.type === 'pointItem.delete') { target = find(state.pointItems, action.itemId); rows = [['要删除的行为', target ? target.name : '已更新']]; }
     else if (action.type === 'reward.delete') { target = find(state.rewards, action.rewardId); rows = [['要删除的礼品', target ? target.name : '已更新']]; if (target) rows.push(['所需积分', target.points + ' 分']); }
@@ -3255,6 +3491,12 @@
       return { type: 'pointCategory.delete', categoryId: delCatTarget.id, moveTo: v.moveTo || '' };
     }
     if (f.kind === 'awardCategory') return { type: 'points.categorize', pointId: f.data.pointId, categoryId: formPointCategory(f).id };
+    if (f.kind === 'batchCategorize') {
+      if (isChildRole()) throw new Error('此操作仅家长可用');
+      var batchPayload = batchCategorizeBuild(f.data, v);
+      if (!batchPayload.assignments.length) throw new Error('请至少保留一组要归类的记录');
+      return batchPayload;
+    }
     if (f.kind === 'deleteRecord') {
       var delTarget = detailRecord(f.data);
       if (!delTarget || isChildRole()) throw new Error(f.data.recordKind === 'points' ? '加分记录不存在' : '兑换记录不存在');
@@ -3636,6 +3878,7 @@
       if (ui.form.kind === 'homeRange' && (input.name === 'from' || input.name === 'to')) refreshHomeRange();
       if (ui.form.kind === 'points') refreshTemplatePreview();
       if (ui.form.kind === 'petBuy') refreshPetPurchase();
+      if (ui.form.kind === 'batchCategorize') refreshBatchCategorize();
     }
   }
   document.addEventListener('pointerdown', function () { document.documentElement.classList.add('using-pointer'); }, true);
@@ -3728,7 +3971,7 @@
         return;
       }
     }
-    var confirmed = isHomeAwardEditor(ui.form) || (ui.form.assistantDraft && ui.form.kind === 'pointCategory');
+    var confirmed = isHomeAwardEditor(ui.form) || (ui.form.assistantDraft && (ui.form.kind === 'pointCategory' || ui.form.kind === 'batchCategorize'));
     try {
       var action = makeAction(ui.form, fields()), message;
       var delPt = action.type === 'points.delete' ? find(state.points, action.pointId) : null;
@@ -3742,6 +3985,7 @@
         : action.type === 'points.approve' ? '已通过加分申请'
         : action.type === 'redemption.request' ? '申请已提交'
         : action.type === 'redemption.approve' ? '兑换成功 · −' + action.expectedPoints + ' 分'
+        : action.type === 'points.categorizeBatch' ? '已批量整理 ' + M.previewBatchCategorize(state, action, calendarZone()).totalMatched + ' 笔分类'
         : action.type === 'points.delete' ? (action.restorePoints ? '已删除加分记录并扣回 ' + (delPt ? delPt.points : 0) + ' 分' : '已删除加分记录（保留原积分）')
         : action.type === 'redemption.delete' ? (action.restorePoints ? '已删除兑换记录并退回 ' + (delRd ? delRd.points : 0) + ' 分' : '已删除兑换记录（不退还积分）')
         : action.type === 'pointCategory.delete' ? (delCatUsage && delCatUsage.points

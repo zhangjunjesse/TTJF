@@ -336,3 +336,138 @@ test('pointCategory.delete removes category cleanly, migrates points/items/reque
   const aestheticId = plusNew.pointCategories.find(c => c.name === '审美').id;
   assert.throws(() => apply(plusNew, 'pointCategory.delete', { categoryId: aestheticId, moveTo: 'habits' }), /目标分类/);
 });
+
+test('previewBatchCategorize and points.categorizeBatch filter by uncategorized/date/selector, reject overlaps/archived targets, and apply atomically', () => {
+  let state = empty();
+  state = M.apply(state, { id: 'p-read-1', type: 'points.add', name: '自主阅读', points: 5, reason: '绘本' }, '2026-11-30T15:59:59.999Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'p-read-2', type: 'points.add', name: '自主阅读', points: 6, reason: '故事书' }, '2026-11-30T16:00:00Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'p-run-1', type: 'points.add', name: '跳绳', points: 4, photoIds: ['22222222-2222-4222-8222-222222222222'] }, '2026-12-01T09:00:00Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'p-clean-1', type: 'points.add', name: '扫地', points: 3 }, '2026-12-01T10:00:00Z', 'Asia/Shanghai');
+  state = M.apply(state, { id: 'p-done-1', type: 'points.add', name: '自主阅读', points: 8, categoryId: 'habits' }, '2026-12-01T11:00:00Z', 'Asia/Shanghai');
+  const before = structuredClone(state), beforeTotals = M.totals(state);
+
+  assert.equal(M.allowsParentDevice({ type: 'points.categorizeBatch' }, 2), true);
+  assert.equal(M.allowsParentDevice({ type: 'points.categorizeBatch' }, 1), false);
+
+  // Date filter uses Shanghai calendar days; onlyUncategorized defaults to true so p-done-1 stays untouched.
+  const preview = M.previewBatchCategorize(state, {
+    from: '2026-12-01',
+    to: '2026-12-01',
+    assignments: [
+      { name: '自主阅读', categoryId: 'study' },
+      { pointIds: ['points-p-run-1'], categoryId: 'exercise' },
+      { name: '扫地', categoryId: 'study' }
+    ]
+  }, 'Asia/Shanghai');
+  assert.equal(preview.totalMatched, 3);
+  assert.deepEqual(preview.changes.map(c => [c.pointId, c.categoryId]), [
+    ['points-p-read-2', 'study'],
+    ['points-p-run-1', 'exercise'],
+    ['points-p-clean-1', 'study']
+  ]);
+  assert.deepEqual(preview.byAssignment.map(row => [row.index, row.count, row.points]), [
+    [0, 1, 6],
+    [1, 1, 4],
+    [2, 1, 3]
+  ]);
+  assert.deepEqual(preview.byCategory, [
+    { categoryId: 'study', categoryName: '学习', count: 2, points: 9 },
+    { categoryId: 'exercise', categoryName: '运动', count: 1, points: 4 }
+  ]);
+  assert.deepEqual(state, before);
+
+  // Empty match returns 0 in preview, but M.apply rejects.
+  const emptyPreview = M.previewBatchCategorize(state, {
+    from: '2026-12-05',
+    assignments: [{ all: true, categoryId: 'study' }]
+  }, 'Asia/Shanghai');
+  assert.equal(emptyPreview.totalMatched, 0);
+  assert.deepEqual(emptyPreview.changes, []);
+  assert.deepEqual(emptyPreview.byCategory, []);
+  assert.throws(() => apply(state, 'points.categorizeBatch', {
+    from: '2026-12-05',
+    assignments: [{ all: true, categoryId: 'study' }]
+  }), /没有符合条件/);
+
+  // Apply and verify idempotent replay, preserved totals/photos/existing categories.
+  const batchAction = {
+    id: 'batch-1',
+    type: 'points.categorizeBatch',
+    from: '2026-12-01',
+    to: '2026-12-01',
+    assignments: [
+      { name: '自主阅读', categoryId: 'study' },
+      { pointIds: ['points-p-run-1'], categoryId: 'exercise' }
+    ]
+  };
+  const updated = M.apply(state, batchAction, now, 'Asia/Shanghai');
+  assert.equal(updated.points.find(p => p.id === 'points-p-read-1').categoryId || '', '');
+  assert.equal(updated.points.find(p => p.id === 'points-p-read-2').categoryId, 'study');
+  assert.equal(updated.points.find(p => p.id === 'points-p-run-1').categoryId, 'exercise');
+  assert.deepEqual(updated.points.find(p => p.id === 'points-p-run-1').photoIds, ['22222222-2222-4222-8222-222222222222']);
+  assert.equal(updated.points.find(p => p.id === 'points-p-done-1').categoryId, 'habits');
+  assert.deepEqual(M.totals(updated), beforeTotals);
+  assert.equal(M.apply(updated, batchAction, now, 'Asia/Shanghai'), updated);
+
+  // onlyUncategorized: false skips already-matching records and allows '' to uncategorize.
+  const skipPreview = M.previewBatchCategorize(updated, {
+    onlyUncategorized: false,
+    assignments: [
+      { pointIds: ['points-p-read-2', 'points-p-done-1'], categoryId: 'study' },
+      { pointIds: ['points-p-run-1'], categoryId: '' }
+    ]
+  }, 'Asia/Shanghai');
+  assert.deepEqual(skipPreview.changes.map(c => [c.pointId, c.categoryId]), [
+    ['points-p-done-1', 'study'],
+    ['points-p-run-1', '']
+  ]);
+  assert.equal(skipPreview.totalMatched, 2);
+  assert.throws(() => apply(updated, 'points.categorizeBatch', {
+    onlyUncategorized: false,
+    assignments: [{ pointIds: ['points-p-read-2'], categoryId: 'study' }]
+  }), /没有符合条件/);
+
+  // Overlap rejection, archived target rejection, '' under onlyUncategorized=true, and bad dates/selectors.
+  assert.throws(() => M.previewBatchCategorize(updated, {
+    assignments: [
+      { name: '扫地', categoryId: 'chores' },
+      { all: true, categoryId: 'habits' }
+    ]
+  }, 'Asia/Shanghai'), /重复匹配/);
+  assert.throws(() => M.previewBatchCategorize(updated, {
+    onlyUncategorized: false,
+    assignments: [
+      { pointIds: ['points-p-read-2'], categoryId: 'study' },
+      { pointIds: ['points-p-read-2'], categoryId: 'exercise' }
+    ]
+  }, 'Asia/Shanghai'), /重复匹配/);
+
+  const archived = save(updated, { id: 'chores', archived: true });
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ name: '扫地', categoryId: 'chores' }]
+  }), /停用/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ name: '扫地', categoryId: '' }]
+  }), /启用分类/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ name: '扫地', categoryId: 'missing' }]
+  }), /不存在/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    from: '2026-12-03',
+    to: '2026-12-01',
+    assignments: [{ all: true, categoryId: 'study' }]
+  }), /晚于/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ name: '扫地', all: true, categoryId: 'study' }]
+  }), /三选一/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ all: false, categoryId: 'study' }]
+  }), /true/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ pointIds: ['missing-point'], categoryId: 'study' }]
+  }), /加分记录不存在/);
+  assert.throws(() => apply(archived, 'points.categorizeBatch', {
+    assignments: [{ all: true, categoryId: 'study' }],
+    extra: 1
+  }), /客户端字段/);
+});

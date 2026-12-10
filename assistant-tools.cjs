@@ -9,7 +9,7 @@ const configured = require('./config/assistant/tools.json');
 const ZONE = 'Asia/Shanghai';
 const ROUTES = Object.freeze({points:'积分',pointItems:'常用行为',rewards:'礼品',redemptions:'兑换记录',reminders:'提醒',family:'家庭管理',parent:'家长验证',partner:'伙伴',farm:'农场',profile:'孩子资料',settings:'设置'});
 const IMPLEMENTED = ['read_balance','read_ledger','read_week_summary','read_category_trends','read_rules','read_rewards','read_requests','read_tasks','read_notification_status','read_family_settings','read_guidance',
-  'draft_award','draft_point_category','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
+  'draft_award','draft_point_category','draft_batch_categorize','draft_rule','draft_reward','draft_redemption_request','draft_redemption_approval','draft_redemption_cancel',
   'draft_direct_redemption','draft_rule_delete','draft_calendar_change','draft_reminder','draft_reminder_status','draft_settings','open_view','ask_clarification','respond_conversation','cancel_draft'];
 const contracts = new Map(configured.tools.map(tool => [tool.function.name, tool.function.parameters]));
 if (configured.version !== 1 || contracts.size !== IMPLEMENTED.length || IMPLEMENTED.some(name => !contracts.has(name))) {
@@ -293,7 +293,7 @@ function queryResult(query,state,now) {
   return mapping[query.type] ? executeTool(mapping[query.type],args,state,now) : clarify('暂时不能查询这项内容，请打开对应界面。');
 }
 const actionSchemas = {
-  'points.add':['draft_award',null], 'pointItem.save':['draft_rule','item'], 'reward.save':['draft_reward','reward'],
+  'points.add':['draft_award',null], 'points.categorizeBatch':['draft_batch_categorize',null], 'pointItem.save':['draft_rule','item'], 'reward.save':['draft_reward','reward'],
   'pointCategory.save':['draft_point_category','category'],
   'task.save':['draft_reminder','task'], 'redemption.request':['draft_redemption_request',null],
   'redemption.cancel':['draft_redemption_cancel',null], 'pointItem.delete':['draft_rule_delete',null],
@@ -354,9 +354,15 @@ function normalizeAction(action,state,now,options) {
     if (type==='task.save' && p.task.id) p.task=copy(entity(preview.tasks,p.task.id),Object.keys(p.task));
   }
   catch (error) { return clarify(error.message); }
-  const titles = {'points.add':'确认本次加分','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'核对日程草稿','task.delete':'核对取消日程','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
+  const titles = {'points.add':'确认本次加分','points.categorizeBatch':'确认批量整理分类','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'核对日程草稿','task.delete':'核对取消日程','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
   let summary = '候选尚未保存，请检查后确认。';
   if (type==='points.add') { const item=p.itemId && entity(state.pointItems,p.itemId); summary=(p.name || item.name)+' · +'+(p.points || item.points)+' 分'+(p.reason?' · '+p.reason:''); }
+  else if (type==='points.categorizeBatch') {
+    const batch=M.previewBatchCategorize(state,p,ZONE);
+    const shown=batch.byCategory.slice(0,6).map(row=>row.categoryName+' '+row.count+' 笔').join('、');
+    const more=batch.byCategory.length>6?' 等 '+batch.byCategory.length+' 个分类':'';
+    summary='共整理 '+batch.totalMatched+' 笔：'+shown+more+'；仅更新分类，不改变分数。';
+  }
   else if (p.item) { const row={...(entity(state.pointItems,p.item.id)||{}),...p.item}; summary=row.name+' · 每次 '+row.points+' 分'+(row.enabled===false?' · 停用':''); }
   else if (p.reward) { const row={...(entity(state.rewards,p.reward.id)||{}),...p.reward}; summary=row.name+' · '+row.points+' 分'; }
   else if (p.task) { const row={...(entity(state.tasks,p.task.id)||{}),...p.task}; summary=row.date+' '+(row.time||'全天')+' · '+row.title; }
@@ -418,7 +424,7 @@ function executeTool(name,args,state,now,options={}) {
     if (args.base!==undefined) return clarify('想修改哪一条已有的日程？请提供原事项。');
     return Calendar.proposal(args,state,options,normalizeAction,now);
   }
-  const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
+  const mappings={draft_award:['points.add',args],draft_point_category:['pointCategory.save',{category:args}],draft_batch_categorize:['points.categorizeBatch',args],draft_rule:['pointItem.save',{item:args}],draft_reward:['reward.save',{reward:args}],draft_settings:['settings.update',{settings:args}],draft_redemption_request:['redemption.request',args],draft_redemption_cancel:['redemption.cancel',args],draft_rule_delete:['pointItem.delete',args]};
   if (mappings[name]) { const [type,payload]=mappings[name]; return normalizeAction({type,payload},state,now,options); }
   if (name==='draft_direct_redemption') return directRedemption(args,state,now);
   if (name==='draft_redemption_approval') {

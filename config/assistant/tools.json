@@ -451,6 +451,76 @@
     {
       "type": "function",
       "function": {
+        "name": "draft_batch_categorize",
+        "description": "批量整理已有加分记录的分类草稿，由家长确认后再写入。先调用 inspect_uncategorized_points 查看各行为未分类数量，再用本工具按行为名称、指定记录 ID 或全部范围映射到当前启用的家庭分类。不改变分数和兑换记录。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "onlyUncategorized": {
+              "type": "boolean",
+              "description": "默认 true，只整理当前未分类的记录；仅当家长明确要求改分已有分类的记录时传 false。"
+            },
+            "from": {
+              "type": "string",
+              "maxLength": 10,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "可选，起始上海日期 YYYY-MM-DD（含）。"
+            },
+            "to": {
+              "type": "string",
+              "maxLength": 10,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "可选，结束上海日期 YYYY-MM-DD（含）。"
+            },
+            "assignments": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "categoryId": {
+                    "type": "string",
+                    "maxLength": 210,
+                    "pattern": "^(?:|[A-Za-z0-9][A-Za-z0-9_.:-]{0,209})$",
+                    "description": "目标启用分类 ID。onlyUncategorized 为 true 时必须是非空启用分类；仅当 onlyUncategorized=false 时可传空字符串表示改为未分类。"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "精确匹配加分记录的 name，须与 inspect_uncategorized_points 返回的行为名称一致。与 pointIds、all 三选一。"
+                  },
+                  "pointIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$"
+                    },
+                    "description": "精确指定要整理的加分记录 ID 列表。与 name、all 三选一。"
+                  },
+                  "all": {
+                    "type": "boolean",
+                    "description": "为 true 时匹配当前日期和分类条件下的全部记录。与 name、pointIds 三选一。"
+                  }
+                },
+                "required": ["categoryId"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["assignments"],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "draft_rule",
         "description": "新建或修改以后反复使用的常用行为规则。新建时将已知字段交给本工具，缺失的名称或分值由表单追问。补充时合并已知字段，完整后生成确认卡。修改已有项才传真实 id。单次加分使用 draft_award。",
         "parameters": {

@@ -1241,6 +1241,36 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card { border: 1px solid CanvasText; }
   .sheet.ledger-sheet:is([data-form-kind="deleteRecord"], [data-form-kind="deleteCategory"]) .delete-choice-card:has(> input:checked) { border: 2px solid Highlight; }
 }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-body { padding: 18px 20px 24px; color: #1e242e; min-width: 0; }
+.batch-cat-summary { display: grid; gap: 4px; min-width: 0; padding: 14px 16px; border: 1px solid #e6e3dc; border-radius: 16px; background: #f7f6f2; }
+.batch-cat-summary strong { font-size: 18px; line-height: 25px; font-weight: 650; color: #1e242e; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.batch-cat-summary small { font-size: 13px; line-height: 19px; color: #5c636e; overflow-wrap: anywhere; }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .category-delete-safe { margin: 12px 0 16px; }
+.batch-cat-list { display: grid; gap: 10px; min-width: 0; }
+.batch-cat-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(132px, 44%); align-items: center; gap: 10px 12px; min-width: 0; padding: 12px 14px; border: 1px solid #d5d0c7; border-radius: 14px; background: #ffffff; }
+.batch-cat-row.is-skipped { border-color: #e6e3dc; background: #f7f6f2; }
+.batch-cat-copy { display: grid; gap: 2px; min-width: 0; }
+.batch-cat-copy strong { font-size: 15px; line-height: 22px; font-weight: 600; color: #1e242e; overflow-wrap: anywhere; }
+.batch-cat-row.is-skipped .batch-cat-copy strong { color: #5c636e; }
+.batch-cat-copy small { font-size: 12px; line-height: 18px; color: #5c636e; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.batch-cat-select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #c6c1b7; border-radius: 12px; background: #ffffff; color: #1e242e; font: inherit; font-size: 14px; line-height: 20px; }
+.batch-cat-select:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
+.batch-cat-row.is-skipped .batch-cat-select { color: #5c636e; }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer { gap: 10px; }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer > .btn { margin-left: 0; min-height: 48px; border-radius: 13px; }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer > .btn.outline { flex: 1; border: 1px solid #d5d0c7; color: #1e242e; background: #ffffff; }
+.sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer > .btn.primary { flex: 1.6; }
+@media (max-width: 360px) {
+  .sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-body { padding: 16px 14px 20px; }
+  .batch-cat-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer { flex-direction: column-reverse; align-items: stretch; gap: 8px; }
+  .sheet.ledger-sheet[data-form-kind="batchCategorize"] .sheet-footer > .btn { flex: none; width: 100%; }
+}
+@media (forced-colors: active) {
+  .batch-cat-summary, .batch-cat-row { border: 1px solid CanvasText; }
+  .batch-cat-select { border: 1px solid ButtonText; background: Field; color: FieldText; }
+  .batch-cat-select:focus-visible { outline: 2px solid Highlight; }
+}
 @media (hover: hover) {
   .sheet[data-form-kind="records"] .points-ledger .record-row:hover { background: #f7f6f2; }
 }

@@ -101,6 +101,7 @@ test('child role isolation blocks parent actions, assistant endpoints, family ma
     { id: 'c-block-2', type: 'points.approve', requestId: 'preq-1' },
     { id: 'c-block-3', type: 'points.reject', requestId: 'preq-1' },
     { id: 'c-block-4', type: 'points.categorize', pointId: 'p1', categoryId: '' },
+    { id: 'c-block-4b', type: 'points.categorizeBatch', assignments: [{ categoryId: 'study', all: true }] },
     { id: 'c-block-5', type: 'pointItem.save', item: { name: '阅读', points: 5, enabled: true } },
     { id: 'c-block-6', type: 'pointCategory.save', category: { name: '阅读', archived: false } },
     { id: 'c-block-6b', type: 'pointCategory.delete', categoryId: 'study', moveTo: '' },
@@ -336,4 +337,31 @@ test('parent deletes award/redemption records and rewards with SQLite persistenc
   assert.equal(reloaded.status, 200);
   assert.equal(reloaded.body.revision, rev);
   assert.deepEqual(reloaded.body.state, afterRewardDel.body.state);
+
+  // Parent authorizes points.categorizeBatch cleanly (and child cannot).
+  assert.equal((await commit(parent, { id: 'pt-batch-1', type: 'points.add', name: '背诗', points: 4 })).status, 200);
+  assert.equal((await commit(parent, { id: 'pt-batch-2', type: 'points.add', name: '跳绳', points: 5 })).status, 200);
+  const childBatchDenied = await commit(child, {
+    id: 'child-batch-deny',
+    type: 'points.categorizeBatch',
+    assignments: [{ all: true, categoryId: 'study' }]
+  });
+  assert.equal(childBatchDenied.status, 403);
+  assert.equal(childBatchDenied.body.code, 'PARENT_ROLE_REQUIRED');
+
+  const batchCmd = {
+    id: 'parent-batch-1',
+    type: 'points.categorizeBatch',
+    assignments: [
+      { name: '背诗', categoryId: 'study' },
+      { name: '跳绳', categoryId: 'exercise' }
+    ]
+  };
+  const batchRes = await commit(parent, batchCmd);
+  assert.equal(batchRes.status, 200);
+  assert.equal(batchRes.body.state.points.find(p => p.id === 'points-pt-batch-1').categoryId, 'study');
+  assert.equal(batchRes.body.state.points.find(p => p.id === 'points-pt-batch-2').categoryId, 'exercise');
+  const batchReplay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: batchCmd }, parent);
+  assert.equal(batchReplay.status, 200);
+  assert.deepEqual(batchReplay.body, batchRes.body);
 });

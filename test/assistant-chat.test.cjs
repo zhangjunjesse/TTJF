@@ -28,9 +28,9 @@ function tools(calls,inspect) {
 }
 function types(result) { return (result.kind==='steps'?result.steps:[result]).filter(row=>row.kind==='action').map(row=>row.action.type); }
 
-test('config: system prompts and 28 public tool contracts are readable and server-bounded',()=>{
+test('config: system prompts and 29 public tool contracts are readable and server-bounded',()=>{
   for (const name of ['system.md','points.md','gifts.md','analysis.md','calendar.md','tools.json']) assert.ok(fs.readFileSync(path.join(__dirname,'..','config','assistant',name),'utf8').length>100);
-  const definitions=T.toolDefinitions(); assert.equal(definitions.length,28);
+  const definitions=T.toolDefinitions(); assert.equal(definitions.length,29);
   for (const tool of definitions) { assert.equal(tool.type,'function'); assert.ok(tool.function.description); assert.equal(tool.function.parameters.additionalProperties,false); }
   assert.equal(T.validateCall('__proto__',{}),false);
   assert.equal(T.validateCall('read_balance',{grant:'fake'}),false);
@@ -43,6 +43,10 @@ test('config: system prompts and 28 public tool contracts are readable and serve
   assert.equal(T.validateCall('draft_award',{name:'吃饭很快',points:5,categoryId:'',newCategoryName:'饮食习惯'}),false);
   for (const after of [[],[-1],[6],[0,0]]) assert.equal(T.validateCall('read_balance',{after}),false);
   assert.equal(T.validateCall('read_balance',{after:[0]}),true); assert.equal(T.validateCall('cancel_draft',{}),true);
+  assert.equal(T.validateCall('draft_batch_categorize',{assignments:[{name:'自主阅读',categoryId:'study'}]}),true);
+  assert.equal(T.validateCall('draft_batch_categorize',{assignments:[]}),false);
+  assert.equal(T.validateCall('draft_batch_categorize',{from:'bad',assignments:[{all:true,categoryId:'study'}]}),false);
+  assert.equal(T.validateCall('draft_batch_categorize',{assignments:[{all:true,categoryId:'study'}],extra:1}),false);
   definitions[0].function.name='changed'; assert.equal(T.toolDefinitions()[0].function.name,'read_balance');
 });
 test('model: a reminder completion is a candidate and never silently awards points',async()=>{
@@ -1009,4 +1013,95 @@ test('offline chat never interprets former shortcut phrases or creates an operat
     }
     assert.deepEqual(state,before);
   }
+});
+
+test('batch categorization: inspect_uncategorized_points groups/paginates within 16KB and tool-loop drafts or clarifies without mutating state',async()=>{
+  const {createPoints}=require('../assistant-agent-points.cjs');
+  const {createAssistantService:createRawAssistantService}=require('../assistant-service.cjs');
+  const state=M.createEmptyFamily({childName:'小禾'},now);
+  for (let i=0;i<30;i++) {
+    const day=i<10?'2026-11-20':'2026-11-21';
+    const name='行为'+String(i).padStart(2,'0')+'长名字'.repeat(30).slice(0,115);
+    const count=i===0?3:i===1?2:1;
+    for (let k=0;k<count;k++) {
+      state.points.push({id:`p-${i}-${k}`,itemId:'',name,points:3+k,reason:`这是一条超过四十个字的详细记录说明用于验证截断逻辑_${i}_${k}_`+'补充'.repeat(20),at:`${day}T09:00:00+08:00`});
+    }
+  }
+  state.points.push({id:'p-categorized',itemId:'',name:'已分类阅读',points:5,categoryId:'study',reason:'已经有分类',at:'2026-11-22T09:00:00+08:00'});
+  const before=structuredClone(state);
+  const inspect=createPoints({state,now}).tools.inspect_uncategorized_points;
+
+  const page1=inspect.execute({}).observation;
+  assert.equal(page1.totalGroups,30);
+  assert.equal(page1.totalRecords,33);
+  assert.equal(page1.rows.length,25);
+  assert.equal(page1.nextOffset,25);
+  assert.equal(page1.rows[0].count,3);
+  assert.equal(page1.rows[1].count,2);
+  assert.equal(page1.rows[2].lastDay,'2026-11-21');
+  assert.equal(page1.rows[0].sampleReasons.length,2);
+  assert.ok(page1.rows[0].sampleReasons.every(r=>Array.from(r).length<=40));
+  assert.ok(JSON.stringify(page1).length<=16000);
+
+  const page2=inspect.execute({offset:page1.nextOffset}).observation;
+  assert.equal(page2.rows.length,5);
+  assert.equal(page2.nextOffset,undefined);
+  assert.ok(!page2.rows.some(r=>r.name==='已分类阅读'));
+
+  const filtered=inspect.execute({from:'2026-11-20',to:'2026-11-20',name:page1.rows[29]?.name || page2.rows[0].name,includeCategorized:true}).observation;
+  assert.equal(filtered.includeCategorized,true);
+  assert.ok(filtered.sampleRecords.length<=10);
+
+  const focused=inspect.execute({name:page1.rows[0].name}).observation;
+  assert.equal(focused.rows.length,1);
+  assert.equal(focused.sampleRecords.length,3);
+  assert.ok(focused.sampleRecords.every(r=>r.id && r.day==='2026-11-20' && Array.from(r.reason).length<=40));
+
+  // Normalization checks (valid preview card, archived target -> clarify, empty match -> clarify).
+  const firstName=page1.rows[0].name, secondName=page1.rows[1].name;
+  const draftCard=T.executeTool('draft_batch_categorize',{assignments:[{name:firstName,categoryId:'study'},{name:secondName,categoryId:'exercise'}]},state,now);
+  assert.equal(draftCard.kind,'action');
+  assert.equal(draftCard.title,'确认批量整理分类');
+  assert.equal(draftCard.action.type,'points.categorizeBatch');
+  assert.match(draftCard.summary,/共整理 5 笔：学习 3 笔、运动 2 笔/);
+
+  const emptyClarify=T.executeTool('draft_batch_categorize',{from:'2026-12-10',assignments:[{all:true,categoryId:'study'}]},state,now);
+  assert.equal(emptyClarify.kind,'clarify');
+  const archivedState=M.apply(state,{id:'arch-chores',type:'pointCategory.save',category:{id:'chores',archived:true}},now,T.ZONE);
+  assert.equal(T.executeTool('draft_batch_categorize',{assignments:[{all:true,categoryId:'chores'}]},archivedState,now).kind,'clarify');
+
+  // Tool-loop batch flow (load_skill -> inspect_uncategorized_points -> draft_batch_categorize).
+  function replay(...steps) {
+    return createRawAssistantService({chatEnabled:true,apiKey:'test-key',fetch:async(_url,opts)=>{
+      const payload=JSON.parse(opts.body), step=steps.shift();
+      return Response.json({id:'batch',model:payload.model,created:1,object:'chat.completion',
+        choices:[{index:0,finish_reason:'tool_calls',message:{role:'assistant',content:null,
+          tool_calls:step.map(([name,args],i)=>({id:'c-'+i,type:'function',function:{name,arguments:JSON.stringify(args)}}))}}]});
+    }});
+  }
+  const batchReply=await replay(
+    [['load_skill',{skills:['points']}]],
+    [['inspect_uncategorized_points',{}]],
+    [['draft_batch_categorize',{assignments:[{name:firstName,categoryId:'study'},{name:secondName,categoryId:'habits'}]}]]
+  ).chat('帮我把未分类记录按行为归好类',state,now);
+  assert.equal(batchReply.kind,'action');
+  assert.equal(batchReply.action.type,'points.categorizeBatch');
+  assert.deepEqual(state,before);
+
+  // Empty uncategorized records -> respond_conversation without writes.
+  const allCategorized=M.createEmptyFamily({childName:'已分类'},now);
+  allCategorized.points.push({id:'cat-1',itemId:'',name:'阅读',points:5,categoryId:'study',at:now.toISOString()});
+  const emptyReply=await replay(
+    [['load_skill',{skills:['points']}]],
+    [['inspect_uncategorized_points',{}]],
+    [['respond_conversation',{message:'目前没有未分类的加分记录。'}]]
+  ).chat('帮我整理未分类积分',allCategorized,now);
+  assert.equal(emptyReply.kind,'answer');
+  assert.equal(emptyReply.scope,'conversation');
+  assert.match(emptyReply.answer,/没有未分类/);
+
+  // Provider failure never writes or falls back to local heuristics.
+  const offline=createRawAssistantService({chatEnabled:true,apiKey:'test-key',fetch:async()=>{throw new Error('network');}});
+  await assert.rejects(offline.chat('帮我把所有未分类记录归类',state,now),/ASSISTANT_UNAVAILABLE/);
+  assert.deepEqual(state,before);
 });

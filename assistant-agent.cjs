@@ -16,7 +16,7 @@ const conclusion = prompt('conclusion');
 const parentAnswer = prompt('parent-answer');
 const childMessage = prompt('child-message');
 const catalog = {
-  points: ['draft_award','draft_point_category','read_rules','draft_rule','draft_rule_delete'],
+  points: ['draft_award','draft_point_category','draft_batch_categorize','read_rules','draft_rule','draft_rule_delete'],
   gifts: ['read_rewards','read_requests','read_family_settings','draft_reward','draft_redemption_request',
     'draft_redemption_approval','draft_redemption_cancel','draft_direct_redemption','draft_new_gift_redemption','draft_settings'],
   calendar: ['read_tasks','read_notification_status','draft_reminder','draft_calendar_change','draft_reminder_status'],

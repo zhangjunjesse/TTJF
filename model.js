@@ -18,7 +18,7 @@
     { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
   ];
   var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
-  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
+  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'points.categorizeBatch', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
     'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
 
   function allowsParentDevice(action, scopeVersion) {
@@ -370,6 +370,147 @@
     var existing = categories.find(function (row) { return row.name.toLowerCase() === normalized; });
     if (existing && existing.archived) { fail('同名分类已归档，请先恢复或换个名称'); }
     return existing || savePointCategory(categories, { id: action.id, type: 'pointCategory.save', category: { name: name } });
+  }
+  function previewBatchCategorize(state, action, zone) {
+    zone = zone === null ? undefined : (zone === undefined ? 'Asia/Shanghai' : zone);
+    calendarZone(zone);
+    totals(state);
+    object(action, '批量整理操作');
+    if (own.call(action, 'type') && action.type !== 'points.categorizeBatch') { fail('不支持的操作类型'); }
+    if (Object.keys(action).some(function (key) {
+      return ['id', 'type', 'onlyUncategorized', 'from', 'to', 'assignments'].indexOf(key) < 0;
+    })) {
+      fail('操作不接受客户端字段');
+    }
+    var onlyUncategorized = action.onlyUncategorized === undefined ? true : bool(action.onlyUncategorized, '仅整理未分类');
+    var from = '';
+    var to = '';
+    if (own.call(action, 'from') && action.from !== undefined) {
+      if (typeof action.from !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(action.from)) { fail('开始日期必须为有效的 YYYY-MM-DD'); }
+      dateKey(action.from, zone);
+      from = action.from;
+    }
+    if (own.call(action, 'to') && action.to !== undefined) {
+      if (typeof action.to !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(action.to)) { fail('结束日期必须为有效的 YYYY-MM-DD'); }
+      dateKey(action.to, zone);
+      to = action.to;
+    }
+    if (from && to && from > to) { fail('开始日期不能晚于结束日期'); }
+    if (!Array.isArray(action.assignments) || action.assignments.length < 1 || action.assignments.length > 50) {
+      fail('批量整理规则须为 1 至 50 条');
+    }
+
+    var categories = pointCategories(state);
+    var categoriesById = Object.create(null);
+    categories.forEach(function (row) { categoriesById[row.id] = row; });
+    var pointsById = Object.create(null);
+    state.points.forEach(function (row) { pointsById[row.id] = row; });
+
+    var assignedTo = Object.create(null);
+    var changes = [];
+    var byAssignment = [];
+    var byCategoryMap = Object.create(null);
+    var byCategory = [];
+
+    action.assignments.forEach(function (item, assignmentIndex) {
+      object(item, '整理规则');
+      if (Object.keys(item).some(function (key) {
+        return ['categoryId', 'name', 'pointIds', 'all'].indexOf(key) < 0;
+      })) {
+        fail('整理规则包含无效字段');
+      }
+      if (!own.call(item, 'categoryId') || typeof item.categoryId !== 'string') { fail('请选择目标分类'); }
+      var targetCategoryId = '';
+      var targetCategoryName = '未分类';
+      if (item.categoryId === '') {
+        if (onlyUncategorized !== false) { fail('整理未分类记录时请选择启用分类'); }
+      } else {
+        targetCategoryId = categoryId(item.categoryId);
+        var category = categoriesById[targetCategoryId];
+        if (!category) { fail('加分分类不存在'); }
+        if (category.archived) { fail('该分类已停用，请重新选择'); }
+        targetCategoryName = category.name;
+      }
+
+      var hasName = own.call(item, 'name') && item.name !== undefined;
+      var hasPointIds = own.call(item, 'pointIds') && item.pointIds !== undefined;
+      var hasAll = own.call(item, 'all') && item.all !== undefined;
+      if ((hasName ? 1 : 0) + (hasPointIds ? 1 : 0) + (hasAll ? 1 : 0) !== 1) {
+        fail('每条整理规则须在行为名称、记录列表或全部之间三选一');
+      }
+      var selectorName = '';
+      var selectorIds = null;
+      if (hasName) {
+        if (typeof item.name !== 'string') { fail('行为名称必须是文字'); }
+        if (!item.name.replace(/^\s+|\s+$/g, '') || item.name.length > 120) { fail('行为名称无效'); }
+        selectorName = item.name;
+      } else if (hasPointIds) {
+        if (!Array.isArray(item.pointIds) || item.pointIds.length < 1) { fail('请选择要整理的加分记录'); }
+        selectorIds = Object.create(null);
+        item.pointIds.forEach(function (pid) {
+          var validPid = id(pid, '加分记录标识');
+          if (selectorIds[validPid]) { fail('同一条规则内不能重复选择相同记录'); }
+          if (!pointsById[validPid]) { fail('加分记录不存在'); }
+          selectorIds[validPid] = true;
+        });
+      } else if (item.all !== true) {
+        fail('全选标记必须为 true');
+      }
+
+      var matchedCount = 0;
+      var matchedPoints = 0;
+      state.points.forEach(function (row) {
+        var currentCategoryId = row.categoryId || '';
+        if (onlyUncategorized && currentCategoryId !== '') { return; }
+        if (from || to) {
+          var day = dateKey(row.at, zone);
+          if ((from && day < from) || (to && day > to)) { return; }
+        }
+        if (hasName && row.name !== selectorName) { return; }
+        if (hasPointIds && !selectorIds[row.id]) { return; }
+        if (own.call(assignedTo, row.id)) { fail('存在重复匹配同一条加分记录的规则'); }
+        assignedTo[row.id] = assignmentIndex;
+        if (currentCategoryId === targetCategoryId) { return; }
+
+        matchedCount += 1;
+        matchedPoints += row.points;
+        changes.push({
+          pointId: row.id,
+          name: row.name,
+          points: row.points,
+          fromCategoryId: currentCategoryId,
+          categoryId: targetCategoryId,
+          categoryName: targetCategoryName,
+          assignmentIndex: assignmentIndex
+        });
+      });
+
+      byAssignment.push({
+        index: assignmentIndex,
+        categoryId: targetCategoryId,
+        categoryName: targetCategoryName,
+        count: matchedCount,
+        points: matchedPoints
+      });
+
+      if (matchedCount > 0) {
+        var bucket = byCategoryMap[targetCategoryId];
+        if (!bucket) {
+          bucket = { categoryId: targetCategoryId, categoryName: targetCategoryName, count: 0, points: 0 };
+          byCategoryMap[targetCategoryId] = bucket;
+          byCategory.push(bucket);
+        }
+        bucket.count += matchedCount;
+        bucket.points += matchedPoints;
+      }
+    });
+
+    return {
+      totalMatched: changes.length,
+      changes: changes,
+      byAssignment: byAssignment,
+      byCategory: byCategory
+    };
   }
   function farmInitialized(state) { return !!(state.farm && state.farm.initialized); }
   function farmBatchId(value) {
@@ -1292,6 +1433,15 @@
       record = find(next.points, id(action.pointId, '加分记录标识'));
       if (!record) { fail('加分记录不存在'); }
       setPointCategory(next.pointCategories, record, action.categoryId);
+    } else if (action.type === 'points.categorizeBatch') {
+      actionFields(action, ['onlyUncategorized', 'from', 'to', 'assignments']);
+      var batchPreview = previewBatchCategorize(next, action, zone);
+      if (!batchPreview.totalMatched) { fail('没有符合条件的待整理加分记录'); }
+      var batchPointsById = Object.create(null);
+      next.points.forEach(function (row) { batchPointsById[row.id] = row; });
+      batchPreview.changes.forEach(function (change) {
+        setPointCategory(next.pointCategories, batchPointsById[change.pointId], change.categoryId);
+      });
     } else if (action.type === 'points.add') {
       key = optionalId(action.itemId, '加分项标识');
       previous = key ? find(next.pointItems, key) : null;
@@ -1598,6 +1748,6 @@
 
   return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
     sameRequestedGift: sameRequestedGift, matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
-    pointCategories: pointCategories, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis, categoryAnalysisRange: categoryAnalysisRange,
+    pointCategories: pointCategories, previewBatchCategorize: previewBatchCategorize, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis, categoryAnalysisRange: categoryAnalysisRange,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
 }));
