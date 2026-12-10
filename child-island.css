@@ -418,15 +418,12 @@ body.role-child .points-section-heading h2 {
 body.role-child .points-section-link.text-button {
   min-height: 48px;
   margin-block: -10px;
-  padding: 0 10px 0 12px;
+  padding: 0 11px 0 13px;
   color: #2563eb;
+  background-color: #eff6ff;
+  box-shadow: inset 0 0 0 1px #bfdbfe;
   font-size: 13px;
   font-weight: 700;
-}
-
-body.role-child .points-section-link.text-button::before {
-  border-color: #bfdbfe;
-  background: #eff6ff;
 }
 
 body.role-child .child-req-count {
@@ -649,16 +646,13 @@ body.role-child .island-back-btn > * {
 }
 
 body.role-child .island-page-banner .points-section-link.text-button {
-  position: relative;
   flex: none;
+  height: 44px;
   min-height: 44px;
   margin-block: 0;
-  padding: 0 10px 0 12px;
+  padding: 0 11px 0 13px;
+  border-block: 4px solid transparent;
   white-space: nowrap;
-}
-
-body.role-child .island-page-banner .points-section-link.text-button::before {
-  inset: 6px 0;
 }
 
 .island-page-banner h2 {

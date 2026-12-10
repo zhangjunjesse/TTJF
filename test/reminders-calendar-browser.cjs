@@ -78,6 +78,17 @@ Q.execute(async () => {
         const r = el.getBoundingClientRect();
         return { action: el.dataset.action, text: el.innerText.trim(), width: r.width, height: r.height };
       });
+      const reminderButtons = Array.from(document.querySelectorAll('.reminders-screen .nav-add, .reminders-screen .day-tab, .reminders-screen .reminder-toolbar .text-button, .calendar-today-btn, .calendar-month-button')).map(el => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          action: el.dataset.action,
+          width: r.width,
+          height: r.height,
+          visualHeight: r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+          radius: parseFloat(cs.borderTopLeftRadius)
+        };
+      });
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth,
@@ -85,6 +96,7 @@ Q.execute(async () => {
         minDayHeight: Math.min(...days.map(d => d.height)),
         pills,
         headerButtons,
+        reminderButtons,
         days
       };
     });
@@ -99,6 +111,11 @@ Q.execute(async () => {
     }
     for (const btn of measured.headerButtons) {
       assert.ok(btn.width >= 47.9 && btn.height >= 47.9, viewportName + ': header button >= 48px (' + btn.action + ')');
+    }
+    for (const btn of measured.reminderButtons) {
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, viewportName + ': reminder button >= 48px (' + btn.action + ')');
+      assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, viewportName + ': reminder button visualHeight ~36px (' + btn.action + ' = ' + btn.visualHeight + ')');
+      assert.ok(btn.radius >= 18, viewportName + ': reminder button pill/circle radius >= 18px (' + btn.action + ')');
     }
     const manageBtn = measured.headerButtons.find(b => b.action === 'preferences');
     assert.equal(manageBtn?.text, '管理', viewportName + ': header preferences button shows 管理');
@@ -183,11 +200,50 @@ Q.execute(async () => {
 
     await click(page, '.sheet[data-form-kind="preferences"] ' + a('point-list'));
     await page.waitForSelector('.sheet[data-form-kind="point-list"]', { visible: true });
+    const pointListHeader = await page.evaluate(() => Array.from(document.querySelectorAll('.sheet[data-form-kind="point-list"] .sheet-header button')).map(el => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const orb = el.querySelector('.assistant-orb-mini');
+      return {
+        action: el.dataset.action,
+        text: el.innerText.trim(),
+        width: r.width,
+        height: r.height,
+        visualHeight: orb ? orb.getBoundingClientRect().height : r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+        radius: parseFloat(cs.borderTopLeftRadius)
+      };
+    }));
+    for (const btn of pointListHeader) {
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, 'point-list header >= 48px (' + btn.action + ')');
+      assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, 'point-list header visualHeight ~36px (' + btn.action + ' = ' + btn.visualHeight + ')');
+      assert.ok(btn.radius >= 18, 'point-list header radius >= 18px (' + btn.action + ')');
+    }
+    await Q.shot(page, 'point-list-header');
     await click(page, '.sheet[data-form-kind="point-list"] .sheet-back-btn');
     await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
 
     await click(page, '.sheet[data-form-kind="preferences"] ' + a('reward-list'));
     await page.waitForSelector('.sheet[data-form-kind="reward-list"]', { visible: true });
+    const rewardListHeader = await page.evaluate(() => Array.from(document.querySelectorAll('.sheet[data-form-kind="reward-list"] .sheet-header button')).map(el => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const orb = el.querySelector('.assistant-orb-mini');
+      return {
+        action: el.dataset.action,
+        text: el.innerText.trim(),
+        width: r.width,
+        height: r.height,
+        visualHeight: orb ? orb.getBoundingClientRect().height : r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+        radius: parseFloat(cs.borderTopLeftRadius)
+      };
+    }));
+    assert.ok(rewardListHeader.some(b => b.action === 'reward-new' && b.text === '新建'), 'reward-list uses consistent + 新建 pill');
+    for (const btn of rewardListHeader) {
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, 'reward-list header >= 48px (' + btn.action + ')');
+      assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, 'reward-list header visualHeight ~36px (' + btn.action + ' = ' + btn.visualHeight + ')');
+      assert.ok(btn.radius >= 18, 'reward-list header radius >= 18px (' + btn.action + ')');
+    }
+    await Q.shot(page, 'reward-list-header');
     await click(page, '.sheet[data-form-kind="reward-list"] .sheet-back-btn');
     await page.waitForSelector('.sheet[data-form-kind="preferences"]', { visible: true });
 
@@ -204,14 +260,16 @@ Q.execute(async () => {
         const el = document.querySelector(selector);
         if (!el) return null;
         const r = el.getBoundingClientRect();
-        const before = getComputedStyle(el, '::before');
+        const cs = getComputedStyle(el);
         return {
           text: el.innerText.trim(),
           width: r.width,
           height: r.height,
+          visualHeight: r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+          radius: parseFloat(cs.borderTopLeftRadius),
           hasChevron: !!el.querySelector('.icon'),
-          beforeBg: before.backgroundColor,
-          beforeBorderWidth: before.borderTopWidth
+          bg: cs.backgroundColor,
+          shadow: cs.boxShadow
         };
       };
       const disclosureEl = document.querySelector('.points-trend .trend-disclosure-toggle');
@@ -231,8 +289,10 @@ Q.execute(async () => {
     for (const [label, btn] of Object.entries({ manage: homeButtons.manage, week: homeButtons.week, recent: homeButtons.recent })) {
       assert.ok(btn, label + ' button exists on home');
       assert.ok(btn.width >= 47.9 && btn.height >= 47.9, label + ' button >= 48px');
-      assert.notEqual(btn.beforeBg, 'rgba(0, 0, 0, 0)', label + ' renders visible pill fill via ::before');
-      assert.notEqual(btn.beforeBorderWidth, '0px', label + ' renders visible pill border via ::before');
+      assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, label + ' visualHeight ~36px (' + btn.visualHeight + ')');
+      assert.ok(btn.radius >= 18, label + ' pill radius >= 18px');
+      assert.notEqual(btn.bg, 'rgba(0, 0, 0, 0)', label + ' renders visible pill fill');
+      assert.notEqual(btn.shadow, 'none', label + ' renders visible pill hairline');
     }
     assert.ok(homeButtons.disclosure, 'trend disclosure button exists on home');
     assert.notEqual(homeButtons.disclosure.bg, 'rgba(0, 0, 0, 0)');
@@ -243,21 +303,25 @@ Q.execute(async () => {
     await page.waitForSelector('.sheet[data-form-kind="homeWeek"] .points-categories', { visible: true });
     const manageCat = await page.$eval('.sheet[data-form-kind="homeWeek"] .points-categories [data-action="point-categories"]', el => {
       const r = el.getBoundingClientRect();
-      const before = getComputedStyle(el, '::before');
+      const cs = getComputedStyle(el);
       return {
         text: el.innerText.trim(),
         width: r.width,
         height: r.height,
+        visualHeight: r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+        radius: parseFloat(cs.borderTopLeftRadius),
         hasChevron: !!el.querySelector('.icon'),
-        beforeBg: before.backgroundColor,
-        beforeBorderWidth: before.borderTopWidth
+        bg: cs.backgroundColor,
+        shadow: cs.boxShadow
       };
     });
     assert.equal(manageCat.text, '管理分类');
     assert.equal(manageCat.hasChevron, true, '管理分类 shows directional chevron icon');
     assert.ok(manageCat.width >= 47.9 && manageCat.height >= 47.9, '管理分类 target >= 48px');
-    assert.notEqual(manageCat.beforeBg, 'rgba(0, 0, 0, 0)', '管理分类 renders visible pill fill');
-    assert.notEqual(manageCat.beforeBorderWidth, '0px', '管理分类 renders visible pill border');
+    assert.ok(manageCat.visualHeight >= 34.5 && manageCat.visualHeight <= 37.5, '管理分类 visualHeight ~36px');
+    assert.ok(manageCat.radius >= 18, '管理分类 pill radius >= 18px');
+    assert.notEqual(manageCat.bg, 'rgba(0, 0, 0, 0)', '管理分类 renders visible pill fill');
+    assert.notEqual(manageCat.shadow, 'none', '管理分类 renders visible pill hairline');
     await Q.shot(page, 'week-summary-manage-category');
 
     await click(page, '.sheet[data-form-kind="homeWeek"] .points-categories [data-action="point-categories"]');
@@ -268,33 +332,58 @@ Q.execute(async () => {
     await page.waitForFunction(() => !document.querySelector('.sheet[data-form-kind="homeWeek"]'));
   });
 
-  await Q.check('Rewards sheet shows explicit 管理礼品 and 记录 pill buttons', async () => {
+  await Q.check('Rewards sheet header and wallet buttons share exact 36px pill/circle geometry', async () => {
     await Q.B.navigate(page, 'points');
     await click(page, a('jump-rewards'));
     await page.waitForSelector('.sheet[data-form-kind="rewards"]', { visible: true });
-    const manageRewards = await page.$eval('.sheet[data-form-kind="rewards"] ' + a('reward-list'), el => {
-      const r = el.getBoundingClientRect();
-      const before = getComputedStyle(el, '::before');
+    const rewardsMetrics = await page.evaluate(() => {
+      const measure = el => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const orb = el.querySelector('.assistant-orb-mini');
+        return {
+          action: el.dataset.action,
+          text: el.innerText.trim(),
+          width: r.width,
+          height: r.height,
+          visualHeight: orb ? orb.getBoundingClientRect().height : r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
+          radius: parseFloat(cs.borderTopLeftRadius),
+          bg: cs.backgroundColor,
+          bgImage: cs.backgroundImage,
+          shadow: cs.boxShadow
+        };
+      };
       return {
-        text: el.innerText.trim(),
-        width: r.width,
-        height: r.height,
-        beforeBg: before.backgroundColor,
-        beforeBorderWidth: before.borderTopWidth
+        headerButtons: Array.from(document.querySelectorAll('.sheet[data-form-kind="rewards"] .sheet-header button')).map(measure),
+        giftHistory: measure(document.querySelector('.sheet[data-form-kind="rewards"] .gift-history'))
       };
     });
-    assert.equal(manageRewards.text, '管理礼品');
-    assert.ok(manageRewards.width >= 47.9 && manageRewards.height >= 47.9, 'reward-list button >= 48px');
-    assert.notEqual(manageRewards.beforeBg, 'rgba(0, 0, 0, 0)', 'reward-list renders visible pill fill');
-    assert.notEqual(manageRewards.beforeBorderWidth, '0px', 'reward-list renders visible pill border');
-
-    const giftHistory = await page.$eval('.sheet[data-form-kind="rewards"] .gift-history', el => {
-      const r = el.getBoundingClientRect();
-      return { text: el.innerText.trim(), width: r.width, height: r.height };
-    });
-    assert.equal(giftHistory.text, '记录');
-    assert.ok(giftHistory.width >= 47.9 && giftHistory.height >= 47.9, 'gift-history button >= 48px');
+    for (const btn of [...rewardsMetrics.headerButtons, rewardsMetrics.giftHistory]) {
+      assert.ok(btn.width >= 47.9 && btn.height >= 47.9, 'rewards button >= 48px (' + btn.action + ')');
+      assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, 'rewards button visualHeight ~36px (' + btn.action + ' = ' + btn.visualHeight + ')');
+      assert.ok(btn.radius >= 18, 'rewards button radius >= 18px (' + btn.action + ')');
+    }
+    const manageRewards = rewardsMetrics.headerButtons.find(b => b.action === 'reward-list');
+    assert.equal(manageRewards?.text, '管理礼品');
+    assert.notEqual(manageRewards?.bg, 'rgba(0, 0, 0, 0)');
+    assert.notEqual(manageRewards?.shadow, 'none');
+    const addRewardBtn = rewardsMetrics.headerButtons.find(b => b.action === 'reward-new');
+    assert.equal(addRewardBtn?.bgImage, 'none', 'reward-new uses soft-blue flat circle without dark gradient');
+    assert.equal(rewardsMetrics.giftHistory.text, '记录');
     await Q.shot(page, 'rewards-sheet-buttons');
+
+    await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });
+    const narrowHeaderOverflow = await page.evaluate(() => {
+      const sheet = document.querySelector('.sheet[data-form-kind="rewards"]');
+      const h = sheet.querySelector('.sheet-header');
+      return {
+        docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        headerOverflow: h.scrollWidth > h.clientWidth + 1
+      };
+    });
+    assert.equal(narrowHeaderOverflow.docOverflow, false, 'rewards 320px: no document horizontal overflow');
+    assert.equal(narrowHeaderOverflow.headerOverflow, false, 'rewards 320px: no sheet header overflow');
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
 
     await click(page, '.sheet[data-form-kind="rewards"] [data-action="form-close"]');
   });

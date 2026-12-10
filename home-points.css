@@ -57,26 +57,25 @@ html:has(.loading-screen, .points-home), body:has(.loading-screen, .points-home)
   background: #eef2f7; color: #334e70; box-shadow: 0 1px 2px rgba(30, 36, 46, .16);
 }
 .app-shell:has(.points-home, .partner-game-page, .reminders-screen) .avatar-camera-badge .icon { width: 12px; height: 12px; }
-.app-shell:has(.points-home, .partner-game-page, .reminders-screen) .header-tools .icon-button { color: var(--ledger-ink); border-color: transparent; background: none; box-shadow: none; }
+.app-shell:has(.points-home, .partner-game-page, .reminders-screen) .header-tools .icon-button:not(.header-manage-btn) { color: var(--ledger-ink); border-color: transparent; background: none; box-shadow: none; }
 .app-shell .header-tools .header-manage-btn {
-  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  width: auto; min-width: 48px; height: 48px; padding: 0 12px; border: 0; border-radius: 999px;
-  color: #2a5182; background: transparent; font-size: 13px; font-weight: 600; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  width: auto; min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #ffffff; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9, 0 1px 2px rgba(30, 36, 46, .04);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
 }
-.app-shell .header-tools .header-manage-btn::before {
-  content: ""; position: absolute; inset: 8px 0; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 999px; background: #ffffff;
-  box-shadow: 0 1px 2px rgba(30, 36, 46, .05); pointer-events: none;
-  transition: background-color .14s ease, border-color .14s ease;
-}
-.app-shell .header-tools .header-manage-btn .icon { width: 17px; height: 17px; color: #2a5182; }
-.app-shell .header-tools .header-manage-btn:focus-visible { outline: none; }
-.app-shell .header-tools .header-manage-btn:focus-visible::before { outline: 2px solid #2e578b; outline-offset: 2px; }
+.app-shell .header-tools .header-manage-btn .icon { width: 16px; height: 16px; color: #2a5182; }
+.app-shell .header-tools .header-manage-btn:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (hover: hover) {
-  .app-shell .header-tools .header-manage-btn:enabled:hover { color: #22436c; background: transparent; }
-  .app-shell .header-tools .header-manage-btn:enabled:hover::before { border-color: #b8cde3; background: #edf2f8; }
+  .app-shell .header-tools .header-manage-btn:enabled:hover {
+    color: #22436c; background-color: #edf2f8; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
 }
-.app-shell .header-tools .header-manage-btn:enabled:active::before { border-color: #2e578b; background: #dfe9f5; }
+.app-shell .header-tools .header-manage-btn:enabled:active {
+  background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #2e578b;
+}
 .app-shell:has(.points-home, .partner-game-page, .reminders-screen) .home-inbox-button { position: relative; justify-content: center; gap: 2px; color: #5c636e; border: 0; background: transparent; box-shadow: none; }
 .app-shell:has(.points-home, .partner-game-page, .reminders-screen) .home-inbox-button b { color: #2e578b; }
 .app-shell:has(.points-home, .partner-game-page, .reminders-screen) .nav-item { flex-direction: column; gap: 2px; padding: 3px 8px; border: 0; color: var(--ledger-muted); background: transparent; font-size: 12px; font-weight: 500; line-height: 15px; }
@@ -235,23 +234,16 @@ body:has(.points-home) #toast.points-receipt {
 .points-section-link.text-button,
 .trend-more,
 .trend-all {
-  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-  gap: 3px; min-width: 48px; min-height: 48px; padding: 0 10px 0 12px; border: 0; border-radius: 999px;
-  color: #2a5182; background: transparent; font: inherit; font-size: 13px; font-weight: 600; line-height: 19px; cursor: pointer; white-space: nowrap;
-}
-.points-section-link.text-button::before,
-.trend-more::before,
-.trend-all::before {
-  content: ""; position: absolute; inset: 8px 0; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; pointer-events: none;
-  transition: background-color .14s ease, border-color .14s ease;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  gap: 3px; min-width: 48px; height: 48px; min-height: 48px; padding: 0 11px 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #edf2f8; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9;
+  font: inherit; font-size: 13px; font-weight: 600; line-height: 19px; cursor: pointer; white-space: nowrap;
 }
 .points-section-link.text-button:focus-visible,
 .trend-more:focus-visible,
-.trend-all:focus-visible { outline: none; }
-.points-section-link.text-button:focus-visible::before,
-.trend-more:focus-visible::before,
-.trend-all:focus-visible::before { outline: 2px solid #2e578b; outline-offset: 2px; }
+.trend-all:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 .points-section-link.text-button .icon,
 .trend-more .icon,
 .trend-all .icon { width: 14px; height: 14px; margin: 0; flex: none; }
@@ -414,7 +406,7 @@ body:has(.points-home) #toast.points-receipt {
 .trend-empty { margin: 14px 0 6px; padding: 13px 0 4px; border-top: 1px solid var(--trend-rule); }
 .trend-empty strong { color: var(--trend-ink); font-size: 14px; font-weight: 600; }
 .trend-empty p { margin: 4px 0; color: var(--trend-muted); font-size: 13px; line-height: 20px; }
-.points-trend button:focus-visible, .points-week-filter select:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
+.points-trend button:not(.trend-more, .trend-all):focus-visible, .points-week-filter select:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
 .points-home .points-small-amount, .points-week-detail .points-small-amount { font-size: 15px; line-height: 1.4; }
 @media (min-width: 960px) and (min-aspect-ratio: 11/10) {
   .points-home { max-width: 1020px; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: max-content 1fr; grid-template-areas: "wallet trend" "recent trend"; align-items: start; gap: 28px clamp(28px,4.5vw,52px); padding-block: 24px 40px; }
@@ -433,16 +425,17 @@ body:has(.points-home) #toast.points-receipt {
 }
 @media (hover: hover) {
   .points-record-link:hover { background: #edf2f8; }
-  .points-section-link.text-button:hover, .trend-more:hover, .trend-all:hover { color: #22436c; background: transparent; }
-  .points-section-link.text-button:hover::before, .trend-more:hover::before, .trend-all:hover::before { border-color: #b8cde3; background: #dfe9f5; }
+  .points-section-link.text-button:hover, .trend-more:hover, .trend-all:hover {
+    color: #22436c; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
   .trend-entry:hover, .trend-highlight:hover, .points-behavior-entry:hover, .points-category-change:hover { color: #2a5182; background: #edf2f8; }
   .points-home .points-add:hover { background: linear-gradient(180deg, #2d5587, #22426b); border-color: #1c385c; color: white; }
   .points-home .points-redeem:hover { background: #eceae2; }
 }
 
-.points-section-link.text-button:active::before,
-.trend-more:active::before,
-.trend-all:active::before { border-color: #2e578b; background: #d5e4f5; }
+.points-section-link.text-button:active,
+.trend-more:active,
+.trend-all:active { background-color: #d5e4f5; box-shadow: inset 0 0 0 1px #2e578b; }
 /* Everyday forms share the ledger's controls. Companion locations keep their scenery. */
 .sheet.ledger-sheet, .sheet.ledger-parent-sheet, .saas-card, body.view-reminders {
   --paper: #fcfbf8; --ink: #1e242e; --muted: #5c636e; --rule: #e6e3dc; --tint: #f1efe8;
@@ -507,31 +500,50 @@ body[data-world-layout="page"] .sheet.ledger-sheet[data-form-kind] {
 body.view-reminders { --action-primary: #2e578b; --tint: #edf2f8; }
 body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { background: var(--app-paper); color: var(--ink); }
 .view-reminders .home-header, .view-reminders .bottom-nav { border-color: #e6e3dc; background: var(--app-paper); box-shadow: none; }
-.view-reminders .home-header .icon-button {
+.view-reminders .home-header .icon-button:not(.header-manage-btn) {
   color: var(--ink); background: transparent; border: 0; border-radius: 12px; box-shadow: none;
 }
 .view-reminders .app-shell .reminders-screen { width: 100%; max-width: 640px; margin-inline: auto; padding: 14px clamp(16px, 5vw, 32px) 28px; }
 .reminders-screen .reminder-heading h2, .reminders-screen .advance-events h3 { color: var(--ink); }
-.reminders-screen .nav-add { color: #fff; background: var(--action-primary); box-shadow: none; }
+.reminders-screen .nav-add {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: auto; min-width: 48px; height: 48px; min-height: 48px; padding: 0 14px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #ffffff; background: #2e578b; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #22436c; font-size: 13.5px; font-weight: 600; white-space: nowrap;
+}
+.reminders-screen .nav-add .icon { width: 16px; height: 16px; margin: 0; stroke-width: 2.3; }
+.reminders-screen .nav-add:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
+@media (hover: hover) {
+  .reminders-screen .nav-add:enabled:hover { background: #22436c; box-shadow: inset 0 0 0 1px #1c385c; }
+}
 .calendar-actions, .calendar-month { display: flex; align-items: center; gap: 8px; }
 .calendar-actions .btn { min-height: 48px; color: var(--action-secondary-ink); border-color: var(--rule); background: var(--paper); }
 .reminder-calendar { padding: 8px 0 12px; border-bottom: 1px solid var(--rule); }
 .calendar-month { justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.calendar-month-title, .calendar-month-nav { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.calendar-month-title, .calendar-month-nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .calendar-month h3, .calendar-agenda-heading { font-size: 17px; color: var(--ink); }
 .calendar-month-button, .calendar-day { min-height: 48px; border: 0; border-radius: 10px; color: var(--ink); background: none; }
-.calendar-month-button { min-width: 48px; font-size: 25px; }
-.calendar-today-btn { position: relative; isolation: isolate; min-height: 48px; padding: 0 12px; color: #2a5182; background: transparent; font-size: 13px; font-weight: 600; }
-.calendar-today-btn::before {
-  content: ""; position: absolute; inset: 8px 0; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; pointer-events: none;
-  transition: background-color .14s ease, border-color .14s ease;
+.calendar-month-button {
+  width: 48px; min-width: 48px; height: 48px; padding: 0;
+  border: 6px solid transparent; border-radius: 999px;
+  color: #47505c; background-color: #f3f1eb; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #e6e3dc; font-size: 20px; line-height: 1;
 }
-.calendar-today-btn:focus-visible { outline: none; }
-.calendar-today-btn:focus-visible::before { outline: 2px solid #2e578b; outline-offset: 2px; }
+.calendar-month-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (hover: hover) {
-  .calendar-today-btn:enabled:hover { background: transparent; color: #22436c; }
-  .calendar-today-btn:enabled:hover::before { border-color: #b8cde3; background: #dfe9f5; }
+  .calendar-month-button:enabled:hover { color: #1e242e; background-color: #e9e5dc; box-shadow: inset 0 0 0 1px #d5d0c7; }
+}
+.calendar-today-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #edf2f8; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.calendar-today-btn:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
+@media (hover: hover) {
+  .calendar-today-btn:enabled:hover { color: #22436c; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #b8cde3; }
 }
 .calendar-weekdays, .calendar-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); text-align: center; }
 .calendar-weekdays { margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid #efede7; color: var(--muted); font-size: 11px; font-weight: 600; }
@@ -606,11 +618,15 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .sheet.ledger-award-dialog .authorization-summary { display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .sheet.global-dialog .sheet-header .icon-button,
 .sheet.ledger-award-dialog .sheet-header .icon-button {
-  width: 48px; min-width: 48px; min-height: 48px; border: 0; border-radius: 12px;
-  color: #5c636e; background: transparent; box-shadow: none;
+  width: 48px; min-width: 48px; height: 48px; min-height: 48px; padding: 0;
+  border: 6px solid transparent; border-radius: 999px;
+  color: #47505c; background-color: #f3f1eb; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #e6e3dc;
 }
+.sheet.global-dialog .sheet-header .icon-button .icon,
+.sheet.ledger-award-dialog .sheet-header .icon-button .icon { width: 18px; height: 18px; }
 .sheet.global-dialog .sheet-header .icon-button:focus-visible,
-.sheet.ledger-award-dialog .sheet-header .icon-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -3px; }
+.sheet.ledger-award-dialog .sheet-header .icon-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 .ledger-award-summary {
   display: grid; width: 100%; grid-template-columns: minmax(0,1fr) fit-content(44%); grid-template-areas: "child child" "name score" "time time";
   align-items: baseline; column-gap: 12px; row-gap: 7px; padding: 16px; border-radius: 17px; background: #edf2f8;
@@ -697,29 +713,33 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-section-title { display: flex; align-items: center; gap: 4px; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage,
 .sheet.ledger-sheet .award-choices-heading .text-button {
-  position: relative; isolation: isolate; min-width: 48px; min-height: 48px; padding: 0 12px; border: 0; border-radius: 999px;
-  color: #2a5182; background: transparent; box-shadow: none; font-size: 13px; font-weight: 600;
-}
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage::before,
-.sheet.ledger-sheet .award-choices-heading .text-button::before {
-  content: ""; position: absolute; inset: 8px 0; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 999px; background: #ffffff; pointer-events: none;
-  transition: background-color .14s ease, border-color .14s ease;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #ffffff; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9; font-size: 13.5px; font-weight: 600; white-space: nowrap;
 }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:focus-visible,
-.sheet.ledger-sheet .award-choices-heading .text-button:focus-visible { outline: none; }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:focus-visible::before,
-.sheet.ledger-sheet .award-choices-heading .text-button:focus-visible::before { outline: 2px solid #2e578b; outline-offset: 2px; }
+.sheet.ledger-sheet .award-choices-heading .text-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (hover: hover) {
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:hover,
-  .sheet.ledger-sheet .award-choices-heading .text-button:hover { background: transparent; }
-  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:hover::before,
-  .sheet.ledger-sheet .award-choices-heading .text-button:hover::before { border-color: #b8cde3; background: #edf2f8; }
+  .sheet.ledger-sheet .award-choices-heading .text-button:hover {
+    color: #22436c; background-color: #edf2f8; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
 }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:active::before,
-.sheet.ledger-sheet .award-choices-heading .text-button:active::before { color: #2a5182; border-color: #2e578b; background: #dfe9f5; }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 5px; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 12px; color: #2a5182; background: #edf2f8; font-size: 14px; line-height: 22px; font-weight: 600; box-shadow: none; }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award .icon { width: 17px; height: 17px; margin: 0; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage:active,
+.sheet.ledger-sheet .award-choices-heading .text-button:active {
+  color: #2a5182; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #2e578b;
+}
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; gap: 4px;
+  height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #edf2f8; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9; font-size: 13.5px; line-height: 20px; font-weight: 600; white-space: nowrap;
+}
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award .icon { width: 16px; height: 16px; margin: 0; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-tools { margin-bottom: 16px; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-search input { padding-left: 14px; border: 1px solid #d5d0c7; border-radius: 12px; color: #1e242e; background: #fff; box-shadow: none; font-size: 16px; }
 .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-search input::placeholder { color: #6c727c; }
@@ -772,8 +792,6 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 }
 .sheet.ledger-sheet[data-form-kind="pointItem"] .template-help { margin: 0 0 24px; padding: 0 0 18px; border-bottom: 1px solid #e6e3dc; color: #5c636e; font-size: 13px; line-height: 22px; }
 .sheet.ledger-sheet:is([data-form-kind="pointItem"], [data-form-kind="reward"]) .btn.danger { min-height: 48px; margin-top: 4px; padding: 11px 14px; border: 1px solid #e8c7c6; border-radius: 11px; color: #a63c3a; background: #fff; box-shadow: none; font-size: 14px; }
-.sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create { gap: 5px; min-height: 48px; padding-inline: 12px; border: 1px solid #d2dde9; border-radius: 12px; color: #2a5182; background: #edf2f8; box-shadow: none; font-size: 14px; line-height: 22px; font-weight: 600; }
-.sheet.ledger-sheet:is([data-form-kind="point-list"], [data-form-kind="pointCategories"]) .template-create .icon { width: 17px; height: 17px; margin: 0; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-list { overflow: hidden; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-row { gap: 12px; min-height: 82px; padding: 16px 0; border-bottom: 1px solid #e6e3dc; border-radius: 0; color: #1e242e; background: transparent; }
 .sheet.ledger-sheet[data-form-kind="point-list"] .manage-row:last-child { border-bottom: 1px solid #e6e3dc; }
@@ -810,11 +828,12 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 }
 @media (hover: hover) and (pointer: fine) {
   .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card:hover { background: #edf2f8; }
-  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award:hover, .sheet.ledger-sheet[data-form-kind="point-list"] .template-create:hover { background: #dfe9f5; }
+  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award:hover { color: #22436c; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #b8cde3; }
   .sheet.ledger-sheet[data-form-kind="point-list"] .manage-row:hover { background: #f7f6f2; }
 }
 @media (forced-colors: active) {
-  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card, .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award, .sheet.ledger-sheet[data-form-kind="point-list"] .template-create { border: 1px solid ButtonText; }
+  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-grid .behavior-card { border: 1px solid ButtonText; }
+  .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-custom-award { outline: 1px solid ButtonText; outline-offset: -6px; }
 }
 
 /* The detail sheet uses the same analysis as the home chart. */
@@ -822,7 +841,7 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .points-week-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .points-summary-range { color: #5c636e; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .points-week-filter { display: flex; align-items: center; min-width: 0; max-width: 55%; color: #5c636e; font-size: 13px; }
-.points-week-filter select { min-width: 0; max-width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid #d5d0c7; border-radius: 10px; color: #1e242e; background: #ffffff; font: inherit; font-size: 13px; font-weight: 550; }
+.points-week-filter select { min-width: 0; max-width: 100%; min-height: 36px; height: 36px; padding: 0 12px; border: 1px solid #d2dde9; border-radius: 999px; color: #1e242e; background: #ffffff; font: inherit; font-size: 13px; font-weight: 550; }
 .week-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin: 0 0 14px; padding: 3px; border: 0; border-radius: 14px; background: #f1efe8; box-shadow: none; }
 .week-tabs .day-tab { min-width: 0; min-height: 44px; padding: 8px 4px; border: 0; border-radius: 11px; color: var(--ledger-muted, #5c636e); background: transparent; box-shadow: none; font-size: 14px; font-weight: 500; line-height: 20px; }
 .week-tabs .day-tab.active { color: #2a5182; background: #ffffff; box-shadow: 0 1px 3px rgba(30, 36, 46, .08); font-weight: 650; }
@@ -919,29 +938,44 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .sheet.ledger-sheet[data-form-kind] .sheet-heading { padding-inline: 10px 8px; }
 .sheet.ledger-sheet[data-form-kind] .sheet-nav-start + .sheet-heading { padding-inline: 4px 8px; }
 .sheet.ledger-sheet[data-form-kind] .sheet-heading h2 { color: #1e242e; font-size: 19px; line-height: 26px; font-weight: 650; }
-.sheet.ledger-sheet[data-form-kind] .sheet-nav-actions { gap: 4px; }
+.sheet.ledger-sheet[data-form-kind] .sheet-nav-actions { gap: 0; }
 .sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button {
-  width: 48px; min-width: 48px; min-height: 48px; padding: 0; border: 0; border-radius: 12px; color: #5c636e; background: transparent; box-shadow: none;
+  width: 48px; min-width: 48px; height: 48px; min-height: 48px; padding: 0;
+  border: 6px solid transparent; border-radius: 999px;
+  color: #47505c; background-color: #f3f1eb; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #e6e3dc;
 }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button.nav-add { color: #2a5182; border: 1px solid #d2dde9; background: #edf2f8; }
-.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .sheet-header .icon-button[aria-expanded="true"] { color: #2a5182; background: #edf2f8; }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button.nav-add .icon { width: 25px; height: 25px; }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create) {
-  position: relative; isolation: isolate; min-height: 48px; padding: 0 12px; border: 0; border-radius: 12px;
-  color: #2a5182; background: transparent; font-size: 13.5px; font-weight: 600;
+.sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button .icon { width: 18px; height: 18px; }
+.sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button.nav-add {
+  color: #2a5182; background-color: #edf2f8; background-image: none; box-shadow: inset 0 0 0 1px #d2dde9;
 }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create)::before {
-  content: ""; position: absolute; inset: 7px 0; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 11px; background: #edf2f8; pointer-events: none;
-  transition: background-color .14s ease, border-color .14s ease;
+.sheet.ledger-sheet[data-form-kind="behaviorPicker"] .sheet-header .icon-button[aria-expanded="true"] {
+  color: #2a5182; background-color: #edf2f8; box-shadow: inset 0 0 0 1px #d2dde9;
 }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create):focus-visible { outline: none; }
-.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create):focus-visible::before { outline: 2px solid #2e578b; outline-offset: 2px; }
+.sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button.nav-add .icon { width: 18px; height: 18px; stroke-width: 2.3; }
+.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button,
+.sheet.ledger-sheet[data-form-kind] .sheet-header .template-create {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #edf2f8; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9; font-size: 13.5px; line-height: 20px; font-weight: 600; white-space: nowrap;
+}
+.sheet.ledger-sheet[data-form-kind] .sheet-header .template-create .icon { width: 16px; height: 16px; margin: 0; }
+.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:focus-visible,
+.sheet.ledger-sheet[data-form-kind] .sheet-header .template-create:focus-visible,
+.sheet.ledger-sheet[data-form-kind] button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (hover: hover) {
-  .sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create):enabled:hover { background: transparent; color: #22436c; }
-  .sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create):enabled:hover::before { border-color: #b8cde3; background: #dfe9f5; }
+  .sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:enabled:hover,
+  .sheet.ledger-sheet[data-form-kind] .sheet-header .template-create:enabled:hover,
+  .sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button.nav-add:enabled:hover {
+    color: #22436c; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
 }
-.sheet.ledger-sheet[data-form-kind] button:focus-visible { outline: 2px solid #2e578b; outline-offset: -3px; }
+.sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:enabled:active,
+.sheet.ledger-sheet[data-form-kind] .sheet-header .template-create:enabled:active {
+  background-color: #d5e4f5; box-shadow: inset 0 0 0 1px #2e578b;
+}
 .sheet.ledger-sheet[data-form-kind] .sheet-body {
   padding: 16px 24px 24px; padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
   scrollbar-color: #d5d0c7 transparent;
@@ -974,10 +1008,14 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-balance small { margin-left: 5px; font-size: 13px; font-weight: 500; letter-spacing: 0; }
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history {
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
-  width: auto; min-width: 48px; min-height: 48px; gap: 5px; margin: 0; padding: 0 12px; border: 0; border-radius: 12px; color: #6e5638; background: transparent; box-shadow: none;
+  width: auto; min-width: 48px; height: 48px; min-height: 48px; gap: 5px; margin: 0; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #6e5638; background-color: #ffffff; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d9ccb6;
 }
-.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history .icon { width: 18px; height: 18px; margin: 0; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history .icon { width: 16px; height: 16px; margin: 0; }
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history span { font-size: 13px; line-height: 18px; font-weight: 600; white-space: nowrap; }
+.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .ledger-gift-filters {
   gap: 0; margin: 0 0 13px; padding: 3px; border: 0; border-radius: 13px; background: #f1efe8; box-shadow: none;
 }
@@ -1062,17 +1100,21 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .short-form-viewport :is(.sheet.ledger-gift-sheet[data-form-kind="request"], .sheet.ledger-gift-sheet[data-form-kind="approve"], .sheet.ledger-gift-auth) .gift-price { font-size: 21px; line-height: 25px; }
 @media (hover: hover) {
   .sheet.ledger-gift-sheet[data-form-kind="rewards"] .reward-card:hover { background: #f7f6f2; }
-  .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history:hover { background: #f1efe8; }
+  .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history:hover {
+    background-color: #f1efe8; box-shadow: inset 0 0 0 1px #cbb89d;
+  }
   .sheet.ledger-sheet[data-form-kind] .sheet-header .icon-button:not(.nav-add):hover,
   .sheet.global-dialog .sheet-header .icon-button:hover,
-  .sheet.ledger-award-dialog .sheet-header .icon-button:hover,
+  .sheet.ledger-award-dialog .sheet-header .icon-button:hover {
+    color: #1e242e; background-color: #e9e5dc; box-shadow: inset 0 0 0 1px #d5d0c7;
+  }
   .view-reminders .app-header .icon-button:not(.header-manage-btn):hover { background: #f1efe8; color: #1e242e; }
   .sheet.ledger-sheet[data-form-kind] .sheet-footer > .btn.outline:not(.gift-apply-later):enabled:hover { background: #f7f6f2; border-color: #c6c1b7; }
   .sheet.ledger-sheet[data-form-kind] .sheet-footer > .primary:enabled:hover { background: #264975; border-color: #1c385c; }
 }
 @media (forced-colors: active) {
-  .sheet.ledger-gift-sheet[data-form-kind], .sheet.ledger-gift-sheet[data-form-kind] .btn, .sheet.ledger-gift-sheet[data-form-kind] .filter-tab, .sheet.ledger-gift-sheet[data-form-kind] .gift-history, .sheet.ledger-gift-sheet[data-form-kind="rewards"] .reward-symbol { border: 1px solid ButtonText; }
-  .points-section-link.text-button::before, .trend-more::before, .trend-all::before, .calendar-today-btn::before, .header-manage-btn::before, .sheet.ledger-sheet[data-form-kind] .sheet-header .text-button:not(.template-create)::before, .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage::before, .sheet.ledger-sheet .award-choices-heading .text-button::before { border: 1px solid ButtonText; }
+  .sheet.ledger-gift-sheet[data-form-kind], .sheet.ledger-gift-sheet[data-form-kind] .btn, .sheet.ledger-gift-sheet[data-form-kind] .filter-tab, .sheet.ledger-gift-sheet[data-form-kind="rewards"] .reward-symbol { border: 1px solid ButtonText; }
+  .points-section-link.text-button, .trend-more, .trend-all, .calendar-today-btn, .calendar-month-button, .header-manage-btn, .home-inbox-button, .reminders-screen .nav-add, .reminders-screen .day-tab, .reminders-screen .reminder-toolbar .text-button, .sheet.ledger-sheet[data-form-kind] .sheet-header :is(.icon-button, .text-button, .template-create), .sheet.global-dialog .sheet-header .icon-button, .sheet.ledger-award-dialog .sheet-header .icon-button, .sheet.ledger-sheet[data-form-kind="behaviorPicker"] .picker-manage, .sheet.ledger-sheet .award-choices-heading .text-button, .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history { outline: 1px solid ButtonText; outline-offset: -6px; }
   .points-home .trend-disclosure-toggle, .sheet.ledger-sheet .point-categories-entry .menu-row, .record-category-edit, .sheet.ledger-sheet[data-form-kind="points"] .template-duplicate .text-button, .sheet.ledger-sheet .point-category-create { border: 1px solid ButtonText; }
   .sheet.ledger-gift-sheet[data-form-kind] .reward-card { border-color: CanvasText; }
   .sheet.ledger-gift-sheet[data-form-kind] .filter-tab.active { color: HighlightText; background: Highlight; }
@@ -1413,17 +1455,38 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 
 /* Reminders: Today-first agenda with optional collapsible calendar. */
 .reminders-screen .reminder-toolbar { flex-wrap: wrap; gap: 8px; padding-bottom: 4px; border-bottom: 0; }
-.reminders-screen .reminder-toolbar-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.reminders-screen .reminder-heading .text-button,
+.reminders-screen .reminder-toolbar-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-left: auto; }
 .reminders-screen .reminder-toolbar .text-button {
-  min-height: 48px; padding: 6px 12px; border: 1px solid #d2dde9; border-radius: 12px; color: #2a5182;
-  background: #ffffff; box-shadow: 0 1px 2px rgba(30, 36, 46, .04);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 48px; height: 48px; min-height: 48px; padding: 0 13px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #ffffff; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9, 0 1px 2px rgba(30, 36, 46, .04);
+  font-size: 13.5px; font-weight: 600; white-space: nowrap;
+}
+.reminders-screen .reminder-toolbar .text-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
+@media (hover: hover) {
+  .reminders-screen .reminder-toolbar .text-button:enabled:hover {
+    color: #22436c; background-color: #edf2f8; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
 }
 .reminders-screen [data-action="reminder-calendar-toggle"][aria-expanded="true"] {
-  background: #edf2f8; border-color: #2e578b; color: #2a5182; font-weight: 650;
+  background-color: #edf2f8; box-shadow: inset 0 0 0 1px #2e578b; color: #2a5182; font-weight: 650;
 }
-.reminders-screen .day-tabs { padding: 3px; border-radius: 15px; background: #f1efe8; }
-.reminders-screen .day-tab.active { color: #2a5182; background: #ffffff; box-shadow: 0 1px 2px rgba(30, 36, 46, .08); }
+.reminders-screen .day-tabs {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center;
+  padding: 0 3px; border-radius: 999px; background: transparent;
+}
+.reminders-screen .day-tabs::before {
+  content: ""; position: absolute; inset: 4px 0; z-index: -1;
+  border-radius: 999px; background: #f1efe8; pointer-events: none;
+}
+.reminders-screen .day-tab {
+  min-height: 48px; height: 48px; padding: 0 12px;
+  border-block: 6px solid transparent; border-inline: 0; border-radius: 999px;
+  background-color: transparent; background-clip: padding-box; font-size: 13.5px;
+}
+.reminders-screen .day-tab.active { color: #2a5182; background-color: #ffffff; box-shadow: 0 1px 2px rgba(30, 36, 46, .08); }
 .reminders-screen .calendar-day { border-radius: 0; }
 .reminders-screen .calendar-day[aria-pressed="true"] { border-radius: 10px; }
 @media (hover: hover) {
@@ -1487,8 +1550,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
 .sheet.ledger-sheet[data-form-kind] .sheet-footer > .primary:enabled,
 .sheet.ledger-award-dialog .sheet-footer > .primary:enabled,
 .sheet .gift-choice-row > .gift-quick-redeem:enabled,
-.view-reminders .btn.primary:enabled,
-.reminders-screen .nav-add:enabled {
+.view-reminders .btn.primary:enabled {
   border-color: #22436c; color: #ffffff;
   background: linear-gradient(180deg, #356096, #294e7d);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 6px 14px -8px rgba(34, 67, 108, .44);
@@ -1499,8 +1561,7 @@ body .sheet.ledger-gift-sheet[data-form-kind]:not(.global-dialog) {
   .sheet.ledger-award-dialog .sheet-footer > .primary:enabled:hover,
   .sheet .gift-choice-row > .gift-quick-redeem:enabled:hover,
   .points-home .points-main-actions .points-add:enabled:hover,
-  .view-reminders .btn.primary:enabled:hover,
-  .reminders-screen .nav-add:enabled:hover {
+  .view-reminders .btn.primary:enabled:hover {
     border-color: #1c385c;
     background: linear-gradient(180deg, #2d5587, #22426b);
   }
@@ -1538,9 +1599,6 @@ body .saas-main .saas-card {
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-wallet {
   padding: 14px 16px; border: 1px solid #e4d8c3; border-radius: 20px;
   background: linear-gradient(155deg, #f8f3ea, #fcfbf8); box-shadow: var(--sb-shadow-soft);
-}
-.sheet.ledger-gift-sheet[data-form-kind="rewards"] .gift-history {
-  border: 1px solid #e4d8c3; border-radius: 14px; background: #ffffff; box-shadow: 0 1px 2px rgba(30, 36, 46, .04);
 }
 .sheet.ledger-gift-sheet[data-form-kind="rewards"] .request-strip {
   padding: 14px 16px; border: 1px solid #e4d8c3; border-radius: 20px;
@@ -1636,12 +1694,17 @@ body .saas-main .saas-card {
 
 /* Home r3 · three-tier grid: one card shell, one horizontal rhythm, one 22px gutter. */
 .app-shell:has(.points-home, .partner-game-page) .home-inbox-button {
-  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center;
-  gap: 5px; min-width: 48px; min-height: 48px; padding: 0 11px; border: 0; color: #2a5182; background: transparent; box-shadow: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 48px; height: 48px; min-height: 48px; padding: 0 12px;
+  border-block: 6px solid transparent; border-inline: 2px solid transparent; border-radius: 999px;
+  color: #2a5182; background-color: #edf2f8; background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px #d2dde9;
 }
-.app-shell:has(.points-home, .partner-game-page) .home-inbox-button::before {
-  content: ""; position: absolute; inset: 8px 2px; z-index: -1;
-  border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; pointer-events: none;
+.app-shell:has(.points-home, .partner-game-page) .home-inbox-button:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
+@media (hover: hover) {
+  .app-shell:has(.points-home, .partner-game-page) .home-inbox-button:enabled:hover {
+    color: #22436c; background-color: #dfe9f5; box-shadow: inset 0 0 0 1px #b8cde3;
+  }
 }
 .app-shell:has(.points-home, .partner-game-page) .home-inbox-button .icon { flex: none; width: 15px; height: 15px; margin: 0; color: #2a5182; }
 .app-shell:has(.points-home, .partner-game-page) .home-inbox-button span {
@@ -1702,7 +1765,7 @@ body .saas-main .saas-card {
 .points-home .trend-more,
 .points-home .points-recent .points-section-link.text-button,
 .points-home .child-requests-card .points-section-link.text-button {
-  min-height: 48px; margin-block: -10px; padding: 0 10px 0 12px; color: #2a5182; font-size: 13px; font-weight: 600;
+  min-height: 48px; margin-block: -10px; padding: 0 11px 0 13px; color: #2a5182; font-size: 13px; font-weight: 600;
 }
 .points-home .trend-brief { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 0; }
 .points-home .trend-brief strong { color: #1e242e; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -.03em; }
