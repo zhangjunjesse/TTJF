@@ -98,9 +98,9 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M3 11v6M8.5 7.5v13M14 3.5v21M19.5 7.5v13M25 11v6' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 @media (hover: hover) {
-  .assistant-sheet-entry:hover { background: #edf2f8; }
+  .assistant-sheet-entry:hover { background-color: #edf2f8; }
 }
-.assistant-sheet-entry:active { background: #dfe9f5; }
+.assistant-sheet-entry:active { background-color: #dfe9f5; }
 .assistant-launcher:focus-visible { outline: 2px solid #2e578b; outline-offset: 1px; }
 .assistant-sheet-entry:focus-visible { outline: 2px solid #2e578b; outline-offset: -4px; }
 @media (forced-colors: active) {
