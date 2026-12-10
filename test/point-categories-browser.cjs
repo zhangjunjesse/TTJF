@@ -93,6 +93,30 @@ async function confirm() {
     await page.waitForFunction(() => { const ui=window.FamilyDemo.getUI(); return !ui.auth && !ui.pending; });
   }
 }
+async function assertNoIosZoomInputs(target, label) {
+  const layout = await target.evaluate(() => {
+    const controls = Array.from(document.querySelectorAll('.sheet input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), .sheet textarea, .sheet select'))
+      .filter(el => el.getClientRects().length > 0)
+      .map(el => ({
+        tag: el.tagName,
+        name: el.name || el.id || '',
+        fontSize: parseFloat(getComputedStyle(el).fontSize)
+      }));
+    return {
+      controls,
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      htmlTouchAction: getComputedStyle(document.documentElement).touchAction,
+      bodyTouchAction: getComputedStyle(document.body).touchAction
+    };
+  });
+  assert.ok(layout.scrollWidth <= layout.innerWidth + 1, label + ': no horizontal overflow (' + layout.scrollWidth + ' <= ' + layout.innerWidth + ')');
+  for (const c of layout.controls) {
+    assert.ok(c.fontSize >= 16, label + ': ' + c.tag + ' [' + c.name + '] font-size must be >= 16px to prevent iOS Safari zoom (got ' + c.fontSize + 'px)');
+  }
+  assert.equal(layout.htmlTouchAction, 'manipulation', label + ': html touch-action prevents double-tap zoom');
+  assert.equal(layout.bodyTouchAction, 'manipulation', label + ': body touch-action prevents double-tap zoom');
+}
 async function history() {
   await Q.check('A parent can classify an old award without changing its value and see the comparison after reload', async () => {
     const before = await stored();
@@ -119,6 +143,7 @@ async function history() {
     assert.equal(await page.$('.sheet-body [name="archived"]'), null);
     await click(page, action('point-category-new'));
     await page.waitForSelector('.sheet[data-form-kind="pointCategory"]', { visible: true });
+    await assertNoIosZoomInputs(page, 'pointCategory');
     assert.equal(await page.$('#editor-form [name="archived"]'), null, 'Archived dropdown is removed from UI');
     await B.fillForm(page, { name: '音乐练习', note: '鼓励每天练琴和乐理打卡' });
     assert.equal(await page.$eval('#category-note-len', n => n.textContent), '11 / 200');
@@ -152,6 +177,7 @@ async function history() {
     // Close and verify homeWeek comparison table and category detail reflect the renamed category and note.
     await click(page, '.sheet[data-form-kind="pointCategories"] .sheet-back-btn');
     await page.waitForSelector('.sheet[data-form-kind="homeWeek"]', { visible: true });
+    await assertNoIosZoomInputs(page, 'homeWeek');
     assert.match(await page.$eval('.points-category-table', node => node.textContent), /自主学习/);
     await page.select('#home-week-filter', 'category:study');
     await page.waitForSelector('.trend-category-note', { visible: true });

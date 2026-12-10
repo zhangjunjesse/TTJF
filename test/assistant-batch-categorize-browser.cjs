@@ -157,7 +157,8 @@ Q.execute(async () => {
       rows: document.querySelectorAll('.batch-cat-row').length,
       saveText: document.querySelector('.sheet-save')?.textContent || '',
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      minSelectHeight: Math.min(...Array.from(document.querySelectorAll('.batch-cat-select')).map(el => el.getBoundingClientRect().height))
+      minSelectHeight: Math.min(...Array.from(document.querySelectorAll('.batch-cat-select')).map(el => el.getBoundingClientRect().height)),
+      minSelectFontSize: Math.min(...Array.from(document.querySelectorAll('.batch-cat-select')).map(el => parseFloat(getComputedStyle(el).fontSize)))
     }));
     assert.match(initialSheet.summary, /待归类 18 笔 · 共 71 分/);
     assert.match(initialSheet.safe, /只更新记录所属分类，不改变已得分数和兑换积分/);
@@ -165,6 +166,7 @@ Q.execute(async () => {
     assert.equal(initialSheet.saveText, '确认归类 18 笔');
     assert.equal(initialSheet.overflow, false);
     assert.ok(initialSheet.minSelectHeight >= 48, 'Expected >=48px select touch target: ' + initialSheet.minSelectHeight);
+    assert.ok(initialSheet.minSelectFontSize >= 16, 'Expected >=16px select font-size to prevent iOS zoom: ' + initialSheet.minSelectFontSize);
 
     // Check 320px responsiveness with no horizontal overflow and >= 48px touch target.
     await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });

@@ -12,8 +12,8 @@
   --sb-shadow-pop: 0 2px 6px rgba(30, 36, 46, .06), 0 24px 60px -22px rgba(30, 36, 46, .30);
   --sb-ring: 0 0 0 4px rgba(46, 87, 139, .18);
 }
-html { width: 100%; height: 100%; overflow: hidden; -webkit-text-size-adjust: 100%; }
-body { position: fixed; inset: 0; margin: 0; overflow: hidden; background: #f4f2ed; color: #1e242e; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+html { width: 100%; height: 100%; overflow: hidden; -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+body { position: fixed; inset: 0; margin: 0; overflow: hidden; touch-action: manipulation; background: #f4f2ed; color: #1e242e; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
 /* Keep the installed app's canvas the same color as its launch theme across views. */
 @media (display-mode: standalone) {
   :root, :root > body { background-color: var(--app-paper); }
