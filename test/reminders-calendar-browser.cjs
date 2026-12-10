@@ -8,6 +8,12 @@ const { action: a, click } = Q;
 Q.execute(async () => {
   Q.phase('reminders-calendar');
   Q.report.command = 'node test/reminders-calendar-browser.cjs';
+  const assertInsetOnlyShadow = (shadow, label) => {
+    if (!shadow || shadow === 'none') return;
+    for (const layer of shadow.split(/,(?![^(]*\))/)) {
+      assert.ok(/\binset\b/.test(layer), label + ' must not draw outer box-shadow outside padding-box (' + shadow + ')');
+    }
+  };
   const env = await Q.initialize();
   env.clock(Date.parse('2026-12-09T10:00:00+08:00'));
   const page = await env.newPage({ width: 390, height: 844, controlledClock: true });
@@ -76,7 +82,16 @@ Q.execute(async () => {
       });
       const headerButtons = Array.from(document.querySelectorAll('.app-header .header-tools button')).map(el => {
         const r = el.getBoundingClientRect();
-        return { action: el.dataset.action, text: el.innerText.trim(), width: r.width, height: r.height };
+        const cs = getComputedStyle(el);
+        return {
+          action: el.dataset.action,
+          text: el.innerText.trim(),
+          width: r.width,
+          height: r.height,
+          isManage: el.classList.contains('header-manage-btn'),
+          backgroundClip: cs.backgroundClip,
+          boxShadow: cs.boxShadow
+        };
       });
       const reminderButtons = Array.from(document.querySelectorAll('.reminders-screen .nav-add, .reminders-screen .day-tab, .reminders-screen .reminder-toolbar .text-button, .calendar-today-btn, .calendar-month-button')).map(el => {
         const r = el.getBoundingClientRect();
@@ -86,7 +101,9 @@ Q.execute(async () => {
           width: r.width,
           height: r.height,
           visualHeight: r.height - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth),
-          radius: parseFloat(cs.borderTopLeftRadius)
+          radius: parseFloat(cs.borderTopLeftRadius),
+          backgroundClip: cs.backgroundClip,
+          boxShadow: cs.boxShadow
         };
       });
       return {
@@ -111,11 +128,17 @@ Q.execute(async () => {
     }
     for (const btn of measured.headerButtons) {
       assert.ok(btn.width >= 47.9 && btn.height >= 47.9, viewportName + ': header button >= 48px (' + btn.action + ')');
+      if (btn.isManage) {
+        assert.equal(btn.backgroundClip, 'padding-box', viewportName + ': header manage button clips background to padding-box');
+        assertInsetOnlyShadow(btn.boxShadow, viewportName + ': header manage button');
+      }
     }
     for (const btn of measured.reminderButtons) {
       assert.ok(btn.width >= 47.9 && btn.height >= 47.9, viewportName + ': reminder button >= 48px (' + btn.action + ')');
       assert.ok(btn.visualHeight >= 34.5 && btn.visualHeight <= 37.5, viewportName + ': reminder button visualHeight ~36px (' + btn.action + ' = ' + btn.visualHeight + ')');
       assert.ok(btn.radius >= 18, viewportName + ': reminder button pill/circle radius >= 18px (' + btn.action + ')');
+      assert.equal(btn.backgroundClip, 'padding-box', viewportName + ': reminder button clips background to padding-box (' + btn.action + ')');
+      assertInsetOnlyShadow(btn.boxShadow, viewportName + ': reminder button (' + btn.action + ')');
     }
     const manageBtn = measured.headerButtons.find(b => b.action === 'preferences');
     assert.equal(manageBtn?.text, '管理', viewportName + ': header preferences button shows 管理');
@@ -139,6 +162,16 @@ Q.execute(async () => {
     assert.ok(await page.$('.calendar-day[data-id="2026-12-10"] .calendar-day-pill.is-event'));
     assert.ok(await page.$('.calendar-day[data-id="2026-12-10"] .calendar-day-pill.is-task'));
     await Q.shot(page, 'reminders-calendar-phone');
+    await page.hover('.reminders-screen .nav-add');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.reminders-screen .nav-add')).backgroundColor === 'rgb(34, 67, 108)');
+    const hoveredNavAdd = await page.$eval('.reminders-screen .nav-add', el => {
+      const cs = getComputedStyle(el);
+      return { backgroundColor: cs.backgroundColor, backgroundClip: cs.backgroundClip, boxShadow: cs.boxShadow };
+    });
+    assert.equal(hoveredNavAdd.backgroundColor, 'rgb(34, 67, 108)', 'phone-390: hovered nav-add applies hover fill');
+    assert.equal(hoveredNavAdd.backgroundClip, 'padding-box', 'phone-390: hovered nav-add keeps padding-box clip');
+    assertInsetOnlyShadow(hoveredNavAdd.boxShadow, 'phone-390: hovered nav-add');
+    await page.mouse.move(0, 0);
   });
 
   await Q.check('Selecting a day keeps its inline pills legible and updates the agenda list below', async () => {
@@ -269,6 +302,7 @@ Q.execute(async () => {
           radius: parseFloat(cs.borderTopLeftRadius),
           hasChevron: !!el.querySelector('.icon'),
           bg: cs.backgroundColor,
+          backgroundClip: cs.backgroundClip,
           shadow: cs.boxShadow
         };
       };
@@ -294,6 +328,8 @@ Q.execute(async () => {
       assert.ok(btn.radius >= 18, label + ' pill radius >= 18px');
       assert.notEqual(btn.bg, 'rgba(0, 0, 0, 0)', label + ' renders visible pill fill');
       assert.notEqual(btn.shadow, 'none', label + ' renders visible pill hairline');
+      assert.equal(btn.backgroundClip, 'padding-box', label + ' clips background to padding-box');
+      assertInsetOnlyShadow(btn.shadow, label + ' button');
     }
     assert.ok(homeButtons.periodSeg, 'period segmented control exists on home');
     assert.equal(homeButtons.periodSeg.count, 4);
@@ -373,6 +409,15 @@ Q.execute(async () => {
     assert.equal(addRewardBtn?.bgImage, 'none', 'reward-new uses soft-blue flat circle without dark gradient');
     assert.equal(rewardsMetrics.giftHistory.text, '记录');
     await Q.shot(page, 'rewards-sheet-buttons');
+    await page.hover('.sheet[data-form-kind="rewards"] .assistant-sheet-entry');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.sheet[data-form-kind="rewards"] .assistant-sheet-entry')).backgroundColor === 'rgb(237, 242, 248)');
+    const hoveredEntry = await page.$eval('.sheet[data-form-kind="rewards"] .assistant-sheet-entry', el => {
+      const cs = getComputedStyle(el);
+      return { backgroundColor: cs.backgroundColor, backgroundClip: cs.backgroundClip };
+    });
+    assert.equal(hoveredEntry.backgroundColor, 'rgb(237, 242, 248)', 'rewards: hovered assistant-sheet-entry applies hover fill');
+    assert.equal(hoveredEntry.backgroundClip, 'padding-box', 'rewards: hovered assistant-sheet-entry keeps padding-box clip');
+    await page.mouse.move(0, 0);
 
     await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });
     const narrowHeaderOverflow = await page.evaluate(() => {
