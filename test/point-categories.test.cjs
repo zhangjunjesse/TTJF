@@ -471,3 +471,41 @@ test('previewBatchCategorize and points.categorizeBatch filter by uncategorized/
     extra: 1
   }), /客户端字段/);
 });
+
+test('category note records why a category was created, preserves across renames, clears cleanly, and validates boundaries', () => {
+  const baseline = empty();
+  let state = save(baseline, { name: '音乐', note: '  鼓励每天练琴和乐理打卡  ' });
+  const music = state.pointCategories.at(-1);
+  assert.equal(music.note, '鼓励每天练琴和乐理打卡');
+  assert.deepEqual(M.pointCategories(state).at(-1), {
+    id: music.id,
+    name: '音乐',
+    archived: false,
+    note: '鼓励每天练琴和乐理打卡'
+  });
+
+  state = save(state, { id: music.id, name: '器乐' });
+  assert.equal(state.pointCategories.at(-1).name, '器乐');
+  assert.equal(state.pointCategories.at(-1).note, '鼓励每天练琴和乐理打卡');
+
+  state = save(state, { id: music.id, note: '重点记录钢琴练习与听音' });
+  assert.equal(state.pointCategories.at(-1).note, '重点记录钢琴练习与听音');
+
+  state = save(state, { id: music.id, note: '   ' });
+  assert.equal(Object.hasOwn(state.pointCategories.at(-1), 'note'), false);
+
+  state = save(state, { name: '审美', note: '   ' });
+  assert.equal(Object.hasOwn(state.pointCategories.at(-1), 'note'), false);
+  assert.deepEqual(M.normalize(JSON.parse(JSON.stringify(state))), state);
+
+  const untrimmed = structuredClone(state);
+  untrimmed.pointCategories.at(-1).note = '  去博物馆与看画展  ';
+  assert.equal(M.normalize(untrimmed).pointCategories.at(-1).note, '去博物馆与看画展');
+
+  for (const invalidNote of [123, true, {}, 'x'.repeat(201)]) {
+    assert.throws(() => save(state, { name: '探索', note: invalidNote }), /分类备注/);
+    const broken = structuredClone(state);
+    broken.pointCategories[0].note = invalidNote;
+    assert.throws(() => M.normalize(broken), /分类备注/);
+  }
+});
