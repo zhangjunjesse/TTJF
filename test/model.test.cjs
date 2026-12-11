@@ -1239,9 +1239,87 @@ test('reward.delete clears preferredReward, preserves historical records/request
   assert.throws(() => action(approvedState, 'reward.delete', { rewardId: 'reward-pencil' }), /礼品不存在/);
   assert.throws(() => action(approvedState, 'reward.delete', { rewardId: 'reward-eraser', extra: true }), /客户端字段/);
 
-  for (const act of ['points.delete', 'redemption.delete', 'reward.delete']) {
+  for (const act of ['points.update', 'points.delete', 'redemption.delete', 'reward.delete']) {
     assert.equal(Model.allowsParentDevice({ type: act }, 2), true);
     assert.equal(Model.allowsParentDevice({ type: act }, 1), false);
+  }
+});
+
+test('points.update edits name, points, reason, category and past timestamp while enforcing balance and invariants', () => {
+  const photoId = '22222222-2222-4222-8222-222222222222';
+  let state = action(seed(), 'points.add', { itemId: 'point-reading', name: '自主阅读', points: 10, reason: '初版说明', categoryId: 'study', photoIds: [photoId] });
+  const target = state.points[state.points.length - 1];
+  const sameNameAt = new Date(NOW.getTime() - 2 * 86400000).toISOString();
+
+  // Keep itemId & photoIds when name is unchanged, update points up, reason, categoryId and past timestamp.
+  const keepItemCmd = {
+    id: 'upd-keep-item',
+    type: 'points.update',
+    pointId: target.id,
+    name: '  自主阅读  ',
+    points: 15,
+    reason: '更新说明',
+    categoryId: 'habits',
+    at: sameNameAt
+  };
+  const updated1 = Model.apply(freeze(state), keepItemCmd, NOW, 'Asia/Shanghai');
+  const rec1 = updated1.points.find(row => row.id === target.id);
+  assert.deepEqual(
+    { id: rec1.id, itemId: rec1.itemId, name: rec1.name, points: rec1.points, reason: rec1.reason, categoryId: rec1.categoryId, at: rec1.at, photoIds: rec1.photoIds },
+    { id: target.id, itemId: 'point-reading', name: '自主阅读', points: 15, reason: '更新说明', categoryId: 'habits', at: sameNameAt, photoIds: [photoId] }
+  );
+  assert.deepEqual(Model.totals(updated1), { earned: 143, spent: 40, available: 103 });
+  assert.equal(Model.apply(updated1, keepItemCmd, NOW, 'Asia/Shanghai'), updated1);
+
+  // Changing name clears itemId; newCategoryName creates and assigns a category; reducing points within balance works.
+  const renameRes = action(updated1, 'points.update', {
+    pointId: target.id,
+    name: '错字已修正阅读',
+    points: 8,
+    reason: '',
+    newCategoryName: '表达拓展'
+  });
+  const rec2 = renameRes.points.find(row => row.id === target.id);
+  const createdCat = Model.pointCategories(renameRes).find(c => c.name === '表达拓展');
+  assert.ok(createdCat);
+  assert.equal(rec2.itemId, '');
+  assert.equal(rec2.name, '错字已修正阅读');
+  assert.equal(rec2.points, 8);
+  assert.equal(rec2.reason, '');
+  assert.equal(rec2.categoryId, createdCat.id);
+  assert.deepEqual(rec2.photoIds, [photoId]);
+  assert.deepEqual(Model.totals(renameRes), { earned: 136, spent: 40, available: 96 });
+  assert.deepEqual(Model.normalize(JSON.parse(JSON.stringify(renameRes))), renameRes);
+
+  // Preserving an existing archived category when editing non-category fields works, while switching into archived fails.
+  let archivedState = action(seed(), 'points.add', { name: '旧记录', points: 6, categoryId: 'exercise' });
+  const archivedRec = archivedState.points[archivedState.points.length - 1];
+  archivedState = action(archivedState, 'pointCategory.save', { category: { id: 'exercise', name: '运动', archived: true } });
+  const keepArchived = action(archivedState, 'points.update', { pointId: archivedRec.id, name: '旧记录修订', points: 7, categoryId: 'exercise' });
+  assert.equal(keepArchived.points.find(r => r.id === archivedRec.id).categoryId, 'exercise');
+  assert.throws(() => action(archivedState, 'points.update', { pointId: 'seed-p1', name: '读', points: 5, categoryId: 'exercise' }), /已停用/);
+
+  // Balance guard blocks overdrawing available points.
+  let tight = Model.createEmptyFamily({ childName: '小禾' }, NOW);
+  tight = action(tight, 'reward.save', { reward: { id: 'gift-1', name: '绘本', points: 15 } });
+  tight = action(tight, 'points.add', { name: '整理', points: 20 });
+  tight = action(tight, 'reward.redeem', { rewardId: 'gift-1', expectedPoints: 15 });
+  const tightId = tight.points[0].id;
+  assert.throws(() => action(freeze(tight), 'points.update', { pointId: tightId, name: '整理', points: 10 }), /剩余积分不足，最多可减少 5 分/);
+  const exactFloor = action(tight, 'points.update', { pointId: tightId, name: '整理', points: 15 });
+  assert.deepEqual(Model.totals(exactFloor), { earned: 15, spent: 15, available: 0 });
+
+  // Reject missing pointId, future timestamp, invalid points/name, conflicting category fields, and unexpected fields.
+  const futureAt = new Date(NOW.getTime() + 60000).toISOString();
+  for (const [bad, pattern] of [
+    [{ pointId: 'missing', name: '读', points: 5 }, /加分记录不存在/],
+    [{ pointId: 'seed-p1', name: '   ', points: 5 }, /请填写加分名称/],
+    [{ pointId: 'seed-p1', name: '读', points: 0 }, /正整数/],
+    [{ pointId: 'seed-p1', name: '读', points: 5, at: futureAt }, /不能晚于当前时间/],
+    [{ pointId: 'seed-p1', name: '读', points: 5, categoryId: 'study', newCategoryName: '新类' }, /不能同时/],
+    [{ pointId: 'seed-p1', name: '读', points: 5, extra: true }, /客户端字段/]
+  ]) {
+    assert.throws(() => action(seed(), 'points.update', bad), pattern);
   }
 });
 

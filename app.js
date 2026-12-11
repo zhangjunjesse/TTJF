@@ -363,6 +363,7 @@
     if (f.kind === 'deleteCategory') { target = find(M.pointCategories(state), d.id); if (!target || isChildRole()) return null; }
     if (f.kind === 'batchCategorize' && isChildRole()) return null;
     if (f.kind === 'deleteRecord') { target = detailRecord(d); if (!target || isChildRole() || (d.recordKind !== 'points' && d.recordKind !== 'redemption')) return null; }
+    if (f.kind === 'editPoint') { target = find(state.points, d.pointId); if (!target || isChildRole()) return null; }
     if (f.kind === 'approve') { target = find(state.requests, d.requestId); if (!target || target.status !== 'pending') return { kind: 'homeInbox', data: {}, openedRevision: revision }; }
     if (f.kind === 'reviewPointRequest' || f.kind === 'pointRequestDetail') { target = find(state.pointRequests, d.requestId); if (!target || (f.kind === 'reviewPointRequest' && target.status !== 'pending')) return f.kind === 'reviewPointRequest' ? { kind: 'homeInbox', data: {}, openedRevision: revision } : null; }
     if (f.kind === 'taskDetail') { target = find(state.tasks, d.taskId); if (!target || target.deleted) return null; }
@@ -1011,6 +1012,11 @@
             if (entry && ['records', 'homeWeek', 'rewards'].indexOf(entry.kind) >= 0) entry.openedRevision = revision;
           });
         }
+        if (tx.action.type === 'points.update') {
+          [ui.form].concat(ui.stack).forEach(function (entry) {
+            if (entry && ['recordDetail', 'records', 'homeWeek', 'homeOtherCategories'].indexOf(entry.kind) >= 0) entry.openedRevision = revision;
+          });
+        }
         if (tx.action.type === 'pointCategory.delete') {
           if (ui.form && ui.form.kind === 'pointCategory') ui.form = ui.stack.pop() || null;
           [ui.form].concat(ui.stack).forEach(function (entry) {
@@ -1295,7 +1301,7 @@
     return forBooking ? '记入「' + name + '」' : name;
   }
   function awardCategoryProblem(f) {
-    if (!f || (f.kind !== 'points' && f.kind !== 'reviewPointRequest')) return '';
+    if (!f || (f.kind !== 'points' && f.kind !== 'reviewPointRequest' && f.kind !== 'editPoint')) return '';
     if (f.data.categorySource === 'unresolved') return '请选择或新建分类';
     if (f.data.newCategoryName !== undefined && !f.data.newCategoryName.trim()) return '请填写新分类名称';
     return '';
@@ -1306,7 +1312,7 @@
   function formPointCategory(f, values) {
     var d = f.data || values, behavior = values || d;
     var savedTemplate = f.kind === 'pointItem' && d.id && find(state.pointItems, d.id);
-    var saved = f.kind === 'awardCategory' || (savedTemplate && savedTemplate.categoryId !== undefined);
+    var saved = f.kind === 'awardCategory' || f.kind === 'editPoint' || (savedTemplate && savedTemplate.categoryId !== undefined);
     var preset = (f.kind === 'points' || f.kind === 'reviewPointRequest') && behavior.itemId && find(state.pointItems, behavior.itemId);
     var source = d.categorySource, id = d.categoryId;
     if (!source) {
@@ -1323,10 +1329,10 @@
       if (row && row.archived) note = '已归档，请重新选择';
     }
     return { id: id, note: note, source: source, canSuggest: !saved, newName: d.newCategoryName,
-      canCreate: (f.kind === 'points' && !!(f.assistantDraft || d.suggestedCategoryName || d.newCategoryName !== undefined)) || f.kind === 'reviewPointRequest' };
+      canCreate: (f.kind === 'points' && !!(f.assistantDraft || d.suggestedCategoryName || d.newCategoryName !== undefined)) || f.kind === 'reviewPointRequest' || f.kind === 'editPoint' };
   }
   function syncPointCategoryFromValues(f, values) {
-    if (!f || !values || values === f.data || ['points', 'reviewPointRequest', 'pointItem', 'awardCategory'].indexOf(f.kind) < 0) return;
+    if (!f || !values || values === f.data || ['points', 'reviewPointRequest', 'pointItem', 'awardCategory', 'editPoint'].indexOf(f.kind) < 0) return;
     if (typeof values.categoryId === 'string') {
       var expected = pointCategoryOptionData(formPointCategory(f, values)).selected;
       if (values.categoryId !== expected) choosePointCategory(f, values.categoryId);
@@ -2185,14 +2191,14 @@
     // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
     var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
-    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], byDate = calendarMonthIndex(state.tasks, month);
+    var offset = firstDay.getUTCDay(), days = [], byDate = calendarMonthIndex(state.tasks, month);
     for (var i = 1; i <= last.getUTCDate(); i++) {
       var key = month + '-' + pad(i), items = byDate[key] || [];
       var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
       var label = key + (key === current ? ' 今天' : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
       var weekdayIdx = (offset + i - 1) % 7;
-      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx >= 5 ? ' is-weekend' : '');
+      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx === 0 || weekdayIdx === 6 ? ' is-weekend' : '');
       var pills = '';
       if (items.length) {
         var shown = items.length > 3 ? items.slice(0, 2) : items;
@@ -2214,7 +2220,7 @@
       '<div class="calendar-month-title"><h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + todayShortcut + '</div>' +
       '<div class="calendar-month-nav">' + monthButton(-1, '上个月') + monthButton(1, '下个月') + '</div>' +
       '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
-      '一二三四五六日'.split('').map(function (weekday, idx) { return '<span' + (idx >= 5 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
+      '日一二三四五六'.split('').map(function (weekday, idx) { return '<span' + (idx === 0 || idx === 6 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
       '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
   }
   function reminderPage() {
@@ -2338,6 +2344,65 @@
     }
     var note = purchase ? '' : '<section class="points-record-detail-note" aria-labelledby="points-record-note-title"><h4 id="points-record-note-title">' + (positive ? '原因' : '备注') + '</h4><p>' + esc(reason || (positive ? '未填写原因' : '未填写备注')) + '</p></section>';
     return '<section class="points-record-detail" data-record-kind="' + esc(data.recordKind) + '" data-record-id="' + esc(record.id) + '"><div class="points-record-detail-heading"><span class="points-record-detail-kind">' + kind + '</span><h3>' + esc(record.name) + '</h3><strong class="points-record-detail-amount' + (positive ? '' : ' is-spent') + (String(record.points).length > 8 ? ' points-detail-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></strong></div><dl class="points-record-detail-meta">' + metadata + '</dl>' + note + (positive && AwardPhotos ? AwardPhotos.details(record.photoIds) : '') + '</section>';
+  }
+  function editPointStatus(f, scored) {
+    var d = (f && f.data) || {};
+    var origParts = scored ? M.calendarParts(scored.at, calendarZone()) : { date: '', time: '' };
+    var nameVal = (d.name !== undefined ? String(d.name) : (scored ? scored.name : '')).trim();
+    var rawPoints = d.points !== undefined ? String(d.points).trim() : (scored ? String(scored.points) : '');
+    var numPoints = rawPoints && /^\d+$/.test(rawPoints) ? Number(rawPoints) : NaN;
+    var validPoints = Number.isSafeInteger(numPoints) && numPoints >= 1;
+    var reasonVal = (d.reason !== undefined ? String(d.reason) : (scored && scored.reason || '')).trim();
+    var dateVal = d.recordDate !== undefined ? String(d.recordDate).trim() : origParts.date;
+    var timeVal = d.recordTime !== undefined ? String(d.recordTime).trim() : origParts.time;
+    var currentDay = today(), currentClock = clock();
+    var badDate = !/^\d{4}-\d{2}-\d{2}$/.test(dateVal);
+    var badTime = !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeVal);
+    var futureTime = !badDate && !badTime && (dateVal > currentDay || (dateVal === currentDay && timeVal > currentClock));
+    var total = M.totals(state), delta = scored && validPoints ? numPoints - scored.points : 0;
+    var nextAvailable = scored ? total.available + delta : 0;
+    var insufficient = !!scored && validPoints && delta < 0 && nextAvailable < 0;
+    var choice = formPointCategory(f);
+    var catProblem = awardCategoryProblem(f);
+    var unchanged = !!scored && choice.newName === undefined &&
+      nameVal === scored.name &&
+      validPoints && numPoints === scored.points &&
+      reasonVal === (scored.reason || '') &&
+      dateVal === origParts.date &&
+      timeVal === origParts.time &&
+      (choice.id || '') === (scored.categoryId || '');
+    var message = '', isError = false;
+    if (!scored) { message = '这条记录已不存在'; isError = true; }
+    else if (insufficient) { message = '剩余积分不足，最多可减少 ' + total.available + ' 分'; isError = true; }
+    else if (futureTime) { message = '加分时间不能晚于当前时间'; isError = true; }
+    else if (delta !== 0) {
+      var deltaText = delta > 0 ? '+' + delta : '−' + (-delta);
+      message = '积分变化：' + deltaText + ' 分 · 剩余积分 ' + total.available + ' 分 → ' + nextAvailable + ' 分';
+    }
+    var blocked = !scored || !nameVal || !validPoints || insufficient || badDate || badTime || futureTime || !!catProblem || unchanged;
+    return {
+      name: nameVal, points: validPoints ? numPoints : NaN, reason: reasonVal,
+      date: dateVal, time: timeVal, origParts: origParts,
+      delta: delta, nextAvailable: nextAvailable, insufficient: insufficient, futureTime: futureTime,
+      unchanged: unchanged, message: message, isError: isError, blocked: blocked
+    };
+  }
+  function refreshEditPoint() {
+    if (!ui.form || ui.form.kind !== 'editPoint' || ui.auth) return;
+    var f = ui.form, scored = find(state.points, f.data.pointId), st = editPointStatus(f, scored);
+    var timeInput = document.querySelector('#editor-form [name="recordTime"]');
+    if (timeInput) {
+      if (st.date === today()) timeInput.setAttribute('max', clock());
+      else timeInput.removeAttribute('max');
+    }
+    var balanceEl = document.getElementById('edit-point-balance');
+    if (balanceEl) {
+      balanceEl.hidden = !st.message;
+      balanceEl.textContent = st.message;
+      balanceEl.className = 'status-line edit-point-balance' + (st.isError ? ' is-err' : '');
+    }
+    var saveBtn = document.querySelector('.sheet-save');
+    if (saveBtn) saveBtn.disabled = pending || st.blocked;
   }
   function deleteRecordBody(f) {
     var d = f.data, record = detailRecord(d), isPoint = d.recordKind === 'points';
@@ -2963,8 +3028,30 @@
       title = d.recordKind === 'points' ? '加分详情' : d.recordKind === 'purchase' ? '购买详情' : '兑换详情';
       body = recordDetailBody(d);
       var detailTarget = detailRecord(d);
-      if (!isChildRole() && detailTarget && (d.recordKind === 'points' || d.recordKind === 'redemption')) {
-        footer = button('record-delete', d.recordKind === 'points' ? '删除加分记录' : '删除兑换记录', 'btn danger full', d.recordKind + ':' + detailTarget.id);
+      if (!isChildRole() && detailTarget && d.recordKind === 'points') {
+        footer = button('record-delete', '删除', 'btn danger', 'points:' + detailTarget.id, '删除加分记录') + button('record-edit', '编辑记录', 'btn primary', detailTarget.id, '编辑加分记录');
+      } else if (!isChildRole() && detailTarget && d.recordKind === 'redemption') {
+        footer = button('record-delete', '删除兑换记录', 'btn danger full', 'redemption:' + detailTarget.id);
+      }
+    } else if (f.kind === 'editPoint') {
+      var editScored = find(state.points, d.pointId);
+      title = '编辑加分记录';
+      if (!editScored || isChildRole()) {
+        body = empty('这条记录已不存在');
+      } else {
+        var editSt = editPointStatus(f, editScored);
+        var currentDayStr = today();
+        var editDateVal = d.recordDate !== undefined ? d.recordDate : editSt.origParts.date;
+        var editTimeVal = d.recordTime !== undefined ? d.recordTime : editSt.origParts.time;
+        var timeMaxAttr = editDateVal === currentDayStr ? 'max="' + clock() + '" ' : '';
+        footer = button('form-close', '取消', 'btn outline');
+        submit = '保存修改';
+        submitBlocked = editSt.blocked;
+        body = field('行为名称', 'name', d.name !== undefined ? d.name : editScored.name, 'required maxlength="120"') +
+          '<div class="field-pair">' + field('实际加分', 'points', d.points != null ? d.points : editScored.points, 'required min="1" step="1" inputmode="numeric"', 'number') + pointCategorySelectField(f) + '</div>' + pointCategoryExtraFields(f) +
+          '<p id="edit-point-balance" class="status-line edit-point-balance' + (editSt.isError ? ' is-err' : '') + '" aria-live="polite"' + (editSt.message ? '' : ' hidden') + '>' + esc(editSt.message) + '</p>' +
+          '<div class="field-pair">' + field('记录日期', 'recordDate', editDateVal, 'required max="' + currentDayStr + '"', 'date') + field('记录时间', 'recordTime', editTimeVal, 'required ' + timeMaxAttr, 'time') + '</div>' +
+          area('具体原因（选填）', 'reason', d.reason !== undefined ? d.reason : (editScored.reason || ''), 'maxlength="2000"');
       }
     } else if (f.kind === 'deleteRecord') {
       var delTarget = detailRecord(d);
@@ -3207,7 +3294,7 @@
       title = '指令'; sub = assistantLabel(); submit = ui.assistantBusy ? '整理中' : '发送';
       body = '<div class="voice-box">' + button('listen', icon('mic') + (recognition ? '停止听写' : '听写'), 'btn voice-start') + '<p id="voice-status">' + (recognition ? '听写中' : '') + '</p></div>' + area('指令内容', 'speech', d.speech || '', 'required maxlength="1000"') + (d.answer ? '<div class="assistant-answer" role="status">' + esc(d.answer) + '</div>' : '');
     }
-    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'batchCategorize', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
+    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'editPoint', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'batchCategorize', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
     if (!chat && ['points', 'pointItem', 'point-list'].indexOf(f.kind) >= 0 && !isHomeAwardPicking(f)) actions = button('ai-toggle', icon('spark'), 'icon-button' + (f.aiOpen ? ' active' : ''), '', '指令填写').replace('<button ', '<button aria-expanded="' + !!f.aiOpen + '" ') + actions;
     if (submit) {
       var submitBusy = pending || (f.kind === 'voice' && ui.assistantBusy) || (f.kind === 'profile' && f.avatarBusy) || (['parentConfig', 'parentDevice'].indexOf(f.kind) >= 0 && parentDevice.busy);
@@ -3250,6 +3337,12 @@
     else if (action.type === 'points.categorize') {
       target = find(state.points, action.pointId);
       rows = [['加分记录', target ? target.name : '已更新'], ['原分类', pointCategoryName(target && target.categoryId)], ['改为', pointCategoryName(action.categoryId)]];
+    }
+    else if (action.type === 'points.update') {
+      target = find(state.points, action.pointId);
+      var prevPts = target ? target.points : action.points, updDiff = action.points - prevPts;
+      rows = [['行为', action.name], ['分值', '+' + action.points + ' 分' + (updDiff ? '（原 +' + prevPts + '）' : '')], ['记录时间', niceTime(action.at || (target && target.at))], ['积分分类', awardCategoryName(action.categoryId, action.newCategoryName)]];
+      if (action.reason) rows.push(['原因', action.reason]);
     }
     else if (action.type === 'points.categorizeBatch') {
       try {
@@ -3308,7 +3401,7 @@
       return { title: '确认兑换', subtitle: '核对礼品与扣分', prompt: '请核对礼品和本次扣分。', submit: skipParent ? '确认兑换' : '去家长验证' };
     }
     var label = { 'reward.save': '保存礼品', 'reward.delete': '删除礼品', 'pointItem.save': '保存常用行为', 'pointItem.delete': '删除常用行为',
-      'points.delete': '删除加分记录', 'redemption.delete': '删除兑换记录',
+      'points.update': '修改加分记录', 'points.delete': '删除加分记录', 'redemption.delete': '删除兑换记录',
       'points.request': '提交加分申请', 'points.approve': '通过加分申请', 'points.reject': '拒绝加分申请',
       'task.save': '保存提醒', 'task.delete': '取消提醒', 'task.restore': '恢复提醒', 'pet.buy': '购买道具' }[action.type];
     return { title: label || '确认本次操作', subtitle: '', prompt: '请核对下方内容。', submit: '确认' + (label || '') };
@@ -3482,7 +3575,7 @@
     if (chatOpen) key = null;
     if (ui.auth) { restorePlayFocus(sameSheet && oldAuthPhase === ui.auth.phase ? key : null); }
     else if (!chatOpen && ui.form && ui.form.kind === 'homeInbox') focusInbox();
-    else if (!chatOpen && ui.form && (ledgerGiftFlow() || ['points', 'pointRequest', 'pointRequestDetail', 'reviewPointRequest', 'taskDetail', 'switchParent', 'behaviorPicker', 'point-list', 'pointItem', 'pointCategories', 'pointCategory', 'deleteCategory', 'awardCategory', 'deleteRecord', 'homeRange', 'homeOtherCategories', 'records', 'recordDetail', 'homeWeek', 'preferences', 'rewards', 'petHub', 'petBuy', 'petGrowth', 'petConfig'].indexOf(ui.form.kind) >= 0)) {
+    else if (!chatOpen && ui.form && (ledgerGiftFlow() || ['points', 'pointRequest', 'pointRequestDetail', 'reviewPointRequest', 'editPoint', 'taskDetail', 'switchParent', 'behaviorPicker', 'point-list', 'pointItem', 'pointCategories', 'pointCategory', 'deleteCategory', 'awardCategory', 'deleteRecord', 'homeRange', 'homeOtherCategories', 'records', 'recordDetail', 'homeWeek', 'preferences', 'rewards', 'petHub', 'petBuy', 'petGrowth', 'petConfig'].indexOf(ui.form.kind) >= 0)) {
       // Enter a gift detail on its back button; the optional note only opens the keyboard when selected.
       if (!key && (isHomeAwardEditor(ui.form) || (ledgerGiftFlow() && ['request', 'approve'].indexOf(ui.form.kind) >= 0))) restorePlayFocus(focusKey(document.querySelector('.sheet-nav-start button, .sheet-close-btn')));
       else if (!restoreHomeWeekView(weekView)) restorePlayFocus(key);
@@ -3543,6 +3636,17 @@
       return { type: 'pointCategory.delete', categoryId: delCatTarget.id, moveTo: v.moveTo || '' };
     }
     if (f.kind === 'awardCategory') return { type: 'points.categorize', pointId: f.data.pointId, categoryId: formPointCategory(f).id };
+    if (f.kind === 'editPoint') {
+      var editTarget = find(state.points, f.data.pointId);
+      if (!editTarget || isChildRole()) throw new Error('加分记录不存在');
+      var editOrig = M.calendarParts(editTarget.at, calendarZone());
+      var editAction = { type: 'points.update', pointId: editTarget.id, name: (v.name || '').trim(), points: Number(v.points), reason: (v.reason || '').trim() };
+      setCategoryFromForm(editAction, f, v);
+      if (v.recordDate !== editOrig.date || v.recordTime !== editOrig.time) {
+        editAction.at = M.calendarTimestamp(v.recordDate, v.recordTime, calendarZone());
+      }
+      return editAction;
+    }
     if (f.kind === 'batchCategorize') {
       if (isChildRole()) throw new Error('此操作仅家长可用');
       var batchPayload = batchCategorizeBuild(f.data, v);
@@ -3619,7 +3723,7 @@
   function exportData() { var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = '家庭积分提醒-' + today() + '.json'; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 1000); toast('记录已导出'); }
   function onAction(action, id, element) {
     if (!scopeReady()) return;
-    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
+    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-edit', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
     if (AwardPhotos && action.indexOf('award-photo-') === 0) {
       if (pending) return;
       if (action === 'award-photo-history' && !ui.auth) {
@@ -3742,6 +3846,15 @@
     }
     else if (action === 'records') { ui.history = 'points'; openForm('records', {}); }
     else if (action === 'record-detail') openRecordDetail(id, element);
+    else if (action === 'record-edit' && isParentRole() && ui.form && ui.form.kind === 'recordDetail' && ui.form.data.recordKind === 'points' && typeof id === 'string') {
+      item = detailRecord(ui.form.data);
+      if (item && item.id === id) {
+        var editParts = M.calendarParts(item.at, calendarZone());
+        var editData = { pointId: item.id, name: item.name, points: String(item.points), reason: item.reason || '', recordDate: editParts.date, recordTime: editParts.time };
+        if (item.categoryId !== undefined) editData.categoryId = item.categoryId;
+        openForm('editPoint', editData);
+      }
+    }
     else if (action === 'record-delete' && isParentRole() && ui.form && ui.form.kind === 'recordDetail' && typeof id === 'string') {
       var sep = id.indexOf(':'), recKind = sep >= 0 ? id.slice(0, sep) : '', recId = sep >= 0 ? id.slice(sep + 1) : '';
       if ((recKind === 'points' || recKind === 'redemption') && recKind === ui.form.data.recordKind && recId === ui.form.data.recordId && detailRecord({ recordKind: recKind, recordId: recId })) {
@@ -3904,7 +4017,8 @@
       if (ui.form.kind === 'points' && input.name === 'recordTime') { ui.form.data.recordTimeEdited = true; ui.form.data.recordDate = today(); }
       if (ui.form.kind === 'pointItem' && !ui.form.data.id && input.name === 'points') ui.form.data.templatePointsChosen = true;
       rememberDraft();
-      if (['points', 'pointItem', 'awardCategory', 'reviewPointRequest'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId', 'newCategoryName'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
+      if (['points', 'pointItem', 'awardCategory', 'reviewPointRequest', 'editPoint'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId', 'newCategoryName'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
+      if (ui.form.kind === 'editPoint') refreshEditPoint();
       if (ui.form.kind === 'reviewPointRequest' && input.name === 'points') {
         var revSave = document.querySelector('.sheet-save');
         var revVal = Number(input.value);
@@ -4050,6 +4164,7 @@
         : action.type === 'redemption.request' ? '申请已提交'
         : action.type === 'redemption.approve' ? '兑换成功 · −' + action.expectedPoints + ' 分'
         : action.type === 'points.categorizeBatch' ? '已批量整理 ' + M.previewBatchCategorize(state, action, calendarZone()).totalMatched + ' 笔分类'
+        : action.type === 'points.update' ? '已更新加分记录'
         : action.type === 'points.delete' ? (action.restorePoints ? '已删除加分记录并扣回 ' + (delPt ? delPt.points : 0) + ' 分' : '已删除加分记录（保留原积分）')
         : action.type === 'redemption.delete' ? (action.restorePoints ? '已删除兑换记录并退回 ' + (delRd ? delRd.points : 0) + ' 分' : '已删除兑换记录（不退还积分）')
         : action.type === 'pointCategory.delete' ? (delCatUsage && delCatUsage.points

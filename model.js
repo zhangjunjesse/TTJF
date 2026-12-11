@@ -18,7 +18,7 @@
     { id: 'habits', name: '生活习惯', archived: false, words: /生活习惯|刷牙|洗脸|洗手|早睡|早起|按时睡觉|按时起床|整理书包|收拾书包|整理文具/ }
   ];
   var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
-  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'points.categorizeBatch', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
+  var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'points.categorizeBatch', 'points.update', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
     'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
 
   function allowsParentDevice(action, scopeVersion) {
@@ -1446,6 +1446,39 @@
       record = find(next.points, id(action.pointId, '加分记录标识'));
       if (!record) { fail('加分记录不存在'); }
       setPointCategory(next.pointCategories, record, action.categoryId);
+    } else if (action.type === 'points.update') {
+      actionFields(action, ['pointId', 'name', 'points', 'reason', 'categoryId', 'newCategoryName', 'at']);
+      record = find(next.points, id(action.pointId, '加分记录标识'));
+      if (!record) { fail('加分记录不存在'); }
+      var nextName = text(action.name, '加分名称', true, 120);
+      var nextPoints = integer(action.points, '加分分值', 1);
+      var nextReason = own.call(action, 'reason') && action.reason !== undefined ? text(action.reason, '加分原因', false) : record.reason;
+      var currentTotals = totals(next);
+      var delta = nextPoints - record.points;
+      if (delta < 0 && currentTotals.available + delta < 0) {
+        fail('剩余积分不足，最多可减少 ' + currentTotals.available + ' 分');
+      }
+      var nextAt = record.at;
+      if (action.at !== undefined) {
+        var editedDate = asDate(action.at);
+        if (dateKey(editedDate, zone) > today || editedDate.getTime() > current.getTime()) {
+          fail('加分时间不能晚于当前时间');
+        }
+        nextAt = timestamp(editedDate);
+      }
+      if (own.call(action, 'newCategoryName') && action.newCategoryName !== undefined) {
+        if (own.call(action, 'categoryId')) { fail('不能同时指定分类与新建分类'); }
+        record.categoryId = awardCategoryByName(next.pointCategories, action).id;
+      } else if (own.call(action, 'categoryId') && action.categoryId !== undefined) {
+        if (action.categoryId !== record.categoryId) {
+          setPointCategory(next.pointCategories, record, action.categoryId);
+        }
+      }
+      if (nextName !== record.name) { record.itemId = ''; }
+      record.name = nextName;
+      record.points = nextPoints;
+      record.reason = nextReason;
+      record.at = nextAt;
     } else if (action.type === 'points.categorizeBatch') {
       actionFields(action, ['onlyUncategorized', 'from', 'to', 'assignments']);
       var batchPreview = previewBatchCategorize(next, action, zone);

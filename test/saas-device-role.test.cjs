@@ -364,4 +364,41 @@ test('parent deletes award/redemption records and rewards with SQLite persistenc
   const batchReplay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: batchCmd }, parent);
   assert.equal(batchReplay.status, 200);
   assert.deepEqual(batchReplay.body, batchRes.body);
+
+  // Parent can update historical point awards via points.update; child is denied (403) and overdraw fails (400).
+  const childUpdateDenied = await commit(child, {
+    id: 'child-upd-deny',
+    type: 'points.update',
+    pointId: 'points-pt-batch-2',
+    name: '篡改',
+    points: 99
+  });
+  assert.equal(childUpdateDenied.status, 403);
+  assert.equal(childUpdateDenied.body.code, 'PARENT_ROLE_REQUIRED');
+
+  const pastAt = new Date(Date.parse(batchRes.body.serverNow) - 24 * 60 * 60 * 1000).toISOString();
+  const updCmd = {
+    id: 'parent-upd-1',
+    type: 'points.update',
+    pointId: 'points-pt-batch-2',
+    name: '跳绳一分钟',
+    points: 8,
+    reason: '修正名称与分值',
+    categoryId: 'habits',
+    at: pastAt
+  };
+  const afterUpdate = await commit(parent, updCmd);
+  assert.equal(afterUpdate.status, 200);
+  const editedPoint = afterUpdate.body.state.points.find(p => p.id === 'points-pt-batch-2');
+  assert.deepEqual(
+    { name: editedPoint.name, points: editedPoint.points, reason: editedPoint.reason, categoryId: editedPoint.categoryId, at: editedPoint.at },
+    { name: '跳绳一分钟', points: 8, reason: '修正名称与分值', categoryId: 'habits', at: pastAt }
+  );
+  const updReplay = await H.request(f.server, 'POST', '/api/action', { revision: 1, action: updCmd }, parent);
+  assert.equal(updReplay.status, 200);
+  assert.deepEqual(updReplay.body, afterUpdate.body);
+
+  const afterUpdReload = await H.request(f.server, 'GET', '/api/state', undefined, parent);
+  assert.equal(afterUpdReload.status, 200);
+  assert.deepEqual(afterUpdReload.body.state.points.find(p => p.id === 'points-pt-batch-2'), editedPoint);
 });

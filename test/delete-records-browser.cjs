@@ -175,7 +175,120 @@ Q.execute(async function () {
     assert.equal((await dbState()).state.rewards.some(r => r.id === 'rw-pencil'), false);
   });
 
-  await Q.check('Child mode renders zero record-delete controls in 加分详情 and 兑换详情', async () => {
+  await Q.check('Parent edits a historical point award name, score, category, date and reason from 加分详情', async () => {
+    await Q.home(page);
+    await click(page, action('records'));
+    await page.waitForSelector('.sheet[data-form-kind="records"]', { visible: true });
+    await click(page, '.record-list ' + action('record-detail', 'points:points-pt-child'));
+    await page.waitForSelector('.sheet[data-form-kind="recordDetail"]', { visible: true });
+    await click(page, '.sheet-footer ' + action('record-edit', 'points-pt-child'));
+    await page.waitForSelector('.sheet[data-form-kind="editPoint"]', { visible: true });
+
+    const editLayout = await page.evaluate(() => {
+      const controls = Array.from(document.querySelectorAll('.sheet[data-form-kind="editPoint"] input:not([type="hidden"]), .sheet[data-form-kind="editPoint"] select, .sheet[data-form-kind="editPoint"] textarea'))
+        .filter(el => el.getClientRects().length > 0)
+        .map(el => ({ name: el.name, fontSize: parseFloat(getComputedStyle(el).fontSize) }));
+      return {
+        controls,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        saveDisabled: document.querySelector('.sheet[data-form-kind="editPoint"] .sheet-save').disabled
+      };
+    });
+    assert.ok(editLayout.scrollWidth <= editLayout.innerWidth + 1, 'editPoint must not overflow horizontally');
+    assert.ok(editLayout.controls.every(c => c.fontSize >= 16), 'all editPoint controls must stay >= 16px');
+    assert.equal(editLayout.saveDisabled, true, 'Save starts disabled when no field changed');
+
+    await B.fillForm(page, {
+      name: '整理积木',
+      points: 10,
+      recordDate: '2026-11-29',
+      recordTime: '18:30',
+      reason: '把所有积木收进箱子'
+    });
+    await page.select('#editor-form select[name="categoryId"]', 'habits');
+    await page.waitForFunction(() => document.querySelector('.sheet[data-form-kind="editPoint"] .sheet-save')?.disabled === false);
+    const deltaBanner = await page.$eval('#edit-point-balance', el => ({ hidden: el.hidden, text: el.textContent, isErr: el.classList.contains('is-err') }));
+    assert.deepEqual(deltaBanner, { hidden: false, text: '积分变化：+4 分 · 剩余积分 24 分 → 28 分', isErr: false });
+    await Q.shot(page, '05-edit-point-increase');
+
+    await click(page, Q.save);
+    await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'recordDetail' && !window.FamilyDemo.getUI().pending, { timeout: 8000 });
+    assert.match(await toastText(), /已更新加分记录/);
+
+    const detailView = await page.$eval('.sheet[data-form-kind="recordDetail"] .sheet-body', el => el.innerText);
+    assert.match(detailView, /整理积木/);
+    assert.match(detailView, /\+10/);
+    assert.match(detailView, /2026年11月29日/);
+    assert.match(detailView, /18:30/);
+    assert.match(detailView, /生活习惯/);
+    assert.match(detailView, /把所有积木收进箱子/);
+
+    assert.deepEqual(await totals(page), { earned: 40, spent: 12, available: 28 });
+    const updatedRow = (await dbState()).state.points.find(p => p.id === 'points-pt-child');
+    assert.equal(updatedRow.name, '整理积木');
+    assert.equal(updatedRow.points, 10);
+    assert.equal(updatedRow.categoryId, 'habits');
+    assert.equal(updatedRow.reason, '把所有积木收进箱子');
+    assert.equal(updatedRow.at, '2026-11-29T10:30:00.000Z');
+  });
+
+  await Q.check('Parent edits point score downward with balance guard and supports creating a category', async () => {
+    rev = (await env.api(page, '/api/state')).body.revision;
+    for (const act of [
+      { id: 'pt-tight', type: 'points.add', name: '周末大扫除', points: 30 },
+      { id: 'rw-big', type: 'reward.save', reward: { id: 'rw-big', name: '游乐园', points: 40, category: 'daily', enabled: true, icon: 'pencil' } },
+      { id: 'rd-big', type: 'reward.redeem', rewardId: 'rw-big', expectedPoints: 40 }
+    ]) {
+      const res = await env.api(page, '/api/action', 'POST', { revision: rev, action: act });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      rev = res.body.revision;
+    }
+    await page.reload({ waitUntil: 'load' });
+    await Q.ready(page, familyId);
+    assert.deepEqual(await totals(page), { earned: 70, spent: 52, available: 18 });
+
+    await click(page, action('records'));
+    await page.waitForSelector('.sheet[data-form-kind="records"]', { visible: true });
+    await click(page, '.record-list ' + action('record-detail', 'points:points-pt-tight'));
+    await page.waitForSelector('.sheet[data-form-kind="recordDetail"]', { visible: true });
+    await click(page, '.sheet-footer ' + action('record-edit', 'points-pt-tight'));
+    await page.waitForSelector('.sheet[data-form-kind="editPoint"]', { visible: true });
+
+    await B.fillForm(page, { points: 5 });
+    const blocked = await page.evaluate(() => ({
+      text: document.getElementById('edit-point-balance').textContent,
+      isErr: document.getElementById('edit-point-balance').classList.contains('is-err'),
+      disabled: document.querySelector('.sheet[data-form-kind="editPoint"] .sheet-save').disabled
+    }));
+    assert.deepEqual(blocked, { text: '剩余积分不足，最多可减少 18 分', isErr: true, disabled: true });
+    await Q.shot(page, '06-edit-point-balance-guard');
+
+    await B.fillForm(page, { points: 15 });
+    await page.select('#editor-form select[name="categoryId"]', '@new');
+    await page.waitForSelector('.point-category-new input:not([disabled])', { visible: true });
+    await B.fillForm(page, { newCategoryName: '责任担当' });
+    const allowed = await page.evaluate(() => ({
+      text: document.getElementById('edit-point-balance').textContent,
+      isErr: document.getElementById('edit-point-balance').classList.contains('is-err'),
+      disabled: document.querySelector('.sheet[data-form-kind="editPoint"] .sheet-save').disabled
+    }));
+    assert.deepEqual(allowed, { text: '积分变化：−15 分 · 剩余积分 18 分 → 3 分', isErr: false, disabled: false });
+
+    await click(page, Q.save);
+    await page.waitForFunction(() => window.FamilyDemo.getUI().form === 'recordDetail' && !window.FamilyDemo.getUI().pending, { timeout: 8000 });
+    assert.match(await toastText(), /已更新加分记录/);
+    assert.deepEqual(await totals(page), { earned: 55, spent: 52, available: 3 });
+
+    const latest = (await dbState()).state;
+    const createdCat = latest.pointCategories.find(c => c.name === '责任担当');
+    assert.ok(createdCat);
+    const editedTight = latest.points.find(p => p.id === 'points-pt-tight');
+    assert.equal(editedTight.points, 15);
+    assert.equal(editedTight.categoryId, createdCat.id);
+  });
+
+  await Q.check('Child mode renders zero record-edit or record-delete controls in 加分详情 and 兑换详情', async () => {
     await Q.home(page);
     await click(page, action('preferences'));
     await click(page, action('switch-to-child'));
@@ -185,6 +298,7 @@ Q.execute(async function () {
     await page.waitForSelector('.sheet[data-form-kind="records"]', { visible: true });
     await click(page, '.record-list ' + action('record-detail', 'points:points-pt-child'));
     await page.waitForSelector('.sheet[data-form-kind="recordDetail"]', { visible: true });
+    assert.equal((await page.$$(action('record-edit'))).length, 0, 'Child 加分详情 must have zero edit buttons');
     assert.equal((await page.$$(action('record-delete'))).length, 0, 'Child 加分详情 must have zero delete buttons');
     await Q.shot(page, '05-child-record-detail-readonly');
 
