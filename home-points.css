@@ -1617,11 +1617,11 @@ body .saas-main .saas-card {
   background: #ffffff; box-shadow: var(--sb-shadow);
 }
 .saas-main .saas-card .field :is(input, textarea, select),
-.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea) {
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"], [data-form-kind="editPoint"]) .field :is(input, select, textarea) {
   background: #fcfbf8;
 }
 .saas-main .saas-card .field :is(input, textarea, select):focus,
-.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, select, textarea):focus {
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"], [data-form-kind="editPoint"]) .field :is(input, select, textarea):focus {
   background: #ffffff;
 }
 .saas-footer .btn:not(.primary, .danger, .danger-primary) {
@@ -1681,8 +1681,8 @@ body .saas-main .saas-card {
 .sheet[data-form-kind="records"] .points-ledger .record-row:last-child { border-bottom: 0; }
 :is(.ledger-sheet, .ledger-parent-sheet, .saas-card) .field :is(input, textarea):focus,
 :is(.ledger-sheet, .ledger-parent-sheet, .saas-card) .field select:focus-visible,
-.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field :is(input, textarea):focus,
-.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"]) .field select:focus-visible,
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"], [data-form-kind="editPoint"]) .field :is(input, textarea):focus,
+.sheet.ledger-sheet:is([data-form-kind="points"], [data-form-kind="pointItem"], [data-form-kind="editPoint"]) .field select:focus-visible,
 .sheet.ledger-gift-sheet:is([data-form-kind="request"], [data-form-kind="approve"]) .field textarea:focus,
 .sheet.ledger-award-dialog .field input:focus { border-color: #2e578b; box-shadow: var(--sb-ring); }
 .sheet.ledger-award-dialog .field input:focus-visible { outline: 2px solid #2e578b; outline-offset: -1px; }
@@ -1966,6 +1966,8 @@ body .saas-main .saas-card {
 #category-name-len, #category-note-len { color: #5c636e; font-size: 12px; font-variant-numeric: tabular-nums; }
 .category-name-hint { min-height: 18px; margin: 6px 0 0; color: #5c636e; font-size: 12.5px; line-height: 18px; }
 .category-name-hint.is-err { color: #a63c3a; font-weight: 550; }
+.edit-point-balance { margin: 2px 2px 10px; font-size: 13px; line-height: 19px; color: #5c636e; }
+.edit-point-balance.is-err { color: #a63c3a; font-weight: 550; }
 .sheet.ledger-sheet[data-form-kind="pointCategory"] .category-note-field { margin-top: 8px; }
 .sheet.ledger-sheet[data-form-kind="pointCategory"] .category-note-field textarea { min-height: 92px; padding: 10px 12px; font-size: 16px; line-height: 1.5; }
 .category-row-note {
