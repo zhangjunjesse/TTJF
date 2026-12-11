@@ -149,6 +149,38 @@ Q.execute(async () => {
     await page.waitForSelector('.reminder-calendar', { visible: true });
     assert.equal(await page.$eval(a('reminder-calendar-toggle'), el => el.getAttribute('aria-expanded')), 'true');
 
+    const weekLayout = await page.evaluate(() => {
+      const headers = Array.from(document.querySelectorAll('.calendar-weekdays span')).map(el => ({
+        text: el.textContent,
+        weekend: el.classList.contains('is-weekend'),
+        left: Math.round(el.getBoundingClientRect().left)
+      }));
+      const cell = id => {
+        const el = document.querySelector('.calendar-day[data-id="' + id + '"]');
+        return {
+          weekend: el.classList.contains('is-weekend'),
+          left: Math.round(el.getBoundingClientRect().left)
+        };
+      };
+      return {
+        firstWeekday: document.querySelector('.calendar-grid').style.getPropertyValue('--first-weekday').trim(),
+        headers,
+        tueDec1: cell('2026-12-01'),
+        satDec5: cell('2026-12-05'),
+        sunDec6: cell('2026-12-06'),
+        monDec7: cell('2026-12-07')
+      };
+    });
+    assert.deepEqual(weekLayout.headers.map(h => h.text), ['日', '一', '二', '三', '四', '五', '六']);
+    assert.deepEqual(weekLayout.headers.map(h => h.weekend), [true, false, false, false, false, false, true]);
+    assert.equal(weekLayout.firstWeekday, '3');
+    assert.ok(Math.abs(weekLayout.tueDec1.left - weekLayout.headers[2].left) <= 2, 'Dec 1 (Tuesday) aligns under 二 column');
+    assert.ok(Math.abs(weekLayout.sunDec6.left - weekLayout.headers[0].left) <= 2, 'Dec 6 (Sunday) aligns under first 日 column');
+    assert.ok(Math.abs(weekLayout.satDec5.left - weekLayout.headers[6].left) <= 2, 'Dec 5 (Saturday) aligns under last 六 column');
+    assert.equal(weekLayout.sunDec6.weekend, true);
+    assert.equal(weekLayout.satDec5.weekend, true);
+    assert.equal(weekLayout.monDec7.weekend, false);
+
     const m = await measureCalendar('phone-390');
     const dec9 = m.days.find(d => d.id === '2026-12-09');
     const dec10 = m.days.find(d => d.id === '2026-12-10');

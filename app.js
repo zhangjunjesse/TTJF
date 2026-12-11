@@ -2185,14 +2185,14 @@
     // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
     var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
-    var offset = (firstDay.getUTCDay() + 6) % 7, days = [], byDate = calendarMonthIndex(state.tasks, month);
+    var offset = firstDay.getUTCDay(), days = [], byDate = calendarMonthIndex(state.tasks, month);
     for (var i = 1; i <= last.getUTCDate(); i++) {
       var key = month + '-' + pad(i), items = byDate[key] || [];
       var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
       var label = key + (key === current ? ' 今天' : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
       var weekdayIdx = (offset + i - 1) % 7;
-      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx >= 5 ? ' is-weekend' : '');
+      var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx === 0 || weekdayIdx === 6 ? ' is-weekend' : '');
       var pills = '';
       if (items.length) {
         var shown = items.length > 3 ? items.slice(0, 2) : items;
@@ -2214,7 +2214,7 @@
       '<div class="calendar-month-title"><h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + todayShortcut + '</div>' +
       '<div class="calendar-month-nav">' + monthButton(-1, '上个月') + monthButton(1, '下个月') + '</div>' +
       '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
-      '一二三四五六日'.split('').map(function (weekday, idx) { return '<span' + (idx >= 5 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
+      '日一二三四五六'.split('').map(function (weekday, idx) { return '<span' + (idx === 0 || idx === 6 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
       '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
   }
   function reminderPage() {
