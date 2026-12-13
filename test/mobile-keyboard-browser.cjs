@@ -150,11 +150,11 @@ async function setup() {
   await installViewport();
   await Q.registerAndVerify(page, 'keyboard-' + CASE + '-' + Q.RUN + '@example.test');
   familyId = await Q.createFamily(page, '合成键盘测试', '合成键盘宝');
-  const before = (await env.api(page, '/api/state')).body;
-  const configured = await env.api(page, '/api/action', 'POST', { revision: before.revision,
-    action: { type: 'parent.setup', id: 'keyboard-fixture-' + Q.RUN, method: 'pin', pin: Q.PIN, confirmPin: Q.PIN } });
-  assert.equal(configured.status, 200, JSON.stringify(configured.body));
-  await page.reload({ waitUntil: 'load' }); await Q.ready(page, familyId); await Q.home(page);
+  // SaaS parent identity needs no PIN since the zero-PIN role flow; the old
+  // parent.setup fixture is rejected by the server. The pin-* cases now use the
+  // child -> parent account-password dialog, which is the remaining password
+  // input above a keyboard in the current product.
+  await Q.home(page);
   originalLayout = await page.evaluate(() => ({ width: innerWidth, height: innerHeight,
     clientHeight: document.documentElement.clientHeight, scrollY, windowResizes: window.__qaKeyboardViewport.windowResizes }));
   assert.equal(originalLayout.height, HEIGHT); progress('Fixture ready');
@@ -202,65 +202,75 @@ async function editor() {
   assert.deepEqual(env.calls.slice(marker).filter(call => call.path === '/api/action'), []);
 }
 
-async function wrongPinRetry(before, marker) {
-  await keyboard({ height: 180, offsetTop: 90 }, 'resize', 'pin-retry-keyboard');
-  await typeVisible(B.SELECTORS.answer, '000000');
-  await click(page, Q.parentSubmit, { scroll: false });
-  await page.waitForFunction(() => { const error = document.querySelector('#parent-error'); return error && !error.hidden && error.textContent; });
+async function openSwitchParent() {
+  await Q.home(page);
+  await click(page, a('preferences')); await click(page, a('switch-to-child'));
+  await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'child' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
+  await click(page, a('preferences')); await click(page, a('switch-to-parent'));
+  await page.waitForSelector('.sheet[data-form-kind="switchParent"] input[name="password"]');
+}
+const passwordField = '#editor-form [name="password"]';
+
+async function wrongPasswordRetry(before, marker) {
+  await keyboard({ height: 300, offsetTop: 60 }, 'resize', 'pin-retry-keyboard');
+  await typeVisible(passwordField, 'WrongPassword123!');
+  await click(page, Q.save, { scroll: false });
+  await page.waitForFunction(() => { const error = document.querySelector('#form-error'); return error && !error.hidden && error.textContent; });
   await settleViewport();
-  assert.deepEqual(await Q.snapshot(page), before, 'A rejected PIN never changes the displayed family data');
+  assert.equal((await Q.ui(page)).role, 'child', 'A rejected account password keeps Child mode');
+  assert.deepEqual(await Q.snapshot(page), before, 'A rejected password never changes the displayed family data');
   const rejected = await env.api(page, '/api/state');
-  assert.equal(rejected.status, 200); assert.deepEqual(rejected.body.state, before, 'A rejected PIN never changes the persisted family data');
-  assert.deepEqual(env.calls.slice(marker).filter(call => call.path === '/api/action'), [], 'A rejected PIN never submits the points action');
-  const text = await page.$eval('#parent-error', node => {
+  assert.equal(rejected.status, 200); assert.deepEqual(rejected.body.state, before, 'A rejected password never changes the persisted family data');
+  assert.deepEqual(env.calls.slice(marker).filter(call => call.path === '/api/action'), [], 'A rejected password never submits a business action');
+  const text = await page.$eval('#form-error', node => {
     const range = document.createRange(); range.selectNodeContents(node);
     return { value: node.textContent.trim(), rect: range.getBoundingClientRect().toJSON() };
   });
-  progress('Wrong PIN is rejected without writing family data', {
-    input: await measure(B.SELECTORS.answer), error: await measure('#parent-error'), text
+  progress('Wrong account password is rejected without switching role or writing family data', {
+    input: await measure(passwordField), error: await measure('#form-error'), text
   });
   await Q.shot(page, 'pin-wrong-answer');
-  await visible(B.SELECTORS.answer, 'Wrong PIN can be corrected with the keyboard open', true);
-  const error = await visible('#parent-error', 'PIN error and input are visible together');
-  assert.equal(text.value, '验证未通过', 'The real PIN rejection is displayed');
-  within(text.rect, error.rect.top, error.rect.bottom, 'The complete PIN error text is not clipped');
-  assert.ok(text.rect.left >= error.rect.left - 1 && text.rect.right <= error.rect.right + 1, 'The PIN error text fits its container');
-  await visible('.sheet-footer ' + a('parent-cancel'), 'Return action remains reachable after a wrong PIN');
-  await visible(Q.parentSubmit, 'Verify action remains reachable after a wrong PIN');
-  await typeVisible(B.SELECTORS.answer, Q.PIN);
+  await page.$eval(passwordField, node => node.focus({ preventScroll: true }));
+  await settleViewport();
+  await visible(passwordField, 'Wrong password can be corrected with the keyboard open', true);
+  const error = await visible('#form-error', 'Password error and input are visible together');
+  assert.match(text.value, /账号密码不正确|密码/, 'The real password rejection is displayed');
+  within(text.rect, error.rect.top, error.rect.bottom, 'The complete password error text is not clipped');
+  assert.ok(text.rect.left >= error.rect.left - 1 && text.rect.right <= error.rect.right + 1, 'The password error text fits its container');
+  await visible('.sheet-header ' + a('form-close'), 'Close action remains reachable after a wrong password');
+  await visible(Q.save, 'Verify action remains reachable after a wrong password');
+  await typeVisible(passwordField, Q.PASSWORD);
 }
 
 async function pin() {
   const before = await Q.snapshot(page), marker = env.calls.length;
   const keyboardHeight = LANDSCAPE_PIN ? 195 : 360, reopenedHeight = LANDSCAPE_PIN ? 195 : 320;
   const keyboardOffset = LANDSCAPE_PIN ? 90 : 84;
-  await openAward(); await B.fillForm(page, { name: '合成键盘确认', points: 5, reason: '家长仍可完成确认' });
-  await click(page, Q.save); await page.waitForSelector(B.SELECTORS.answer);
-  assert.ok(await page.$('.global-dialog-overlay .parent-dialog[role="dialog"][aria-modal="true"]'));
-  const initial = await visible(B.SELECTORS.answer, 'Original global PIN dialog', true); await Q.shot(page, 'pin-original');
-  await rememberedFocus(B.SELECTORS.answer);
+  await openSwitchParent();
+  assert.ok(await page.$('.sheet[data-form-kind="switchParent"] input[name="password"]'));
+  const initial = await visible(passwordField, 'Original account-password dialog', true); await Q.shot(page, 'pin-original');
+  await rememberedFocus(passwordField);
   await keyboard({ height: keyboardHeight, offsetTop: keyboardOffset }, 'resize', 'pin-keyboard-resize');
-  await visible(B.SELECTORS.answer, 'PIN after visualViewport resize', true); await preservedFocus(B.SELECTORS.answer);
-  await typeVisible(B.SELECTORS.answer, Q.PIN); await rememberedFocus(B.SELECTORS.answer);
+  await visible(passwordField, 'Password field after visualViewport resize', true); await preservedFocus(passwordField);
+  await typeVisible(passwordField, Q.PASSWORD); await rememberedFocus(passwordField);
   await keyboard({ offsetTop: 132 }, 'scroll', 'pin-keyboard-scroll');
-  await visible(B.SELECTORS.answer, 'PIN after visualViewport scroll', true); await preservedFocus(B.SELECTORS.answer);
-  await visible(Q.parentSubmit, 'Global verify action above keyboard');
-  assert.deepEqual(await Q.snapshot(page), before, 'An entered PIN does not commit until the verify action');
+  await visible(passwordField, 'Password field after visualViewport scroll', true); await preservedFocus(passwordField);
+  await visible(Q.save, 'Global verify action above keyboard');
+  assert.deepEqual(await Q.snapshot(page), before, 'An entered password does not switch role until the verify action');
   await page.evaluate(() => document.activeElement.blur());
   await keyboard({ height: HEIGHT, offsetTop: 0 }, 'resize', 'pin-keyboard-dismissed');
-  const restored = await visible(B.SELECTORS.answer, 'Global PIN dialog after keyboard dismissal');
+  const restored = await visible(passwordField, 'Global password dialog after keyboard dismissal');
   for (const property of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored.panel[property] - initial.panel[property]) < 1,
-    'Original global PIN geometry is restored: ' + property);
-  await focusWithoutScroll(B.SELECTORS.answer);
+    'Original global password dialog geometry is restored: ' + property);
+  await focusWithoutScroll(passwordField);
   await keyboard({ height: reopenedHeight, offsetTop: LANDSCAPE_PIN ? 90 : 108 }, 'resize', 'pin-keyboard-reopened');
-  await visible(B.SELECTORS.answer, 'PIN remains editable', true);
-  await visible(Q.parentSubmit, 'Global verify action with the reopened keyboard');
-  if (LANDSCAPE_PIN) await wrongPinRetry(before, marker);
-  await click(page, Q.parentSubmit, { scroll: false }); await Q.settled(page); await B.noSheet(page);
-  const after = await Q.snapshot(page);
-  assert.equal(Q.M.totals(after).earned, Q.M.totals(before).earned + 5);
-  assert.equal(after.points.filter(row => row.name === '合成键盘确认').length, 1);
-  assert.equal(env.calls.slice(marker).filter(call => call.path === '/api/action' && call.action && call.action.type === 'points.add').length, 1);
+  await visible(passwordField, 'Password remains editable', true);
+  await visible(Q.save, 'Global verify action with the reopened keyboard');
+  if (LANDSCAPE_PIN) await wrongPasswordRetry(before, marker);
+  await click(page, Q.save, { scroll: false });
+  await page.waitForFunction(() => window.FamilyDemo.getUI().role === 'parent' && !window.FamilyDemo.getUI().form, { timeout: 10000 });
+  await Q.home(page);
+  assert.deepEqual(await Q.snapshot(page), before, 'Switching role never changes family data');
   await keyboard({ height: HEIGHT, offsetTop: 0 }, 'resize', 'pin-confirmed-home');
 }
 
