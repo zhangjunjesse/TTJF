@@ -5,6 +5,9 @@
 // iPad size; only visualViewport changes, as it does with Safari's software
 // keyboard. BROWSER_PATH / TEST_ARTIFACT_DIR are honoured by the shared harness.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const Q = require('./saas-browser.cjs');
 const { B, action: a, click } = Q;
 
@@ -13,6 +16,9 @@ const LANDSCAPE = { width: 1024, height: 768 };
 const field = name => '#editor-form [name="' + name + '"]';
 const SUBMIT = '.sheet-save[type="submit"][form="editor-form"]';
 const DRAFT_KEY = 'little-steps-drafts-v03';
+// 1x1 PNG used only for the isolated photo-return check.
+const PHOTO_FIXTURE = path.join(os.tmpdir(), 'ttjf-ipad-typing-photo-' + process.pid + '.png');
+fs.writeFileSync(PHOTO_FIXTURE, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=', 'base64'));
 let env, page, cdp, familyId, originalLayout;
 
 Q.report.keyboard = {
@@ -192,6 +198,53 @@ async function switchToParent() {
   assert.equal(changed.status, 200, JSON.stringify(changed.body));
   await reloadHome();
   assert.equal((await Q.ui(page)).role, 'parent', 'The session is back in Parent mode');
+}
+
+async function installFaultInjector() {
+  await page.evaluate(() => {
+    if (window.__qaFaultInstalled) return;
+    window.__qaFaultInstalled = true;
+    const send = XMLHttpRequest.prototype.send;
+    window.__qaFaultSend = send;
+    XMLHttpRequest.prototype.send = function () {
+      const fault = window.__qaFault;
+      if (fault && this.__qaPath === '/api/action' && this.__qaMethod === 'POST') {
+        window.__qaFault = null;
+        const xhr = this;
+        setTimeout(() => {
+          if (fault.mode === 'abort') { if (xhr.onerror) xhr.onerror(new Event('error')); return; }
+          Object.defineProperty(xhr, 'status', { configurable: true, get: () => 409 });
+          Object.defineProperty(xhr, 'responseText', { configurable: true, get: () => JSON.stringify(fault.body) });
+          if (xhr.onload) xhr.onload(new Event('load'));
+        }, 25);
+        return;
+      }
+      return window.__qaFaultSend.apply(this, arguments);
+    };
+  });
+}
+
+async function armFault(mode, body) {
+  await installFaultInjector();
+  await page.evaluate(fault => { window.__qaFault = fault; }, { mode, body: body || null });
+}
+
+async function formErrorText() {
+  return page.evaluate(() => {
+    const el = document.getElementById('form-error');
+    return el && !el.hidden ? el.textContent : '';
+  });
+}
+
+async function waitFormError(fragment) {
+  await page.waitForFunction(text => {
+    const el = document.getElementById('form-error');
+    return !!el && !el.hidden && el.textContent.includes(text);
+  }, { timeout: 10000 }, fragment);
+}
+
+function actionPosts(marker, type) {
+  return env.calls.slice(marker).filter(call => call.method === 'POST' && call.path === '/api/action' && (!type || (call.action && call.action.type === type)));
 }
 
 async function openChildTab(id) {
@@ -680,6 +733,383 @@ Q.execute(async () => {
     await closeSheet();
   });
 
+  await check('B1b: photo chooser and viewer returns keep focus neutral, draft and photo, and submit once', async () => {
+    await Q.home(page);
+    await openChildTab('earn');
+    const requestsBefore = (await Q.snapshot(page)).pointRequests.length;
+    const callsBefore = env.calls.length;
+    await click(page, '.island-earn-page ' + a('child-earn-preset', 'ipad-preset-clean'));
+    await openFormKind('pointRequest');
+    await fill(field('name'), '整理房间');
+    await fill(field('reason'), '照片返回后草稿仍在');
+    const geometryBefore = await page.evaluate(() => ({
+      events: window.__qaKeyboardViewport.events.length,
+      appHeight: getComputedStyle(document.documentElement).getPropertyValue('--app-height').trim()
+    }));
+
+    // Cancel the system picker: nothing changes and no keyboard geometry fires.
+    const chooser = page.waitForFileChooser();
+    await click(page, '[data-action="award-photo-album"]');
+    await (await chooser).cancel();
+    await settle();
+    const afterCancel = await page.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        editable: /^(INPUT|TEXTAREA|SELECT)$/.test((active && active.tagName) || ''),
+        name: document.querySelector('#editor-form [name="name"]').value,
+        reason: document.querySelector('#editor-form [name="reason"]').value,
+        events: window.__qaKeyboardViewport.events.length
+      };
+    });
+    assert.equal(afterCancel.editable, false, 'Cancelling the photo chooser leaves focus off editable fields');
+    assert.equal(afterCancel.name, '整理房间', 'Cancelling the photo chooser keeps the name');
+    assert.equal(afterCancel.reason, '照片返回后草稿仍在', 'Cancelling the photo chooser keeps the reason');
+    assert.equal(afterCancel.events, geometryBefore.events, 'Cancelling the photo chooser does not trigger keyboard geometry');
+
+    // Selecting a photo then opening/closing its viewer keeps draft and photo.
+    const album = await page.$('.award-photo-editor [data-award-photo-input="album"]');
+    assert.ok(album, 'The point request exposes the album picker');
+    await album.uploadFile(PHOTO_FIXTURE);
+    await page.waitForFunction(() => document.querySelector('.award-photo-card.is-ready'), { timeout: 15000 });
+    await settle();
+    assert.equal(await page.$eval(field('name'), node => node.value), '整理房间', 'The name survives the photo upload');
+    assert.equal(await page.$eval(field('reason'), node => node.value), '照片返回后草稿仍在', 'The reason survives the photo upload');
+    await click(page, '[data-action="award-photo-preview"]');
+    await page.waitForSelector('dialog[data-award-photo-viewer][open]', { visible: true });
+    assert.equal(await page.evaluate(() => document.querySelector('dialog[data-award-photo-viewer]').contains(document.activeElement)), true,
+      'The photo viewer takes focus');
+    await click(page, '[data-photo-close]');
+    await page.waitForFunction(() => !document.querySelector('dialog[data-award-photo-viewer]'), { timeout: 8000 });
+    await settle();
+    const afterViewer = await page.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        editable: /^(INPUT|TEXTAREA|SELECT)$/.test((active && active.tagName) || ''),
+        action: active && active.getAttribute && active.getAttribute('data-action'),
+        name: document.querySelector('#editor-form [name="name"]').value,
+        reason: document.querySelector('#editor-form [name="reason"]').value,
+        photos: document.querySelectorAll('.award-photo-card.is-ready').length,
+        events: window.__qaKeyboardViewport.events.length,
+        appHeight: getComputedStyle(document.documentElement).getPropertyValue('--app-height').trim()
+      };
+    });
+    assert.equal(afterViewer.editable, false, 'Closing the photo viewer leaves focus off editable fields');
+    assert.ok(['award-photo-preview', 'award-photo-album', 'award-photo-camera', 'form-close'].includes(afterViewer.action),
+      'Closing the photo viewer returns focus to a neutral action: ' + afterViewer.action);
+    assert.equal(afterViewer.name, '整理房间', 'The name survives opening and closing the viewer');
+    assert.equal(afterViewer.reason, '照片返回后草稿仍在', 'The reason survives opening and closing the viewer');
+    assert.equal(afterViewer.photos, 1, 'The selected photo stays in the draft');
+    assert.equal(afterViewer.events, geometryBefore.events, 'The photo viewer does not trigger keyboard geometry');
+    assert.equal(afterViewer.appHeight, geometryBefore.appHeight, 'The app height is unchanged after the photo return');
+    assert.deepEqual(actionPosts(callsBefore), [], 'Photo picker and viewer returns do not write business data');
+
+    await click(page, SUBMIT); await settle();
+    await page.waitForFunction(() => !document.querySelector('.sheet'), { timeout: 10000 });
+    const requests = (await Q.snapshot(page)).pointRequests.filter(row => row.name === '整理房间' && row.status === 'pending');
+    assert.equal(requests.length, 1, 'The point request is written once after returning from photos');
+    assert.equal(requests[0].photoIds.length, 1, 'The submitted request keeps the selected photo');
+    assert.equal((await Q.snapshot(page)).pointRequests.length, requestsBefore + 1, 'Only one new request exists');
+  });
+
+  await check('B2b: reviewPointRequest keeps fields, footer and draft visible in iPad portrait and landscape', async () => {
+    await switchToParent();
+    const pending = (await Q.snapshot(page)).pointRequests.find(row => row.status === 'pending' && row.name === '读绘本');
+    assert.ok(pending, 'A pending point request exists for the parent review geometry');
+    await Q.home(page);
+    await click(page, '[data-action="home-inbox"]');
+    await openFormKind('homeInbox');
+    await click(page, '[data-action="point-request-review"][data-id="' + pending.id + '"]');
+    await openFormKind('reviewPointRequest');
+    await page.setViewport(PORTRAIT); await settle(); await resetKeyboard(); await layoutNow();
+    await fill(field('name'), '读绘本');
+    await fill(field('reason'), '孩子填写的原因 '.repeat(8));
+    await fill(field('reviewNote'), '家长针对这条申请的较长回复 '.repeat(6));
+    await click(page, field('name')); await settle();
+    await keyboard({ height: 500, offsetTop: 84 }, 'resize', 'ipad-review-portrait-keyboard');
+    const portrait = await visible(field('name'), 'Review name visible above keyboard', true);
+    await visible(SUBMIT, 'Review submit visible above keyboard');
+    assert.equal(portrait.appHeight, '500px', 'Review app height follows visualViewport');
+    await noHorizontalOverflow('Review portrait keyboard');
+    await page.$eval(field('reviewNote'), node => node.focus({ preventScroll: false })); await settle();
+    await visible(field('reviewNote'), 'Review note visible after it is focused', true);
+    await visible(SUBMIT, 'Review submit stays visible with the note focused');
+    await resetKeyboard('ipad-review-portrait-keyboard-dismissed');
+    await visible(field('name'), 'Review form recovers after keyboard dismissal');
+
+    await page.setViewport(LANDSCAPE); await settle(); await resetKeyboard(); await layoutNow();
+    assert.equal(await page.$eval(field('reason'), node => node.value.length > 20), true, 'Rotating keeps the review reason draft');
+    assert.equal(await page.$eval(field('reviewNote'), node => node.value.length > 20), true, 'Rotating keeps the review note draft');
+    await click(page, field('name')); await settle();
+    await keyboard({ height: 390, offsetTop: 60 }, 'resize', 'ipad-review-landscape-keyboard');
+    const landscape = await visible(field('name'), 'Review name visible above the landscape keyboard', true);
+    await visible(SUBMIT, 'Review submit visible above the landscape keyboard');
+    await page.$eval(field('reviewNote'), node => node.focus({ preventScroll: false })); await settle();
+    await visible(field('reviewNote'), 'Review note visible after it is focused in landscape', true);
+    await visible(SUBMIT, 'Review submit stays visible with the note focused in landscape');
+    assert.equal(landscape.appHeight, '390px', 'Landscape review app height follows visualViewport');
+    await noHorizontalOverflow('Review landscape keyboard');
+    await resetKeyboard('ipad-review-landscape-keyboard-dismissed');
+    await visible(field('name'), 'Review form recovers after the landscape keyboard');
+    await closeSheet();
+    await click(page, '[data-action="point-request-review"][data-id="' + pending.id + '"]');
+    await openFormKind('reviewPointRequest');
+    assert.ok((await page.$eval(field('reviewNote'), node => node.value)).startsWith('家长针对'), 'The review note draft is restored after return');
+    await closeSheet(); await closeSheet();
+    await page.setViewport(PORTRAIT); await settle(); await resetKeyboard(); await layoutNow();
+    assert.equal((await Q.snapshot(page)).pointRequests.find(row => row.id === pending.id).status, 'pending', 'Closing the review form writes nothing');
+  });
+
+  await check('B3b: composition keeps caret, later typing, middle deletion and never submits', async () => {
+    if ((await Q.ui(page)).role !== 'child') await switchToChild();
+    await reloadHome();
+    await openChildTab('earn');
+    await click(page, '.island-earn-page ' + a('child-point-request'));
+    await openFormKind('pointRequest');
+    cdp = await page.createCDPSession();
+    const marker = env.calls.length;
+    await page.evaluate(() => {
+      window.__qaSubmitProbe = { submits: 0 };
+      window.__qaSubmitHandler = event => {
+        if (event.target.id !== 'editor-form') return;
+        window.__qaSubmitProbe.submits += 1;
+        event.preventDefault(); event.stopImmediatePropagation();
+      };
+      document.addEventListener('submit', window.__qaSubmitHandler, true);
+    });
+    await page.$eval(field('name'), node => {
+      node.value = '前后';
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      node.focus();
+      node.setSelectionRange(1, 1);
+    });
+    await page.evaluate(() => { window.__qaImeNode = document.querySelector('#editor-form [name="name"]'); });
+    await cdp.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 });
+    await cdp.send('Input.insertText', { text: '中' });
+    // Safari emits compositionend immediately before the IME confirm keydown.
+    await page.keyboard.press('Enter');
+    await settle();
+    const probe = await page.evaluate(() => window.__qaSubmitProbe);
+    assert.equal(probe.submits, 0, 'An Enter immediately after compositionend does not submit');
+    const committed = await page.$eval(field('name'), node => ({
+      value: node.value, start: node.selectionStart, end: node.selectionEnd,
+      sameNode: window.__qaImeNode === node, composing: false
+    }));
+    assert.equal(committed.value, '前中后', 'The composed character is inserted at the caret');
+    assert.equal(committed.start, 2, 'The caret ends after the inserted character');
+    assert.equal(committed.end, 2, 'The selection collapses after the composition');
+    assert.equal(committed.sameNode, true, 'Composition keeps the original input node');
+    await page.keyboard.type('X'); await settle();
+    const afterType = await page.$eval(field('name'), node => ({ value: node.value, start: node.selectionStart }));
+    assert.equal(afterType.value, '前中X后', 'The following character is inserted at the caret, not at the field end');
+    assert.equal(afterType.start, 3, 'Typing advances the caret');
+    await page.$eval(field('name'), node => node.setSelectionRange(2, 2));
+    await page.keyboard.press('Backspace'); await settle();
+    const afterDelete = await page.$eval(field('name'), node => ({ value: node.value, start: node.selectionStart }));
+    assert.equal(afterDelete.value, '前X后', 'Backspace deletes only the character before the caret');
+    assert.equal(afterDelete.start, 1, 'The caret follows the deleted character');
+    await page.evaluate(() => document.removeEventListener('submit', window.__qaSubmitHandler, true));
+    await page.$eval(field('points'), node => { node.value = '4'; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    await click(page, SUBMIT); await settle();
+    await page.waitForFunction(() => !document.querySelector('.sheet'), { timeout: 10000 });
+    const pending = (await Q.snapshot(page)).pointRequests.filter(row => row.name === '前X后' && row.status === 'pending');
+    assert.equal(pending.length, 1, 'The explicit submit writes one request after composition');
+    assert.equal(actionPosts(marker, 'points.request').length, 1, 'Only one submit request reached the server');
+  });
+
+  // A pending redemption request is needed for the approve form failure cases.
+  if ((await Q.ui(page)).role !== 'child') await switchToChild();
+  const beforeGift = (await env.api(page, '/api/state')).body;
+  const giftRequest = await env.api(page, '/api/action', 'POST', {
+    revision: beforeGift.revision,
+    action: { id: 'ipad-b4b-gift-' + Date.now(), type: 'redemption.request', rewardId: 'ipad-gift-lego' }
+  });
+  assert.equal(giftRequest.status, 200, JSON.stringify(giftRequest.body));
+  await switchToParent();
+
+  await check('B4b reviewPointRequest: validation, network failure and 409 keep the draft and write once', async () => {
+    await Q.home(page);
+    const target = (await Q.snapshot(page)).pointRequests.find(row => row.name === '读绘本' && row.status === 'pending');
+    assert.ok(target, 'The pending review target exists');
+    await click(page, '[data-action="home-inbox"]');
+    await openFormKind('homeInbox');
+    await click(page, '[data-action="point-request-review"][data-id="' + target.id + '"]');
+    await openFormKind('reviewPointRequest');
+    await fill(field('reviewNote'), '冲突后保留的审核备注');
+    await fill(field('reason'), '孩子原因保留');
+    let marker = env.calls.length;
+    await fill(field('points'), '0');
+    await click(page, SUBMIT); await settle();
+    assert.match(await formErrorText(), /实际加分/, 'An invalid reviewed score shows the validation error');
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#editor-form [name="points"]')), true,
+      'Invalid reviewed score focuses the points field');
+    assert.equal(await page.$eval(field('reviewNote'), node => node.value), '冲突后保留的审核备注', 'Validation keeps the review note');
+    assert.deepEqual(actionPosts(marker), [], 'Client validation does not write');
+    await fill(field('points'), '6');
+
+    marker = env.calls.length;
+    await armFault('abort');
+    await click(page, SUBMIT); await waitFormError('连接中断');
+    assert.equal(await page.$eval(field('reviewNote'), node => node.value), '冲突后保留的审核备注', 'Network failure keeps the review note');
+    assert.equal((await Q.snapshot(page)).pointRequests.find(row => row.id === target.id).status, 'pending', 'Network failure keeps the request pending');
+    assert.deepEqual(actionPosts(marker), [], 'The aborted save never reaches the server');
+
+    await armFault('conflict', (await env.api(page, '/api/state')).body);
+    await click(page, SUBMIT); await waitFormError('记录已更新');
+    assert.equal(await page.$eval(field('reviewNote'), node => node.value), '冲突后保留的审核备注', 'A 409 keeps the review note');
+    assert.equal((await Q.snapshot(page)).pointRequests.find(row => row.id === target.id).status, 'pending', 'A 409 keeps the request pending');
+    assert.deepEqual(actionPosts(marker), [], 'The injected conflict never reaches the server');
+
+    await click(page, SUBMIT);
+    await page.waitForFunction(id => window.FamilyDemo.getState().pointRequests.some(row => row.id === id && row.status === 'approved'), { timeout: 10000 }, target.id);
+    assert.equal(actionPosts(marker, 'points.approve').length, 1, 'The retry writes one approval');
+    const after = await Q.snapshot(page);
+    assert.equal(after.points.filter(row => row.name === '读绘本').length, 1, 'The approval is recorded once');
+    await closeSheet();
+  });
+
+  await check('B4b approve: network failure and 409 keep the note and approve once', async () => {
+    await Q.home(page);
+    const before = await Q.snapshot(page);
+    const target = before.requests.find(row => row.status === 'pending' && row.name === '乐高积木');
+    assert.ok(target, 'The pending redemption request exists for the approval form');
+    await click(page, '[data-action="home-inbox"]');
+    await openFormKind('homeInbox');
+    await click(page, '[data-action="redemption-approve"][data-id="' + target.id + '"]');
+    await openFormKind('approve');
+    await fill(field('note'), '冲突后保留的兑换备注');
+    const marker = env.calls.length;
+    await armFault('abort');
+    await click(page, SUBMIT); await waitFormError('连接中断');
+    assert.equal(await page.$eval(field('note'), node => node.value), '冲突后保留的兑换备注', 'Network failure keeps the approval note');
+    assert.equal((await Q.snapshot(page)).requests.find(row => row.id === target.id).status, 'pending', 'Network failure keeps the request pending');
+    assert.deepEqual(actionPosts(marker), [], 'The aborted approval never reaches the server');
+
+    await armFault('conflict', (await env.api(page, '/api/state')).body);
+    await click(page, SUBMIT); await waitFormError('记录已更新');
+    assert.equal(await page.$eval(field('note'), node => node.value), '冲突后保留的兑换备注', 'A 409 keeps the approval note');
+    assert.equal((await Q.snapshot(page)).requests.find(row => row.id === target.id).status, 'pending', 'A 409 keeps the request pending');
+    assert.deepEqual(actionPosts(marker), [], 'The injected approval conflict never reaches the server');
+
+    await click(page, SUBMIT);
+    await page.waitForFunction(id => window.FamilyDemo.getState().requests.some(row => row.id === id && row.status === 'approved'), { timeout: 10000 }, target.id);
+    assert.equal(actionPosts(marker, 'redemption.approve').length, 1, 'The retry writes one redemption approval');
+    const after = await Q.snapshot(page);
+    assert.equal(after.requests.find(row => row.id === target.id).status, 'approved', 'The request is approved');
+    assert.equal(after.redemptions.length, before.redemptions.length + 1, 'The approval produces exactly one redemption record');
+    await closeSheet();
+  });
+
+  await check('B4b pointCategory: validation, network failure and 409 keep the draft and save once', async () => {
+    await Q.home(page);
+    await click(page, a('preferences'));
+    await openFormKind('preferences');
+    await click(page, a('point-categories'));
+    await openFormKind('pointCategories');
+    await click(page, a('point-category-new'));
+    await openFormKind('pointCategory');
+    await fill(field('name'), '学习');
+    assert.equal(await page.$eval('.sheet-save', node => node.disabled), true, 'A duplicate category name disables saving');
+    assert.match(await page.$eval('#category-name-hint', node => node.textContent), /已经有/, 'A duplicate category name shows the validation hint');
+    await fill(field('name'), 'B4b 冲突分类');
+    await fill(field('note'), 'B4b 冲突备注');
+    const marker = env.calls.length;
+    await armFault('abort');
+    await click(page, SUBMIT); await waitFormError('连接中断');
+    assert.equal(await page.$eval(field('name'), node => node.value), 'B4b 冲突分类', 'Network failure keeps the category name');
+    assert.equal(await page.$eval(field('note'), node => node.value), 'B4b 冲突备注', 'Network failure keeps the category note');
+    assert.deepEqual(actionPosts(marker), [], 'The aborted category save never reaches the server');
+
+    await armFault('conflict', (await env.api(page, '/api/state')).body);
+    await click(page, SUBMIT); await waitFormError('记录已更新');
+    assert.equal(await page.$eval(field('name'), node => node.value), 'B4b 冲突分类', 'A 409 keeps the category name');
+    assert.equal(await page.$eval(field('note'), node => node.value), 'B4b 冲突备注', 'A 409 keeps the category note');
+    assert.deepEqual(actionPosts(marker), [], 'The injected category conflict never reaches the server');
+
+    await click(page, SUBMIT);
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector('.sheet');
+      return sheet && sheet.dataset.formKind === 'pointCategories';
+    }, { timeout: 10000 });
+    assert.equal(actionPosts(marker, 'pointCategory.save').length, 1, 'The retry saves one category');
+    assert.equal((await Q.snapshot(page)).pointCategories.filter(row => row.name === 'B4b 冲突分类').length, 1, 'The category exists once');
+    await click(page, a('point-category-new'));
+    await openFormKind('pointCategory');
+    assert.equal(await page.$eval(field('name'), node => node.value), '', 'Saving clears the category name draft');
+    assert.equal(await page.$eval(field('note'), node => node.value), '', 'Saving clears the category note draft');
+    await closeSheet(); await closeSheet(); await closeSheet();
+  });
+
+  await check('B4b profile: validation, network failure and 409 keep the draft and save once', async () => {
+    await Q.home(page);
+    await click(page, a('profile-edit'));
+    await openFormKind('profile');
+    const marker = env.calls.length;
+    await fill(field('childName'), '');
+    await click(page, SUBMIT); await settle();
+    assert.match(await formErrorText(), /孩子昵称/, 'An empty child name shows the validation error');
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#editor-form [name="childName"]')), true,
+      'Invalid child name focuses the name field');
+    assert.deepEqual(actionPosts(marker), [], 'Invalid profile data does not write');
+    await fill(field('childName'), '小星');
+    await armFault('abort');
+    await click(page, SUBMIT); await waitFormError('连接中断');
+    assert.equal(await page.$eval(field('childName'), node => node.value), '小星', 'Network failure keeps the profile draft');
+    assert.deepEqual(actionPosts(marker), [], 'The aborted profile save never reaches the server');
+
+    await armFault('conflict', (await env.api(page, '/api/state')).body);
+    await click(page, SUBMIT); await waitFormError('记录已更新');
+    assert.equal(await page.$eval(field('childName'), node => node.value), '小星', 'A 409 keeps the profile draft');
+    assert.deepEqual(actionPosts(marker), [], 'The injected profile conflict never reaches the server');
+
+    await click(page, SUBMIT);
+    await page.waitForFunction(() => !document.querySelector('.sheet'), { timeout: 10000 });
+    assert.equal(actionPosts(marker, 'profile.update').length, 1, 'The retry saves one profile update');
+    assert.equal((await Q.snapshot(page)).childName, '小星', 'The saved child name is current');
+    await click(page, a('profile-edit'));
+    await openFormKind('profile');
+    assert.equal(await page.$eval(field('childName'), node => node.value), '小星', 'Saving clears the old profile draft');
+    await closeSheet();
+  });
+
+  await check('B4b familySettings: validation, network failure and 409 keep the draft and save once', async () => {
+    await Q.home(page);
+    const original = (await Q.snapshot(page)).settings.monthEndDays;
+    await click(page, a('preferences'));
+    await openFormKind('preferences');
+    await click(page, a('family-settings'));
+    await openFormKind('familySettings');
+    const marker = env.calls.length;
+    await fill(field('monthEndDays'), '32');
+    await click(page, SUBMIT); await settle();
+    assert.match(await formErrorText(), /月底兑换天数/, 'An out-of-range month-end day shows the validation error');
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#editor-form [name="monthEndDays"]')), true,
+      'Invalid month-end days focuses the field');
+    assert.deepEqual(actionPosts(marker), [], 'Invalid family settings do not write');
+    await fill(field('monthEndDays'), String(original));
+    await armFault('abort');
+    await click(page, SUBMIT); await waitFormError('连接中断');
+    assert.equal(await page.$eval(field('monthEndDays'), node => node.value), String(original), 'Network failure keeps the settings draft');
+    assert.deepEqual(actionPosts(marker), [], 'The aborted settings save never reaches the server');
+
+    await armFault('conflict', (await env.api(page, '/api/state')).body);
+    await click(page, SUBMIT); await waitFormError('记录已更新');
+    assert.equal(await page.$eval(field('monthEndDays'), node => node.value), String(original), 'A 409 keeps the settings draft');
+    assert.deepEqual(actionPosts(marker), [], 'The injected settings conflict never reaches the server');
+
+    await click(page, SUBMIT);
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector('.sheet');
+      return sheet && sheet.dataset.formKind === 'preferences';
+    }, { timeout: 10000 });
+    assert.equal(actionPosts(marker, 'settings.update').length, 1, 'The retry saves one settings update');
+    assert.equal((await Q.snapshot(page)).settings.monthEndDays, original, 'The saved month-end day is current');
+    await click(page, a('family-settings'));
+    await openFormKind('familySettings');
+    assert.equal(await page.$eval(field('monthEndDays'), node => node.value), String(original), 'Saving clears the old settings draft');
+    await closeSheet(); await closeSheet();
+  });
+
+  if ((await Q.ui(page)).role !== 'child') await switchToChild();
   await check('B5: reduced motion does not block input or submit, and iPad targets stay legible', async () => {
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     await Q.home(page);

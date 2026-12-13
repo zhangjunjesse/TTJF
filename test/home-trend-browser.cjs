@@ -139,7 +139,8 @@ Q.execute(async function () {
     assert.equal(result.rootOverflow, false);
     assert.ok(result.card.x >= 0 && result.card.right <= width);
     assert.equal(result.periods.length, 4);
-    assert.ok(result.periods.every(p => !p.overflow && p.bounds.height >= 35));
+    assert.ok(result.periods.every(p => !p.overflow && p.bounds.height >= 35), 'Period buttons keep the original >=35px trend assertion');
+    assert.ok(result.periods.every(p => p.bounds.height >= 48), 'Period buttons meet the 48px touch target after the v3 fix');
     for (const { bounds } of result.actions) assert.ok(bounds.height >= 44 && bounds.y >= 0 && bounds.bottom <= height);
     for (let i = 0; i < result.cols.length; i++) {
       const col = result.cols[i];
