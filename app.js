@@ -9,6 +9,7 @@
   var AwardPhotos = saas ? window.FamilyAwardPhotos : null, awardPhotoDrafts = {}, awardPhotoSelection = null;
   var local = !saas && (location.protocol === 'file:' || window.__FAMILY_OFFLINE__ === true), state = null, revision = 0, connected = false, serverReached = false;
   var syncBusy = false, pending = false, retryTx = null, submittedAwards = {}, setupTx = null, parentRevision = -1, recognition = null, toastTimer, wakeLock = null;
+  var editorComposing = false, editorCompositionEndedAt = 0;
   var assistantSequence = 0, avatarSequence = 0, petTimer = null, familyDay = null, serverTime = 0, serverReceived = 0, avatarSelection = null;
   function monotonic() { return window.performance && window.performance.now ? window.performance.now() : Date.now(); }
   function farmClock() { return !local && serverTime ? new Date(serverTime + Math.max(0, monotonic() - serverReceived)) : new Date(); }
@@ -1090,7 +1091,7 @@
     saveFormDraft(f);
   }
   function saveFormDraft(f) {
-    if (!f.assistantDraft && ['points', 'pointRequest', 'petBuy', 'task', 'reward', 'pointItem', 'voice'].indexOf(f.kind) >= 0) { drafts[draftKey(f)] = clone(f.data); saveStore(DRAFT, drafts); }
+    if (!f.assistantDraft && ['points', 'pointRequest', 'petBuy', 'task', 'reward', 'pointItem', 'voice', 'reviewPointRequest', 'approve', 'pointCategory', 'profile', 'familySettings'].indexOf(f.kind) >= 0) { drafts[draftKey(f)] = clone(f.data); saveStore(DRAFT, drafts); }
   }
   function focusKey(element) { if (!element || !element.getAttribute) return null; return { tag: element.tagName, type: element.type || '', id: element.id || '', name: element.name || '', action: element.getAttribute('data-action') || '', dataId: element.getAttribute('data-id') || '' }; }
   function rememberSheetFocus() { if (!ui.form || ui.auth) return; var sheetEl = document.querySelector('.sheet'), body = document.querySelector('.sheet-body'); if (sheetEl && sheetEl.contains && sheetEl.contains(document.activeElement)) ui.form.focusKey = focusKey(document.activeElement); if (body) ui.form.scrollTop = body.scrollTop; if (sheetEl && ui.form.kind === 'homeWeek') ui.form.weekView = homeWeekView(sheetEl); }
@@ -1111,6 +1112,7 @@
     if (target) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } }
   }
   function openForm(kind, data, restore, replace, deferRender) {
+    editorComposing = false; editorCompositionEndedAt = 0;
     if (AwardPhotos) AwardPhotos.closeViewer();
     discardAwardPhotoInput();
     if (avatarSelection && avatarSelection.form === ui.form) discardAvatar();
@@ -1140,6 +1142,7 @@
   }
   function closeForm() {
     if (pending && !setupTx) return;
+    editorComposing = false; editorCompositionEndedAt = 0;
     if (AwardPhotos) AwardPhotos.closeViewer();
     discardAwardPhotoInput();
     if (setupTx) cancelSetup();
@@ -1180,6 +1183,7 @@
   }
   function dismissForms() {
     if (pending && !setupTx) return;
+    editorComposing = false; editorCompositionEndedAt = 0;
     if (AwardPhotos) AwardPhotos.closeViewer();
     discardAwardPhotoInput();
     if (setupTx) cancelSetup();
@@ -3577,7 +3581,10 @@
     else if (!chatOpen && ui.form && ui.form.kind === 'homeInbox') focusInbox();
     else if (!chatOpen && ui.form && (ledgerGiftFlow() || ['points', 'pointRequest', 'pointRequestDetail', 'reviewPointRequest', 'editPoint', 'taskDetail', 'switchParent', 'behaviorPicker', 'point-list', 'pointItem', 'pointCategories', 'pointCategory', 'deleteCategory', 'awardCategory', 'deleteRecord', 'homeRange', 'homeOtherCategories', 'records', 'recordDetail', 'homeWeek', 'preferences', 'rewards', 'petHub', 'petBuy', 'petGrowth', 'petConfig'].indexOf(ui.form.kind) >= 0)) {
       // Enter a gift detail on its back button; the optional note only opens the keyboard when selected.
-      if (!key && (isHomeAwardEditor(ui.form) || (ledgerGiftFlow() && ['request', 'approve'].indexOf(ui.form.kind) >= 0))) restorePlayFocus(focusKey(document.querySelector('.sheet-nav-start button, .sheet-close-btn')));
+      // A preset point request is already filled in, so opening it must not focus the name
+      // input and pull up the software keyboard. The custom path still enters at "name".
+      var presetPointRequest = ui.form.kind === 'pointRequest' && !!ui.form.data.itemId;
+      if (!key && (isHomeAwardEditor(ui.form) || presetPointRequest || (ledgerGiftFlow() && ['request', 'approve'].indexOf(ui.form.kind) >= 0))) restorePlayFocus(focusKey(document.querySelector('.sheet-nav-start button, .sheet-close-btn')));
       else if (!restoreHomeWeekView(weekView)) restorePlayFocus(key);
       var body = document.querySelector('.sheet-body'); if (body) body.scrollTop = sheetScroll;
       if (optionsScroll) { var options = document.getElementById('award-options'); if (options) options.scrollTop = optionsScroll; }
@@ -3811,7 +3818,7 @@
     else if (action === 'picker-clear') { if (ui.form && ui.form.kind === 'behaviorPicker') { ui.form.data.query = ''; ui.form.data.page = 0; var search = document.getElementById('behavior-search'); if (search) search.value = ''; updatePicker(); if (search) search.focus(); } }
     else if (action === 'picker-prev' || action === 'picker-next') { if (ui.form && ui.form.kind === 'behaviorPicker') { ui.form.data.page = (Number(ui.form.data.page) || 0) + (action === 'picker-next' ? 1 : -1); updatePicker(); } }
     else if (action === 'jump-rewards') { if (isChildRole()) { ui.childTab = 'shop'; ui.form = null; ui.stack = []; render(true); } else { ui.filter = 'all'; openForm('rewards', {}); } }
-    else if (action === 'profile-edit') openForm('profile', { childName: state.childName, childAvatar: state.childAvatar || '' });
+    else if (action === 'profile-edit') openForm('profile', { childName: state.childName, childAvatar: state.childAvatar || '' }, true);
     else if (action === 'avatar-choose') { var fileInput = document.getElementById('avatar-file'); if (fileInput) { if (saas) prepareAvatar(fileInput); fileInput.click(); } }
     else if (action === 'avatar-remove') { discardAvatar(); rememberDraft(); ui.form.avatarRequest = null; ui.form.avatarBusy = false; ui.form.data.childAvatar = ''; ui.form.avatarStatus = '头像已移除'; render(false); }
     else if (action === 'pet-hub') openForm('petHub', { tab: ui.petTab || 'bag' });
@@ -3866,8 +3873,8 @@
       if (item && item.id === id) openForm('awardCategory', { pointId: id, categoryId: item.categoryId || '' });
     }
     else if (action === 'point-categories') openForm('pointCategories', {});
-    else if (action === 'point-category-new') openForm('pointCategory', {});
-    else if (action === 'point-category-edit') { item = find(M.pointCategories(state), id); if (item) openForm('pointCategory', item); }
+    else if (action === 'point-category-new') openForm('pointCategory', {}, true);
+    else if (action === 'point-category-edit') { item = find(M.pointCategories(state), id); if (item) openForm('pointCategory', item, true); }
     else if (action === 'point-category-delete' && isParentRole() && ui.form && ui.form.kind === 'pointCategory' && ui.form.data.id === id) {
       item = find(M.pointCategories(state), id);
       if (item) openForm('deleteCategory', { id: item.id, moveTo: '' });
@@ -3915,7 +3922,7 @@
       if (item && item.status === 'pending') {
         var reviewData = { requestId: item.id, itemId: item.itemId || '', name: item.name, points: item.points, reason: item.reason || '', reviewNote: '' };
         if (item.categoryId !== undefined) reviewData.categoryId = item.categoryId;
-        openForm('reviewPointRequest', reviewData);
+        openForm('reviewPointRequest', reviewData, true);
       }
     }
     else if (action === 'point-request-reject') {
@@ -3929,7 +3936,7 @@
       openForm('request', { rewardId: id, pendingGiftRequestId: giftRequestId, quantity: giftRequest && giftRequest.quantity || 1 });
     }
     else if (action === 'gift-redeem-now') redeemSelectedGift(id, element);
-    else if (action === 'redemption-approve') openForm('approve', { requestId: id, note: '' });
+    else if (action === 'redemption-approve') openForm('approve', { requestId: id, note: '' }, true);
     else if (action === 'redemption-cancel') beginAction({ type: 'redemption.cancel', requestId: id }, '申请已取消');
     else if (action === 'reward-new') openForm('reward', { category: 'daily', enabled: true }, true);
     else if (action === 'reward-edit') { item = find(state.rewards, id); if (item) openForm('reward', item); }
@@ -3955,7 +3962,7 @@
     else if (action === 'task-copy') { rememberDraft(); copy = clone(ui.form.data); delete copy.id; copy.date = day(1); copy.done = false; openForm('task', copy); }
     else if (action === 'form-task-type') { rememberDraft(); ui.form.data.type = id; render(false); }
     else if (action === 'form-day') { rememberDraft(); ui.form.data.date = day(Number(id)); render(false); }
-    else if (action === 'family-settings') openForm('familySettings', { childName: state.childName, monthEndDays: state.settings.monthEndDays });
+    else if (action === 'family-settings') openForm('familySettings', { childName: state.childName, monthEndDays: state.settings.monthEndDays }, true);
     else if (action === 'switch-to-child') {
       if (saas && SaaS && isParentRole() && !pending) {
         SaaS.setRole('child', null, function (status, result) {
@@ -4062,12 +4069,32 @@
   document.addEventListener('touchstart', function () { document.documentElement.classList.add('using-pointer'); }, { capture: true, passive: true });
   document.addEventListener('keydown', function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === 'Enter' && isEditorTextControl(event.target)) {
+      var justComposed = event.target.tagName === 'INPUT' && Date.now() - editorCompositionEndedAt < 300;
+      if (editorComposing || event.isComposing || event.keyCode === 229 || justComposed) {
+        event.preventDefault(); event.stopPropagation(); return;
+      }
+    }
     if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape'].indexOf(event.key) >= 0) {
       document.documentElement.classList.remove('using-pointer');
     }
   }, true);
   document.addEventListener('input', draftInput);
   document.addEventListener('cancel', function (event) { if (AwardPhotos && event.target.getAttribute('data-award-photo-input')) cancelAwardPhotoInput(event.target); }, true);
+  // Keep the input node while an IME composes and do not treat the IME confirm
+  // Enter as a form submit, including Safari's compositionend-then-keydown order.
+  function isEditorTextControl(target) {
+    return !!(target && target.form && target.form.id === 'editor-form' && /^(INPUT|TEXTAREA)$/.test(target.tagName));
+  }
+  document.addEventListener('compositionstart', function (event) {
+    if (isEditorTextControl(event.target)) { editorComposing = true; editorCompositionEndedAt = 0; }
+  }, true);
+  document.addEventListener('compositionend', function (event) {
+    if (isEditorTextControl(event.target)) { editorComposing = false; editorCompositionEndedAt = Date.now(); }
+  }, true);
+  document.addEventListener('focusout', function (event) {
+    if (isEditorTextControl(event.target)) { editorComposing = false; editorCompositionEndedAt = 0; }
+  }, true);
   document.addEventListener('change', function (event) {
     if (event.target.id === 'home-week-filter' && ui.form && ui.form.kind === 'homeWeek') {
       var filter = event.target.value, pointerModality = document.documentElement.classList.contains('using-pointer');
@@ -4091,7 +4118,7 @@
   document.addEventListener('submit', function (event) {
     if (!scopeReady()) return;
     if (event.target.id === 'parent-form') { event.preventDefault(); submitParent(event.target); return; }
-    if (event.target.id !== 'editor-form') return; event.preventDefault(); if (pending || (ui.form && ui.form.kind === 'voice' && ui.assistantBusy)) return;
+    if (event.target.id !== 'editor-form') return; event.preventDefault(); if (editorComposing) return; if (pending || (ui.form && ui.form.kind === 'voice' && ui.assistantBusy)) return;
     rememberDraft();
     syncPointCategoryFromValues(ui.form, fields());
     if (setupTx && setupTx.uncertain && setupTx.form === ui.form && !setupTx.auth) { submitSetup(setupTx); return; }

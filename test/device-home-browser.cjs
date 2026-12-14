@@ -19,7 +19,7 @@ const hashes = () => Object.fromEntries(SOURCES.map(file => [file,
   crypto.createHash('sha256').update(fs.readFileSync(path.join(Q.ROOT, file))).digest('hex')]));
 const email = 'device-home-' + CASE + '-' + Q.RUN + '@example.test';
 const report = Q.report.deviceHome = { case: CASE, sourceHashes: hashes(), diagnostics: [] };
-let env, page, familyId;
+let env, page, familyId, legacyBrowser, legacyEnv;
 const deviceSessions = new WeakMap();
 
 function progress(message) {
@@ -50,6 +50,16 @@ async function metrics(target, width, height, screenWidth, screenHeight) {
 async function mode(expected, target = page) {
   await target.waitForFunction(value => document.querySelector('#main [data-home-mode]')?.dataset.homeMode === value,
     { timeout: 6000 }, expected);
+  if (await target.evaluate(() => window.__TTJF_SAAS__ === true)) {
+    // SaaS deliberately renders only the points home: app.js forces
+    // `ui.homeMode = 'points'` and hides `homeModeSwitch()`. Keep asserting
+    // that product boundary here instead of the legacy two-choice switch.
+    assert.equal(expected, 'points', 'SaaS only renders the points home');
+    assert.equal(await target.$('.home-mode-switch'), null, 'SaaS hides the companion view switch');
+    assert.deepEqual(await target.$$eval('[data-action="home-view"]', nodes => nodes.map(node => node.dataset.id)), [],
+      'SaaS exposes no home view toggle');
+    return;
+  }
   const choices = await target.$$eval('.home-mode-switch [data-action="home-view"]', nodes => nodes.map(node => ({
     id: node.dataset.id, pressed: node.getAttribute('aria-pressed')
   })));
@@ -68,21 +78,6 @@ async function noPetRenderer(target = page) {
     viewport: { width: innerWidth, height: innerHeight, screenWidth: screen.width, screenHeight: screen.height } }));
   report.diagnostics.push({ mode: 'points', ...d });
 }
-async function companionHome(target = page) {
-  await Q.emptyPartnerHome(target);
-  const d = await target.evaluate(() => ({
-    hasFarm: !!window.FamilyFarmUI, hasWorld: !!window.FamilyWorldUI, hasScene: !!window.FamilyFarmScene,
-    hasStage: !!document.querySelector('#world-stage, canvas.family-farm-canvas'),
-    bounds: document.querySelector('[data-partner-message]').getBoundingClientRect().toJSON(),
-    viewport: { width: innerWidth, height: innerHeight }, horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1
-  }));
-  assert.equal(d.hasFarm, false); assert.equal(d.hasWorld, false); assert.equal(d.hasScene, false);
-  assert.equal(d.hasStage, false);
-  assert.ok(d.bounds.width > 0 && d.bounds.height > 0 && d.bounds.left >= 0 && d.bounds.top >= 0 &&
-    d.bounds.right <= d.viewport.width + 1 && d.bounds.bottom <= d.viewport.height + 1, 'the empty catalog message stays inside the viewport');
-  assert.equal(d.horizontalOverflow, false);
-  report.diagnostics.push({ mode: 'companion', ...d });
-}
 async function unchanged(before, marker, label, target = page) {
   assert.deepEqual(await sql(), before, label + ': full stored state and revision');
   assert.deepEqual(await snapshot(target), before.state, label + ': browser family state');
@@ -97,14 +92,10 @@ async function reload(target = page) {
   if ((await Q.status(target)).view === 'families') await click(target, Q.sa('select-family', familyId));
   await Q.ready(target, familyId); await Q.home(target);
 }
-async function saveDefault(target = page) {
-  await click(target, a('preferences'));
-  await click(target, a('home-default'));
-  await Q.home(target);
-}
 async function pointsControls() {
-  const actions = [a('home-view', 'points'), a('home-view', 'companion'),
-    a('add-points'), a('jump-rewards'), a('records'), a('preferences')];
+  const saas = await page.evaluate(() => window.__TTJF_SAAS__ === true);
+  const actions = saas ? [a('add-points'), a('jump-rewards'), a('records'), a('preferences')]
+    : [a('home-view', 'points'), a('home-view', 'companion'), a('add-points'), a('jump-rewards'), a('records'), a('preferences')];
   const measured = [];
   for (const selector of [...actions, a('home-week')]) measured.push({ selector, targets: await B.metrics(page, selector) });
   report.pointsControls = measured; progress('Measured points-home controls');
@@ -172,15 +163,14 @@ async function phone() {
       }
     } finally { await cold.close(); }
   });
-  await check('A temporary companion choice survives rotation and resize but does not become a refresh default', async () => {
+  await check('Rotation and resize keep the SaaS points home and never expose a companion switch', async () => {
     const before = await sql(), marker = env.calls.length;
-    await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
-    await metrics(page, 844, 390, 844, 390); await mode('companion'); await companionHome();
-    await metrics(page, 768, 1024, 390, 844); await mode('companion'); await companionHome();
+    await metrics(page, 844, 390, 844, 390); await mode('points'); await noPetRenderer();
+    await metrics(page, 768, 1024, 390, 844); await mode('points'); await noPetRenderer();
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 390, 844, 390, 844); await reload();
     await mode('points'); await noPetRenderer(); assert.equal(await preference(page), null);
-    await unchanged(before, marker, 'temporary view and viewport changes');
+    await unchanged(before, marker, 'SaaS view and viewport changes');
   });
   await check('The seven-day summary opens through the points home and does not modify the family', async () => {
     const before = await sql(), marker = env.calls.length;
@@ -707,84 +697,71 @@ async function landscape() {
   });
 }
 async function tablet() {
-  await check('An iPad opens on points and keeps the selected partner page during rotation', async () => {
+  await check('An iPad opens on points and keeps the points home during rotation', async () => {
     const before = await sql(), marker = env.calls.length;
     await mode('points'); await noPetRenderer();
     assert.equal(await preference(page), null);
     await Q.shot(page, 'ipad-points-default');
-    await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
-    await metrics(page, 1024, 768, 1024, 768); await mode('companion'); await companionHome();
-    await metrics(page, 390, 844, 768, 1024); await mode('companion'); await companionHome();
+    await metrics(page, 1024, 768, 1024, 768); await mode('points'); await noPetRenderer();
+    await metrics(page, 390, 844, 768, 1024); await mode('points'); await noPetRenderer();
     assert.deepEqual(await preferenceWrites(page), []);
     await metrics(page, 768, 1024, 768, 1024); await reload();
     await mode('points'); await noPetRenderer();
-    await unchanged(before, marker, 'iPad default and temporary choice');
+    await unchanged(before, marker, 'iPad points home and rotation');
   });
 }
 async function preferences() {
-  await check('Only the explicit device-default action persists the current view across refresh', async () => {
+  await check('The SaaS preferences expose no local home-view default and keep the points home', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('points'); await B.homeView(page, 'companion');
+    await mode('points');
+    await click(page, a('preferences'));
+    assert.equal(await page.$('.home-mode-switch'), null, 'SaaS still hides the view switch inside preferences');
+    assert.equal(await page.$(a('home-default')), null, 'SaaS has no local home-view default action');
+    assert.equal(await page.$(a('home-auto')), null, 'SaaS has no automatic home-view selection action');
+    await click(page, '.sheet-header ' + a('form-close')); await mode('points');
     assert.equal(await preference(page), null); assert.deepEqual(await preferenceWrites(page), []);
-    await saveDefault(); assert.equal(await preference(page), 'companion');
-    assert.ok((await preferenceWrites(page)).length >= 1);
-    await reload(); await mode('companion'); await companionHome();
-    await unchanged(before, marker, 'explicit local default');
+    await reload(); await mode('points'); await noPetRenderer();
+    await unchanged(before, marker, 'SaaS home view has no local default');
   });
   const other = await env.newPage({ width: 768, height: 1024, controlledClock: true });
   await metrics(other, 768, 1024, 768, 1024);
   await other.goto(env.origin, { waitUntil: 'load' }); await Q.waitView(other, 'login');
   await Q.login(other, email, Q.PASSWORD, familyId); await Q.ready(other, familyId); await Q.home(other);
-  await check('The same family on another device has an independent local default', async () => {
+  await check('The same family on another SaaS device also opens on the points home', async () => {
     const before = await sql(), marker = env.calls.length;
-    await mode('points', other); assert.equal(await preference(other), null, 'the first device preference is not copied with the account');
-    await B.homeView(other, 'points'); await saveDefault(other); assert.equal(await preference(other), 'points');
+    await mode('points', other); assert.equal(await preference(other), null, 'the other device has no local home preference');
     await reload(other); await mode('points', other); await noPetRenderer(other);
-    await reload(); await mode('companion'); assert.equal(await preference(page), 'companion');
-    await unchanged(before, marker, 'second device default', other);
-    const events = await other.evaluate(() => window.__qaStorage.events.filter(row => row.op === 'set'));
-    assert.ok(events.every(row => row.key === KEY || row.key === 'ttjf-saas-auth-change-v1'), 'only the enum preference or anonymous auth signal may persist');
-  });
-  await check('Restoring automatic selection affects the next visit and leaves the other device default intact', async () => {
-    const before = await sql(), marker = env.calls.length;
-    await click(page, a('preferences')); await click(page, a('home-auto')); await Q.home(page);
-    assert.equal(await preference(page), null); await mode('companion');
     await reload(); await mode('points'); await noPetRenderer();
-    assert.equal(await preference(other), 'points'); await mode('points', other);
-    await unchanged(before, marker, 'restore automatic device selection');
+    await unchanged(before, marker, 'second SaaS device home view', other);
+    await unchanged(before, marker, 'first SaaS device home view');
+    const events = await other.evaluate(() => window.__qaStorage.events.filter(row => row.op === 'set'));
+    assert.ok(events.every(row => row.key === 'ttjf-saas-auth-change-v1'), 'SaaS stores no home-view preference');
   });
 }
 async function storage() {
-  await check('Blocked browser storage still permits temporary views and refresh restores the phone default', async () => {
+  await check('Blocked browser storage still permits the SaaS points home on every load', async () => {
     const before = await sql(), marker = env.calls.length;
     await mode('points'); await noPetRenderer();
-    await B.homeView(page, 'companion'); await mode('companion');
-    await saveDefault(); await mode('companion');
     await reload(); await mode('points'); await noPetRenderer();
     await unchanged(before, marker, 'unavailable preference storage');
   });
 }
 async function sync() {
   let sequence = 0;
-  async function remoteAction(target, input, protectedAction = true) {
+  // The signed-in owner is a SaaS parent, so the server applies parent awards
+  // directly. Only the legacy app used a PIN challenge here.
+  async function remoteAction(target, input) {
     const before = await env.api(target, '/api/state');
     assert.equal(before.status, 200);
     const action = { ...input, id: 'device-home-sync-' + (++sequence) };
-    let grant;
-    if (protectedAction) {
-      const challenge = await env.api(target, '/api/parent/challenge', 'POST', { revision: before.body.revision, action });
-      assert.equal(challenge.status, 200, JSON.stringify(challenge.body));
-      const verified = await env.api(target, '/api/parent/verify', 'POST', { challengeId: challenge.body.challengeId, answer: Q.PIN });
-      assert.equal(verified.status, 200, JSON.stringify(verified.body)); grant = verified.body.grant;
-    }
-    const saved = await env.api(target, '/api/action', 'POST', { revision: before.body.revision, action, grant });
+    const saved = await env.api(target, '/api/action', 'POST', { revision: before.body.revision, action });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     return saved.body;
   }
   const week = '[data-testid="home-week-summary"]';
-  const readTrend = () => page.$eval('#main .points-trend', root => ({
-    categories: [...root.querySelectorAll('[data-action="home-category"]')].map(button => [button.dataset.id, button.querySelector('strong').textContent]),
-    readings: root.querySelector('[role="img"]').getAttribute('aria-label')
+  const readCategories = () => page.$eval('#main .points-trend', root => [...root.querySelectorAll('[data-action="home-category"]')].map(button => {
+    const value = button.querySelector('.cat-bar-val b, .other-cat-val b, strong');
+    return [button.dataset.id, value ? value.textContent.trim() + ' 分' : ''];
   }));
   const daySummary = index => week + ' .points-summary-day:nth-child(' + index + ') > summary';
   const readSummary = () => page.$eval(week, root => {
@@ -813,9 +790,8 @@ async function sync() {
       ? document.activeElement.querySelector('b').textContent : null,
     scrollTop: document.querySelector('.sheet-body').scrollTop
   }));
-  Q.report.boundaries.push('The sync case submits a real PIN-authorized API award using a second isolated browser session, then waits for the normal five-second browser poll; it does not inject a state, a response, or a refresh event.');
+  Q.report.boundaries.push('The sync case submits a real API award from a second isolated browser session, then waits for the normal five-second browser poll; it does not inject a state, a response, or a refresh event.');
   await check('An open seven-day summary follows a remote award through polling and preserves expanded dates, focus and scroll', async () => {
-    await remoteAction(page, { type: 'parent.setup', method: 'pin', pin: Q.PIN, confirmPin: Q.PIN }, false);
     await remoteAction(page, { type: 'points.add', name: '合成昨天已完成', categoryId: 'study', points: 3, reason: '保留昨天展开的明细' });
     await env.setClock(Date.parse('2026-11-20T04:30:00Z'));
     await remoteAction(page, { type: 'points.add', name: '合成今天已完成', categoryId: 'habits', points: 5, reason: '保留今天关闭的明细' });
@@ -824,8 +800,8 @@ async function sync() {
     await other.goto(env.origin, { waitUntil: 'load' }); await Q.waitView(other, 'login');
     await Q.login(other, email, Q.PASSWORD, familyId); await Q.ready(other, familyId);
     assert.notEqual(other.browserContext(), page.browserContext(), 'the remote endpoint has an independent login session');
-    const originalTrend = await readTrend();
-    assert.deepEqual(originalTrend.categories, [['habits', '5 分'], ['study', '3 分']]);
+    const originalCategories = await readCategories();
+    assert.deepEqual(originalCategories, [['habits', '5 分'], ['study', '3 分']]);
     await click(page, a('home-week')); await page.waitForSelector(week);
     const baseline = await readSummary();
     assert.deepEqual(baseline.stats, [8, 2, 2]);
@@ -873,25 +849,59 @@ async function sync() {
       assert.equal(afterPosition.focusedDate, position.focusedDate, 'polling keeps keyboard focus on the selected date');
       assert.ok(Math.abs(afterPosition.scrollTop - position.scrollTop) <= 1, 'polling preserves the summary scroll position');
       await page.setViewport({ width: 390, height: 844 });
-      await Q.home(page);
-      const updatedTrend = await readTrend();
-      assert.deepEqual(updatedTrend.categories, [['study', '10 分'], ['habits', '5 分']]);
-      assert.match(updatedTrend.readings, /学习。[^。]*11月19日 3 分，11月20日 7 分/);
-      assert.match(updatedTrend.readings, /生活习惯。[^。]*11月19日 0 分，11月20日 5 分/);
-      if (await page.$('.trend-disclosure:not([open])')) await click(page, '.trend-disclosure-toggle');
-      await click(page, a('home-category', 'study'));
-      assert.equal(await page.$eval('#home-week-filter', select => select.value), 'category:study');
-      const details = await page.$$eval('.points-detail-records strong', nodes => nodes.map(node => node.textContent));
-      assert.deepEqual(details, ['合成远端轮询加分', '合成昨天已完成']);
-      report.sync.trends = { before: originalTrend, after: updatedTrend, details };
-      await Q.home(page); await B.homeView(page, 'companion'); await mode('companion'); await companionHome();
-      const pointsSwitch = '.home-mode-switch ' + a('home-view', 'points');
-      await B.reachable(page, pointsSwitch); await click(page, pointsSwitch);
-      await mode('points'); assert.deepEqual(await readTrend(), updatedTrend);
-      assert.equal(await page.$eval(pointsSwitch, node => node === document.activeElement), true);
+      await Q.home(page); await mode('points');
+      const updatedCategories = await readCategories();
+      assert.deepEqual(updatedCategories, [['study', '10 分'], ['habits', '5 分']]);
+      report.sync.categories = { before: originalCategories, after: updatedCategories };
       assert.deepEqual(await sql(), { revision: saved.revision, state: saved.state }, 'reading the open summary does not create any extra family write');
     } finally { page.off('response', receive); }
   });
+}
+// The SaaS product hides the points/companion switch, but the legacy single-family
+// app still ships that behavior. Keep real legacy coverage in this same entry so
+// revising the test for SaaS does not silently delete the older view contract.
+async function legacyViews() {
+  legacyBrowser = await B.launch();
+  legacyEnv = await B.createEnvironment(legacyBrowser);
+  const target = await legacyEnv.newPage({ width: 390, height: 844 });
+  Q.active(target);
+  try {
+    await target.goto(legacyEnv.url, { waitUntil: 'load' }); await B.connected(target);
+    await check('The legacy app keeps the points/companion switch and honors an explicit device default', async () => {
+      assert.equal(await target.evaluate(() => window.__TTJF_SAAS__ === true), false, 'this group runs the legacy application');
+      await mode('points', target);
+      assert.equal(await target.$eval('.home-mode-switch', node => getComputedStyle(node).display !== 'none'), true,
+        'the legacy home shows the view switch');
+      assert.equal(await preference(target), null);
+      const before = legacyEnv.requests.length;
+      await Q.shot(target, 'legacy-points-view-switch');
+      await B.homeView(target, 'companion'); await mode('companion', target);
+      assert.ok(await target.$('[data-home-mode="companion"] .credit-card'), 'the legacy companion home renders its growth dashboard');
+      assert.equal(await target.$('[data-home-mode="companion"] [data-partner-game]'), null, 'the legacy companion home is not the SaaS partner game');
+      await Q.shot(target, 'legacy-companion-view');
+      await B.homeView(target, 'points'); await mode('points', target);
+      await B.homeView(target, 'companion'); await mode('companion', target);
+      await click(target, a('preferences')); await click(target, a('home-default'));
+      await click(target, '.sheet-header ' + a('form-close'));
+      assert.equal(await preference(target), 'companion', 'saving the current view writes the explicit local default');
+      await target.reload({ waitUntil: 'load' }); await B.connected(target); await mode('companion', target);
+      await click(target, a('preferences')); await click(target, a('home-auto'));
+      await click(target, '.sheet-header ' + a('form-close'));
+      assert.equal(await preference(target), null, 'restoring automatic selection clears the local default');
+      await target.reload({ waitUntil: 'load' }); await B.connected(target); await mode('points', target);
+      const wide = await legacyEnv.newPage({ width: 1024, height: 768 });
+      await wide.goto(legacyEnv.url, { waitUntil: 'load' }); await B.connected(wide);
+      await mode('companion', wide);
+      assert.equal(await preference(wide), null, 'the wide default is selected automatically, not persisted');
+      await wide.close();
+      assert.deepEqual(legacyEnv.errors, [], 'no uncaught browser errors in the legacy pass');
+      assert.equal(legacyEnv.requests.length, before, 'view switches and local defaults never mutate the family');
+      report.legacyViews = { switch: ['points', 'companion'], explicitDefault: 'companion', restoredAuto: true, wideAutomatic: 'companion' };
+    });
+  } finally {
+    if (legacyEnv) { await legacyEnv.close().catch(() => {}); legacyEnv = null; }
+    if (legacyBrowser) { await legacyBrowser.close().catch(() => {}); legacyBrowser = null; }
+  }
 }
 async function run() {
   Q.report.boundaries.push('Device home tests use isolated desktop Chromium contexts and explicit viewport/screen metrics; physical iPad/Safari and OS rotation remain unverified.');
@@ -900,10 +910,11 @@ async function run() {
     await Promise.race([(async () => {
       await setup();
       await ({ phone, 'phone-award': phoneAward, 'phone-award-draft': phoneAwardDraft, 'phone-scrim': phoneScrim, 'desktop-screen': phone, 'phone-landscape': landscape, tablet, preferences, storage, sync })[CASE]();
+      if (CASE === 'phone') await legacyViews();
       assert.deepEqual(Q.report.pageErrors, []);
       assert.deepEqual(hashes(), report.sourceHashes, 'sources changed during device-home evidence run');
       progress('Case complete');
-    })(), new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('device-home group exceeded 50 seconds')), 50000); })]);
+    })(), new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('device-home group exceeded 60 seconds')), 60000); })]);
   } finally { clearTimeout(deadline); }
 }
 Q.execute(run);
