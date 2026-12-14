@@ -1,0 +1,99 @@
+{
+ "label": "before",
+ "repoRoot": "<workspace>/ttjf-ipad-typing-v3-84a58a01fcbb/work/baseline",
+ "viewport": {
+  "width": 768,
+  "height": 1024
+ },
+ "simulatedKeyboard": {
+  "height": 500,
+  "offsetTop": 84
+ },
+ "scenario": "Child earn tab -> tap preset 独立阅读 -> immediate open state, then simulated iOS soft keyboard geometry, then explicit name tap",
+ "open": {
+  "activeTag": "INPUT",
+  "activeAction": null,
+  "activeName": "name",
+  "nameFocused": true,
+  "nameValue": "独立阅读",
+  "pointsValue": "3",
+  "appHeight": "1024px",
+  "formHeight": "1024px",
+  "sheet": {
+   "x": 64,
+   "y": 153.5,
+   "width": 640,
+   "height": 717,
+   "top": 153.5,
+   "right": 704,
+   "bottom": 870.5,
+   "left": 64
+  },
+  "viewport": {
+   "width": 768,
+   "height": 1024,
+   "vvHeight": 1024,
+   "vvTop": 0
+  },
+  "events": 0
+ },
+ "keyboard": {
+  "activeTag": "INPUT",
+  "activeAction": null,
+  "activeName": "name",
+  "nameFocused": true,
+  "nameValue": "独立阅读",
+  "pointsValue": "3",
+  "appHeight": "500px",
+  "formHeight": "500px",
+  "sheet": {
+   "x": 64,
+   "y": 108,
+   "width": 640,
+   "height": 452,
+   "top": 108,
+   "right": 704,
+   "bottom": 560,
+   "left": 64
+  },
+  "viewport": {
+   "width": 768,
+   "height": 1024,
+   "vvHeight": 500,
+   "vvTop": 84
+  },
+  "events": 1
+ },
+ "tap": {
+  "activeTag": "INPUT",
+  "activeAction": null,
+  "activeName": "name",
+  "nameFocused": true,
+  "nameValue": "独立阅读",
+  "pointsValue": "3",
+  "appHeight": "500px",
+  "formHeight": "500px",
+  "sheet": {
+   "x": 64,
+   "y": 108,
+   "width": 640,
+   "height": 452,
+   "top": 108,
+   "right": 704,
+   "bottom": 560,
+   "left": 64
+  },
+  "viewport": {
+   "width": 768,
+   "height": 1024,
+   "vvHeight": 500,
+   "vvTop": 84
+  },
+  "events": 1
+ },
+ "screenshots": {
+  "open": "<workspace>/ttjf-ipad-typing-v3-84a58a01fcbb/evidence/captures/before-preset-open-768x1024.png",
+  "keyboard": "<workspace>/ttjf-ipad-typing-v3-84a58a01fcbb/evidence/captures/before-preset-keyboard-768x1024.png",
+  "nameTapped": "<workspace>/ttjf-ipad-typing-v3-84a58a01fcbb/evidence/captures/before-preset-name-tapped-keyboard-768x1024.png"
+ }
+}

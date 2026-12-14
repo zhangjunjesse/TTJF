@@ -1,0 +1,508 @@
+{
+ "label": "after",
+ "repoRoot": "<workspace>/ttjf-ipad-v3-views-9b10ca139242/work/ttjf",
+ "scenario": "Parent points home, default period, period segment geometry and selected state",
+ "viewports": [
+  {
+   "name": "ipad-portrait",
+   "width": 768,
+   "height": 1024,
+   "initial": {
+    "viewport": {
+     "width": 768,
+     "height": 1024
+    },
+    "card": {
+     "x": 114,
+     "y": 310,
+     "width": 540,
+     "height": 400,
+     "right": 654,
+     "bottom": 710
+    },
+    "buttons": [
+     {
+      "text": "近7天",
+      "id": "7",
+      "ariaChecked": "true",
+      "rect": {
+       "x": 140,
+       "y": 376,
+       "width": 119.75,
+       "height": 48,
+       "right": 259.75,
+       "bottom": 424
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "近30天",
+      "id": "30",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 262.75,
+       "y": 376,
+       "width": 119.75,
+       "height": 48,
+       "right": 382.5,
+       "bottom": 424
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "本月",
+      "id": "month",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 385.5,
+       "y": 376,
+       "width": 119.75,
+       "height": 48,
+       "right": 505.25,
+       "bottom": 424
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "自定义",
+      "id": "custom",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 508.25,
+       "y": 376,
+       "width": 119.75,
+       "height": 48,
+       "right": 628,
+       "bottom": 424
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     }
+    ],
+    "horizontalOverflow": false
+   },
+   "switched": [
+    {
+     "clicked": "7",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "30",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "month",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ipad-landscape",
+   "width": 1024,
+   "height": 768,
+   "initial": {
+    "viewport": {
+     "width": 1024,
+     "height": 768
+    },
+    "card": {
+     "x": 526,
+     "y": 80,
+     "width": 448,
+     "height": 400,
+     "right": 974,
+     "bottom": 480
+    },
+    "buttons": [
+     {
+      "text": "近7天",
+      "id": "7",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 552,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 648.75,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "近30天",
+      "id": "30",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 651.75,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 748.5,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "本月",
+      "id": "month",
+      "ariaChecked": "true",
+      "rect": {
+       "x": 751.5,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 848.25,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "自定义",
+      "id": "custom",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 851.25,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 948,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     }
+    ],
+    "horizontalOverflow": false
+   },
+   "switched": [
+    {
+     "clicked": "7",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "30",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "month",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "desktop-home",
+   "width": 1440,
+   "height": 1000,
+   "initial": {
+    "viewport": {
+     "width": 1440,
+     "height": 1000
+    },
+    "card": {
+     "x": 734,
+     "y": 80,
+     "width": 448,
+     "height": 400,
+     "right": 1182,
+     "bottom": 480
+    },
+    "buttons": [
+     {
+      "text": "近7天",
+      "id": "7",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 760,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 856.75,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "近30天",
+      "id": "30",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 859.75,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 956.5,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "本月",
+      "id": "month",
+      "ariaChecked": "true",
+      "rect": {
+       "x": 959.5,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 1056.25,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     },
+     {
+      "text": "自定义",
+      "id": "custom",
+      "ariaChecked": "false",
+      "rect": {
+       "x": 1059.25,
+       "y": 146,
+       "width": 96.75,
+       "height": 48,
+       "right": 1156,
+       "bottom": 194
+      },
+      "minHeight": "48px",
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "overflow": false
+     }
+    ],
+    "horizontalOverflow": false
+   },
+   "switched": [
+    {
+     "clicked": "7",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "30",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    },
+    {
+     "clicked": "month",
+     "buttons": [
+      {
+       "id": "7",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "30",
+       "ariaChecked": "false",
+       "height": 48
+      },
+      {
+       "id": "month",
+       "ariaChecked": "true",
+       "height": 48
+      },
+      {
+       "id": "custom",
+       "ariaChecked": "false",
+       "height": 48
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
