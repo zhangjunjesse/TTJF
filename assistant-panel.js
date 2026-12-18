@@ -516,6 +516,14 @@
     var recognition, session = { token: ++voiceEpoch, scope: scope, generation: generation, base: text, target: target,
       pointerId: keyboard ? null : event.pointerId, startX: press.startX == null ? event.clientX : press.startX, key: keyboard ? event.key : '', rect: press.rect || target.getBoundingClientRect(), started: Date.now(), held: true, released: false,
       captureAt: null, slowStart: false, cancel: false, review: false, finalText: '', interimText: '', uncertain: false, truncated: false, failed: false, ended: false, naturalEnd: false, failure: '', timer: 0, limit: 0 };
+    if (!keyboard) {
+      session.reviewX = session.startX + 64;
+      if (holdTarget(target)) {
+        var viewport = root.visualViewport;
+        var right = viewport ? viewport.offsetLeft + viewport.width : root.innerWidth;
+        session.reviewX = Math.min(session.reviewX, Math.max(session.startX + 16, right - 12));
+      }
+    }
     try { recognition = createRecognizer(received); } catch (e) { voiceNote = '当前无法听写，可以继续打字。'; updateControls(); return false; }
     holding = session; session.recognition = recognition; voice = recognition; listening = false; voiceNote = ''; holdClickUntil = Date.now() + 700;
     if (target === input) { composerClick = { pointerId: event.pointerId }; focus(box); }
@@ -607,7 +615,7 @@
     if (!validHold(session)) return;
     var rect = session.rect;
     session.cancel = event.clientY < rect.top - 56 || event.clientY > rect.bottom + 36 || event.clientX < rect.left - 36;
-    session.review = !session.cancel && event.clientX >= session.startX + 64;
+    session.review = !session.cancel && event.clientX >= session.reviewX;
     renderRecording();
   }
   function holdReleased(event) {

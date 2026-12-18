@@ -340,14 +340,14 @@ function micMetrics() {
       return action === 'hold-voice' || action === 'voice' || /说话|听写/.test(label);
     });
     const mic = micButtons[0] || null, micRect = mic ? rect(mic) : null;
-    const hit = micRect ? (() => {
-      const node = document.elementFromPoint(micRect.left + micRect.width / 2, micRect.top + micRect.height / 2);
-      return !!node && (node === mic || mic.contains(node));
-    })() : false;
+    const hit = node => {
+      const r = rect(node);
+      return node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    };
     return {
       row: rect(row), input: rect(input), composer: rect(document.querySelector('.assistant-composer')),
-      visibleMicCount: micButtons.length, mic: micRect, micLabel: mic ? mic.getAttribute('aria-label') : '', micDisabled: mic ? !!mic.disabled : false, micHit: hit,
-      sendVisible: visible(send), send: rect(send), sendDisabled: send.disabled,
+      visibleMicCount: micButtons.length, mic: micRect, micLabel: mic ? mic.getAttribute('aria-label') : '', micDisabled: mic ? !!mic.disabled : false, micHit: !!mic && hit(mic),
+      sendVisible: visible(send), send: rect(send), sendDisabled: send.disabled, sendHit: visible(send) && hit(send),
       otherButtons: rowButtons.filter(node => node !== mic).map(node => ({ selector: node.id || node.getAttribute('data-assistant-action') || node.className, rect: rect(node) })),
       inputValue: input.value, inputHeight: rect(input).height, focused: document.activeElement && (document.activeElement.id || document.activeElement.tagName),
       rowOverflow: row.scrollWidth > row.clientWidth, documentWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth, viewportHeight: innerHeight
@@ -357,20 +357,20 @@ function micMetrics() {
 function assertMicState(value, base, label) {
   assert.equal(value.visibleMicCount, 1, label + ': exactly one visible microphone entry');
   const row = value.row, mic = value.mic, input = value.input;
-  assert.ok(mic && mic.width >= 47.9 && mic.height >= 47.9, label + ': microphone is at least 48px: ' + JSON.stringify(mic));
-  assert.ok(mic.left >= input.right - 1, label + ': microphone stays right of the textarea: ' + JSON.stringify({ mic, input }));
+  assert.ok(mic.left >= input.right, label + ': microphone stays right of the textarea: ' + JSON.stringify({ mic, input }));
   assert.ok(mic.left + mic.width / 2 > row.left + row.width / 2, label + ': microphone stays in the right half of the row');
-  value.otherButtons.forEach(control => assert.ok(control.rect.right <= mic.right + 1, label + ': ' + control.selector + ' stays left of the rightmost microphone'));
-  const overlap = (first, second) => Math.max(0, Math.min(first.right, second.right) - Math.max(first.left, second.left)) * Math.max(0, Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top));
-  assert.ok(overlap(mic, input) <= 0.01, label + ': microphone does not overlap the textarea');
+  value.otherButtons.forEach(control => assert.ok(control.rect.right <= mic.left, label + ': ' + control.selector + ' stays left of the microphone'));
+  const buttons = [['microphone', mic, value.micHit]];
   if (value.sendVisible) {
-    assert.ok(value.send.right <= mic.left + 1 && value.send.left < mic.left, label + ': send sits left of the microphone: ' + JSON.stringify({ mic, send: value.send }));
-    assert.ok(value.send.width >= 47.9 && value.send.height >= 47.9, label + ': send is at least 48px');
-    assert.ok(overlap(mic, value.send) <= 0.01, label + ': microphone and send do not overlap');
+    assert.ok(input.right <= value.send.left && value.send.right <= mic.left, label + ': send fits between textarea and microphone');
+    buttons.push(['send', value.send, value.sendHit]);
   }
-  assert.ok(mic.left >= row.left - 1 && mic.right <= row.right + 1 && mic.top >= row.top - 1 && mic.bottom <= row.bottom + 1, label + ': microphone stays inside the input row');
-  assert.ok(mic.left >= -1 && mic.top >= -1 && mic.right <= value.viewportWidth + 1 && mic.bottom <= value.viewportHeight + 1, label + ': microphone stays inside the viewport');
-  assert.equal(value.micHit, true, label + ': microphone center is hit-testable');
+  for (const [name, rect, hit] of buttons) {
+    assert.ok(rect.width >= 48 && rect.height >= 48, label + ': ' + name + ' is at least 48px');
+    assert.ok(rect.left >= row.left && rect.right <= row.right && rect.top >= row.top && rect.bottom <= row.bottom, label + ': ' + name + ' stays inside the input row');
+    assert.ok(rect.left >= 0 && rect.top >= 0 && rect.right <= value.viewportWidth && rect.bottom <= value.viewportHeight, label + ': ' + name + ' stays inside the viewport');
+    assert.equal(hit, true, label + ': ' + name + ' center is hit-testable');
+  }
   assert.ok(value.micLabel && value.micLabel.trim(), label + ': microphone keeps an accessible name');
   assert.equal(value.rowOverflow, false, label + ': input row has no horizontal overflow');
   assert.equal(value.documentWidth, value.viewportWidth, label + ': document has no horizontal overflow');
@@ -440,6 +440,8 @@ async function micFixedRight() {
       assert.deepEqual(await page.evaluate(() => __qaRequests.filter(call => call.url.endsWith('/turn')).map(call => call.body.text)), ['查积分']);
       await page.click(a('close')); await open();
       await record('reopened');
+      await page.evaluate(() => FamilyAssistantPanel.reset()); await open();
+      await record('reset');
       report.micFixedRight = report.micFixedRight || {};
       report.micFixedRight[prefix] = Object.fromEntries(Object.entries(states).map(([name, value]) => [name, {
         mic: value.mic, micLabel: value.micLabel, send: value.send, sendVisible: value.sendVisible, sendDisabled: value.sendDisabled,
@@ -1014,6 +1016,18 @@ async function holdTouch() {
       if (width === 390) await page.screenshot({ path: path.join(OUT, 'touch-sent-phone.png') });
     });
   }
+  await check('A phone swipe can reach convert-to-text before the right screen edge', async () => {
+    await holdFixture(390, 844, true);
+    const gesture = await startHold(true);
+    await hear([{ text: '屏幕内右滑转文字', final: true, confidence: 0.96 }]);
+    await moveHold(gesture, gesture.x + 10, gesture.y);
+    assert.equal((await state()).voiceReview, false, 'minor finger movement keeps release-to-send');
+    const right = page.viewport().width - 8;
+    await moveHold(gesture, right, gesture.y);
+    assert.equal((await state()).voiceReview, true, `swipe from ${gesture.x} to ${right} stays on screen`);
+    await holdLongEnough(); await releaseHold(gesture); await endRecognition();
+    await editableTranscript('屏幕内右滑转文字');
+  });
   await check('Sliding right converts a reliable final to editable text without sending', async () => {
     await holdFixture(390, 844, true); const gesture = await startHold(true);
     await hear([{ text: '嘈杂环境先核对这句话', final: true, confidence: 0.96 }]);
