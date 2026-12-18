@@ -2190,7 +2190,10 @@
     });
     return byDate;
   }
-  function reminderCalendar(date) {
+  function dayInfo(date) {
+    return window.reminderCalendarInfo ? window.reminderCalendarInfo(date) : {};
+  }
+  function reminderCalendar(date, selected) {
     var month = date.slice(0, 7), first = month + '-01', current = today();
     // Month layout uses calendar dates. UTC here keeps grid arithmetic independent of the device timezone.
     var firstDay = new Date(first + 'T12:00:00Z'), last = new Date(firstDay), adjacent = new Date(firstDay);
@@ -2199,7 +2202,8 @@
     for (var i = 1; i <= last.getUTCDate(); i++) {
       var key = month + '-' + pad(i), items = byDate[key] || [];
       var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
-      var label = key + (key === current ? ' 今天' : '') + summary;
+      var info = key === date ? selected : dayInfo(key);
+      var label = key + (key === current ? ' 今天' : '') + (info.detail ? '，' + info.detail : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
       var weekdayIdx = (offset + i - 1) % 7;
       var cellCls = 'calendar-day' + (items.length ? ' has-tasks' : '') + (weekdayIdx === 0 || weekdayIdx === 6 ? ' is-weekend' : '');
@@ -2211,7 +2215,10 @@
           return '<span class="calendar-day-pill ' + tone + '">' + esc(item.title) + '</span>';
         }).join('') + (items.length > 3 ? '<span class="calendar-day-more">+' + (items.length - 2) + '</span>' : '') + '</span>';
       }
-      var cellBody = '<span class="calendar-day-num">' + i + '</span>' + pills;
+      var cellBody = '<span class="calendar-date-line"><span class="calendar-day-num">' + i + '</span>' +
+        (info.badge ? '<span class="calendar-badge' + (info.badge === '班' ? ' is-work' : '') + '">' + info.badge + '</span>' : '') + '</span>' +
+        (info.lunar ? '<span class="calendar-lunar">' + info.lunar + '</span>' : '') +
+        (info.festival ? '<span class="calendar-festival">' + info.festival + '</span>' : '') + pills;
       days.push(button('calendar-date', cellBody, cellCls, key, label).replace('<button ', '<button ' + attrs));
     }
     function monthButton(step, label) {
@@ -2223,7 +2230,8 @@
     return '<section class="reminder-calendar" aria-label="选择日期"><div class="calendar-month">' +
       '<div class="calendar-month-title"><h3>' + firstDay.getUTCFullYear() + '年' + (firstDay.getUTCMonth() + 1) + '月</h3>' + todayShortcut + '</div>' +
       '<div class="calendar-month-nav">' + monthButton(-1, '上个月') + monthButton(1, '下个月') + '</div>' +
-      '</div><div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
+      '</div>' + (selected.hasSchedule ? '' : '<p class="calendar-note">本年放假安排暂缺</p>') +
+      '<div class="calendar-grid" style="--first-weekday:' + (offset + 1) + ';--weeks:' + Math.ceil((offset + days.length) / 7) + '"><div class="calendar-weekdays" aria-hidden="true">' +
       '日一二三四五六'.split('').map(function (weekday, idx) { return '<span' + (idx === 0 || idx === 6 ? ' class="is-weekend"' : '') + '>' + weekday + '</span>'; }).join('') +
       '</div><div class="calendar-days">' + days.join('') + '</div></div></section>';
   }
@@ -2245,9 +2253,11 @@
       (overdue.length ? '<section data-region="overdue-tasks"><h3 class="calendar-agenda-heading">之前未完成</h3><div class="reminder-list">' + overdue.map(taskRow).join('') + '</div></section>' : '') +
       (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
       (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '');
-    var agendaCol = '<div class="reminders-agenda-col"><h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>' + agendaContent + '</div>';
+    var selected = events ? {} : dayInfo(date);
+    var agendaCol = '<div class="reminders-agenda-col"><h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>' +
+      (selected.detail ? '<p class="calendar-note calendar-detail">' + selected.detail + '</p>' : '') + agendaContent + '</div>';
     return '<section class="reminders-screen"><div class="reminder-heading"><h2>提醒</h2><div class="calendar-actions">' + add + '</div></div>' + toolbar +
-      (events ? agendaContent : ui.reminderCalendarOpen ? '<div class="reminders-layout"><div class="reminders-cal-col">' + reminderCalendar(date) + '</div>' + agendaCol + '</div>' : agendaCol) + '</section>';
+      (events ? agendaContent : ui.reminderCalendarOpen ? '<div class="reminders-layout"><div class="reminders-cal-col">' + reminderCalendar(date, selected) + '</div>' + agendaCol + '</div>' : agendaCol) + '</section>';
   }
   function dueTasks() {
     if (!state || !scopeReady()) return [];
@@ -3948,7 +3958,13 @@
     else if (action === 'point-item-edit') { item = find(state.pointItems, id); if (item) openForm('pointItem', item); }
     else if (action === 'point-item-delete' && ui.form && ui.form.kind === 'pointItem' && ui.form.data.id === id) beginAction({ type: 'pointItem.delete', itemId: id }, '常用行为已删除');
     else if (action === 'day') openReminderDate(day(Number(id)));
-    else if (action === 'calendar-date') openReminderDate(id);
+    else if (action === 'calendar-date') {
+      var keyboardDate = element && window.CSS && CSS.supports('selector(:focus-visible)') && element.matches('.calendar-day:focus-visible');
+      if (openReminderDate(id) && keyboardDate) {
+        var selectedDay = document.querySelector('.calendar-day[aria-pressed="true"]');
+        if (selectedDay) selectedDay.focus();
+      }
+    }
     else if (action === 'reminder-calendar-toggle') { ui.reminderCalendarOpen = !ui.reminderCalendarOpen; render(false); }
     else if (action === 'reminder-mode') { ui.reminderMode = id; render(false); }
     else if (action === 'task-new') openForm('task', { type: ui.reminderMode === 'events' ? 'event' : 'task', date: selectedReminderDate(), time: '', note: '' }, true);
