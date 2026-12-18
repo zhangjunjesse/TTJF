@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const B = require('./browser.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const CASE = process.argv[2] || process.env.ASSISTANT_PANEL_CASE || 'layout';
-assert.ok(['layout', 'footer', 'lifecycle', 'drafts', 'voice', 'hold', 'hold-touch', 'native-readiness', 'history', 'receipts', 'mixed-notes', 'calendar'].includes(CASE));
+assert.ok(['layout', 'footer', 'lifecycle', 'drafts', 'voice', 'hold', 'hold-touch', 'mic-fixed-right', 'native-readiness', 'history', 'receipts', 'mixed-notes', 'calendar'].includes(CASE));
 const OUT = process.env.TEST_ARTIFACT_DIR ? path.resolve(process.env.TEST_ARTIFACT_DIR) : path.join(ROOT, 'data', 'assistant-panel-verification', CASE);
 const report = { case: CASE, startedAt: new Date().toISOString(), checks: [], errors: [], boundary: 'Real Edge/Chromium, isolated panel and deterministic callback transport. VisualViewport and microphone events are controlled fixtures. This does not verify native iPad/Safari, an OS keyboard, a real microphone, an external model or the integrated SaaS host.' };
 report.sourceHashes = Object.fromEntries(['assistant.js', 'assistant-panel.js', 'assistant-panel.css', 'test/assistant-panel-browser.cjs'].map(file => [file, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex')]));
@@ -21,12 +21,12 @@ async function ready() { await page.waitForFunction(() => FamilyAssistantPanel.g
 async function open() { await page.click('#launcher'); await ready(); }
 async function write(value) { await page.$eval('#assistant-chat-input', (node, value) => { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); }, value); }
 async function state() { return page.evaluate(() => FamilyAssistantPanel.getState()); }
-async function fixture(width = 390, height = 844, viewportOptions = {}, cloudVoice = false) {
+async function fixture(width = 390, height = 844, viewportOptions = {}, cloudVoice = false, speechAvailable = true) {
   page = await browser.newPage(); await page.setViewport({ width, height, deviceScaleFactor: 1, ...viewportOptions });
   page.on('pageerror', error => { report.errors.push(error.message); save(); });
   await page.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><button id="launcher">家庭小助手</button><form id="editor-form"><input id="original-draft" name="name" value="手动底稿要保留"></form></body></html>');
   for (const name of ['styles.css', 'farm-world.css', 'assistant-panel.css']) await page.addStyleTag({ path: path.join(ROOT, name) });
-  await page.evaluate(cloudVoice => {
+  await page.evaluate((cloudVoice, speechAvailable) => {
     window.__TTJF_VOLC_ASR__ = cloudVoice;
     if (cloudVoice) window.FamilyVolcVoice = { isSupported: () => true };
     const duplicate = value => JSON.parse(JSON.stringify(value));
@@ -58,14 +58,15 @@ async function fixture(width = 390, height = 844, viewportOptions = {}, cloudVoi
       }, 10);
       return handle;
     };
-    window.SpeechRecognition = function () {
+    if (speechAvailable) window.SpeechRecognition = function () {
       window.__qaVoice = this;
       this.start = function () { for (const event of window.__qaVoiceStartEvents || ['onstart', 'onaudiostart']) if (this[event]) this[event](); };
       this.stop = function () { this.stopped = true; };
       this.abort = function () { this.aborted = true; };
     };
+    else { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; }
     document.addEventListener('keydown', event => { if (event.key === 'Escape') __qaEscapes++; });
-  }, cloudVoice);
+  }, cloudVoice, speechAvailable);
   await page.addScriptTag({ path: path.join(ROOT, 'assistant.js') });
   await page.addScriptTag({ path: path.join(ROOT, 'assistant-panel.js') });
   await page.evaluate(() => {
@@ -85,7 +86,7 @@ async function geometry() {
         node.contains(document.elementFromPoint(r.x + r.width / 2, y)));
       return { selector, rect: r, hit };
     }).filter(Boolean);
-    return { panel: rect(document.querySelector('#family-assistant-panel')), composer: rect(document.querySelector('.assistant-composer')), controls, viewport: { top: viewport.offsetTop, left: viewport.offsetLeft, width: viewport.width, height: viewport.height }, focused: document.activeElement.id, caret: document.querySelector('#assistant-chat-input').selectionStart, documentWidth: document.documentElement.scrollWidth, width: innerWidth };
+    return { panel: rect(document.querySelector('#family-assistant-panel')), composer: rect(document.querySelector('.assistant-composer')), row: rect(document.querySelector('.assistant-input-row')), controls, viewport: { top: viewport.offsetTop, left: viewport.offsetLeft, width: viewport.width, height: viewport.height }, focused: document.activeElement.id, caret: document.querySelector('#assistant-chat-input').selectionStart, documentWidth: document.documentElement.scrollWidth, width: innerWidth };
   });
 }
 function withinGeometry(value) {
@@ -104,6 +105,14 @@ function visibleComposer(value, editing) {
   assert.deepEqual(value.controls.map(control => control.selector), editing
     ? ['#assistant-chat-input', '.assistant-voice', '#assistant-chat-send']
     : ['#assistant-chat-input', '[data-assistant-action="hold-voice"]']);
+  const input = value.controls.find(control => control.selector === '#assistant-chat-input');
+  const mic = value.controls.find(control => control.selector === '.assistant-voice' || control.selector === '[data-assistant-action="hold-voice"]');
+  const send = value.controls.find(control => control.selector === '#assistant-chat-send');
+  assert.ok(input && mic && value.row, 'composer geometry includes the textarea, microphone and row');
+  assert.ok(mic.rect.left >= input.rect.right - 1, 'the microphone entry stays to the right of the textarea');
+  assert.ok(mic.rect.left + mic.rect.width / 2 > value.row.left + value.row.width / 2, 'the microphone entry stays in the right half of the input row');
+  value.controls.forEach(control => assert.ok(control.rect.right <= mic.rect.right + 1, control.selector + ' stays left of the rightmost microphone entry'));
+  if (send) assert.ok(send.rect.right <= mic.rect.left + 1 && send.rect.left < mic.rect.left, 'send sits left of the microphone entry without overlap');
 }
 async function visibleFooterCopy() {
   return page.$eval('#family-assistant-panel', panel => {
@@ -319,6 +328,172 @@ async function layout() {
     assert.equal((await state()).open, false);
     await page.close();
   });
+}
+function micMetrics() {
+  return page.evaluate(() => {
+    const rect = node => { const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+    const visible = node => !!node && node.getClientRects().length > 0 && getComputedStyle(node).display !== 'none' && getComputedStyle(node).visibility !== 'hidden';
+    const row = document.querySelector('.assistant-input-row'), input = document.querySelector('#assistant-chat-input'), send = document.querySelector('#assistant-chat-send');
+    const rowButtons = Array.from(row.querySelectorAll('button')).filter(visible);
+    const micButtons = rowButtons.filter(node => {
+      const action = node.getAttribute('data-assistant-action') || '', label = node.getAttribute('aria-label') || '';
+      return action === 'hold-voice' || action === 'voice' || /说话|听写/.test(label);
+    });
+    const mic = micButtons[0] || null, micRect = mic ? rect(mic) : null;
+    const hit = node => {
+      const r = rect(node);
+      return node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    };
+    return {
+      row: rect(row), input: rect(input), composer: rect(document.querySelector('.assistant-composer')),
+      visibleMicCount: micButtons.length, mic: micRect, micLabel: mic ? mic.getAttribute('aria-label') : '', micDisabled: mic ? !!mic.disabled : false, micHit: !!mic && hit(mic),
+      sendVisible: visible(send), send: rect(send), sendDisabled: send.disabled, sendHit: visible(send) && hit(send),
+      otherButtons: rowButtons.filter(node => node !== mic).map(node => ({ selector: node.id || node.getAttribute('data-assistant-action') || node.className, rect: rect(node) })),
+      inputValue: input.value, inputHeight: rect(input).height, focused: document.activeElement && (document.activeElement.id || document.activeElement.tagName),
+      rowOverflow: row.scrollWidth > row.clientWidth, documentWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth, viewportHeight: innerHeight
+    };
+  });
+}
+function assertMicState(value, base, label) {
+  assert.equal(value.visibleMicCount, 1, label + ': exactly one visible microphone entry');
+  const row = value.row, mic = value.mic, input = value.input;
+  assert.ok(mic.left >= input.right, label + ': microphone stays right of the textarea: ' + JSON.stringify({ mic, input }));
+  assert.ok(mic.left + mic.width / 2 > row.left + row.width / 2, label + ': microphone stays in the right half of the row');
+  value.otherButtons.forEach(control => assert.ok(control.rect.right <= mic.left, label + ': ' + control.selector + ' stays left of the microphone'));
+  const buttons = [['microphone', mic, value.micHit]];
+  if (value.sendVisible) {
+    assert.ok(input.right <= value.send.left && value.send.right <= mic.left, label + ': send fits between textarea and microphone');
+    buttons.push(['send', value.send, value.sendHit]);
+  }
+  for (const [name, rect, hit] of buttons) {
+    assert.ok(rect.width >= 48 && rect.height >= 48, label + ': ' + name + ' is at least 48px');
+    assert.ok(rect.left >= row.left && rect.right <= row.right && rect.top >= row.top && rect.bottom <= row.bottom, label + ': ' + name + ' stays inside the input row');
+    assert.ok(rect.left >= 0 && rect.top >= 0 && rect.right <= value.viewportWidth && rect.bottom <= value.viewportHeight, label + ': ' + name + ' stays inside the viewport');
+    assert.equal(hit, true, label + ': ' + name + ' center is hit-testable');
+  }
+  assert.ok(value.micLabel && value.micLabel.trim(), label + ': microphone keeps an accessible name');
+  assert.equal(value.rowOverflow, false, label + ': input row has no horizontal overflow');
+  assert.equal(value.documentWidth, value.viewportWidth, label + ': document has no horizontal overflow');
+  if (base) {
+    for (const key of ['left', 'top', 'width', 'height']) assert.ok(Math.abs(mic[key] - base.mic[key]) <= 1,
+      label + ': microphone ' + key + ' moved: ' + JSON.stringify({ base: base.mic, current: mic }));
+    assert.ok(Math.abs((row.right - mic.right) - (base.row.right - base.mic.right)) <= 1, label + ': right-edge gap stays constant');
+  }
+}
+async function micFixedRight() {
+  const viewports = [[320, 568], [390, 844], [768, 1024], [1024, 768], [1366, 768]];
+  for (const [width, height] of viewports) {
+    await fixture(width, height);
+    await check(width + 'x' + height + ' microphone stays fixed in the right slot across input states', async () => {
+      await open();
+      const prefix = width + 'x' + height, states = {};
+      const record = async name => {
+        await settle(); states[name] = await micMetrics();
+        assertMicState(states[name], states.idle, prefix + ' ' + name);
+        return states[name];
+      };
+      await record('idle');
+      await page.screenshot({ path: path.join(OUT, `mic-${prefix}-idle.png`) });
+      await page.click('#assistant-chat-input');
+      await record('focusedEmpty');
+      await page.screenshot({ path: path.join(OUT, `mic-${prefix}-focused-empty.png`) });
+      await page.type('#assistant-chat-input', '查积分');
+      const typed = await record('typedChinese');
+      assert.equal(typed.sendVisible, true, prefix + ': send is visible with text');
+      assert.equal(typed.sendDisabled, false, prefix + ': send is enabled with text');
+      await page.screenshot({ path: path.join(OUT, `mic-${prefix}-typed.png`) });
+      await write('hello world');
+      await record('typedEnglish');
+      await write('粘贴的非空文本');
+      await record('pastedText');
+      await page.$eval('#assistant-chat-input', node => {
+        node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+        node.value = 'cha ji fen';
+        node.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'cha ji fen' }));
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const composing = await record('imeComposing');
+      assert.equal(composing.inputValue, 'cha ji fen');
+      await page.$eval('#assistant-chat-input', node => {
+        node.value = '查积分';
+        node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '查积分' }));
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const committed = await record('imeCommitted');
+      assert.equal(committed.inputValue, '查积分');
+      await write('第一行内容需要足够长才能在窄输入框中自动换行形成多行文本\n第二行内容\n第三行内容');
+      const multiline = await record('multiline');
+      assert.ok(multiline.inputHeight > committed.inputHeight + 1, prefix + ': multiline text grows the textarea');
+      assert.ok(Math.abs(multiline.composer.bottom - committed.composer.bottom) <= 1, prefix + ': composer stays pinned to the panel bottom');
+      await page.screenshot({ path: path.join(OUT, `mic-${prefix}-multiline.png`) });
+      await write('');
+      const cleared = await record('clearedFocused');
+      assert.equal(cleared.focused, 'assistant-chat-input');
+      assert.equal(cleared.sendVisible, true, prefix + ': empty focused composer keeps send visible');
+      assert.equal(cleared.sendDisabled, true, prefix + ': empty focused send is disabled');
+      await page.click('#assistant-panel-title');
+      const blurred = await record('blurredEmpty');
+      assert.equal(blurred.sendVisible, false, prefix + ': empty blurred composer hides send');
+      await page.click('#assistant-chat-input'); await write('查积分'); await page.click('#assistant-chat-send'); await ready();
+      const sent = await record('afterSend');
+      assert.equal(sent.inputValue, ''); assert.equal(sent.sendVisible, false, prefix + ': send hides after sending');
+      assert.deepEqual(await page.evaluate(() => __qaRequests.filter(call => call.url.endsWith('/turn')).map(call => call.body.text)), ['查积分']);
+      await page.click(a('close')); await open();
+      await record('reopened');
+      await page.evaluate(() => FamilyAssistantPanel.reset()); await open();
+      await record('reset');
+      report.micFixedRight = report.micFixedRight || {};
+      report.micFixedRight[prefix] = Object.fromEntries(Object.entries(states).map(([name, value]) => [name, {
+        mic: value.mic, micLabel: value.micLabel, send: value.send, sendVisible: value.sendVisible, sendDisabled: value.sendDisabled,
+        input: value.input, row: value.row, inputValue: value.inputValue
+      }]));
+      save();
+    });
+    await page.close();
+  }
+  await fixture(390, 844, {}, false, false);
+  await check('390x844 speech-unsupported capability simulation keeps the right action slot stable', async () => {
+    await open();
+    const states = {};
+    const record = async name => {
+      await settle(); states[name] = await micMetrics();
+      if (states[name].visibleMicCount) assertMicState(states[name], states.idle && states.idle.visibleMicCount ? states.idle : null, 'speech-unsupported ' + name);
+      else assert.equal(states[name].visibleMicCount, 0, 'speech-unsupported ' + name + ': no microphone entry appears');
+      assert.equal(states[name].rowOverflow, false); assert.equal(states[name].documentWidth, states[name].viewportWidth);
+      return states[name];
+    };
+    const idle = await record('idle');
+    await page.click('#assistant-chat-input'); await record('focusedEmpty');
+    await page.type('#assistant-chat-input', '查积分'); await record('typedChinese');
+    await write(''); await record('clearedFocused');
+    await page.click('#assistant-panel-title'); await record('blurredEmpty');
+    await page.click('#assistant-chat-input'); await write('查积分'); await page.click('#assistant-chat-send'); await ready();
+    const sent = await record('afterSend');
+    assert.equal(sent.inputValue, ''); assert.deepEqual(await page.evaluate(() => __qaRequests.filter(call => call.url.endsWith('/turn')).map(call => call.body.text)), ['查积分']);
+    assert.equal(idle.micDisabled || idle.visibleMicCount === 0, true, 'speech-unsupported microphone is disabled or hidden');
+  });
+  await page.close();
+  await fixture(390, 844);
+  await check('390x844 five rapid input cycles keep the microphone fixed without drift', async () => {
+    await open();
+    let base;
+    const record = async label => { await settle(); const value = await micMetrics(); assertMicState(value, base, 'rapid cycle ' + label); return value; };
+    base = await record('idle');
+    for (let round = 0; round < 5; round++) {
+      await page.click('#assistant-chat-input'); await record('focus ' + round);
+      await page.keyboard.type('查'); await record('type ' + round);
+      await write(''); await record('clear ' + round);
+      await page.click('#assistant-panel-title'); await record('blur ' + round);
+      await page.click('#assistant-chat-input'); await write('查积分');
+      const before = await page.evaluate(() => FamilyAssistantPanel.getState().messageCount);
+      await page.click('#assistant-chat-send');
+      await page.waitForFunction(expected => FamilyAssistantPanel.getState().messageCount >= expected && !FamilyAssistantPanel.getState().busy, {}, before + 2);
+      await record('send ' + round);
+    }
+    report.micFixedRightCycles = { rounds: 5, labels: ['idle', 'focus', 'type', 'clear', 'blur', 'send'] };
+    save();
+  });
+  await page.close();
 }
 async function lifecycle() {
   await fixture(); await open();
@@ -841,6 +1016,18 @@ async function holdTouch() {
       if (width === 390) await page.screenshot({ path: path.join(OUT, 'touch-sent-phone.png') });
     });
   }
+  await check('A phone swipe can reach convert-to-text before the right screen edge', async () => {
+    await holdFixture(390, 844, true);
+    const gesture = await startHold(true);
+    await hear([{ text: '屏幕内右滑转文字', final: true, confidence: 0.96 }]);
+    await moveHold(gesture, gesture.x + 10, gesture.y);
+    assert.equal((await state()).voiceReview, false, 'minor finger movement keeps release-to-send');
+    const right = page.viewport().width - 8;
+    await moveHold(gesture, right, gesture.y);
+    assert.equal((await state()).voiceReview, true, `swipe from ${gesture.x} to ${right} stays on screen`);
+    await holdLongEnough(); await releaseHold(gesture); await endRecognition();
+    await editableTranscript('屏幕内右滑转文字');
+  });
   await check('Sliding right converts a reliable final to editable text without sending', async () => {
     await holdFixture(390, 844, true); const gesture = await startHold(true);
     await hear([{ text: '嘈杂环境先核对这句话', final: true, confidence: 0.96 }]);
@@ -1124,7 +1311,7 @@ async function mixedNotes() {
 (async () => {
   save(); browser = await B.launch();
   try {
-    await ({ calendar, layout, footer, lifecycle, drafts, voice, hold, 'hold-touch': holdTouch, 'native-readiness': nativeReadiness, history, receipts, 'mixed-notes':mixedNotes })[CASE]();
+    await ({ calendar, layout, footer, lifecycle, drafts, voice, hold, 'hold-touch': holdTouch, 'mic-fixed-right': micFixedRight, 'native-readiness': nativeReadiness, history, receipts, 'mixed-notes':mixedNotes })[CASE]();
     if (page && !page.isClosed()) await page.screenshot({ path: path.join(OUT, 'panel.png') });
     assert.deepEqual(report.errors, []); report.passed = true;
   } catch (error) { report.passed = false; report.failure = { message: error.message, stack: error.stack }; if (page && !page.isClosed()) await page.screenshot({ path: path.join(OUT, 'failure.png') }); throw error; }
