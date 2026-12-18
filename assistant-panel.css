@@ -199,10 +199,12 @@
 .assistant-composer { order: 3; min-height: 0; padding: 4px 0 calc(10px + env(safe-area-inset-bottom, 0px)); }
 .assistant-chat-status { min-height: 18px; max-height: 42px; margin: 0 4px 6px !important; overflow-y: auto; color: #5c636e; font-size: 11px; line-height: 17px; }
 .assistant-chat-status:empty { display: none; }
-.assistant-input-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; min-width: 0; padding: 4px; border: 1px solid #d5d1c8; border-radius: 20px; background: #fff; box-shadow: 0 3px 14px #1e242e09; }
+.assistant-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 48px; align-items: end; min-width: 0; padding: 4px; border: 1px solid #d5d1c8; border-radius: 20px; background: #fff; box-shadow: 0 3px 14px #1e242e09; }
 .assistant-input-row:focus-within { border-color: #2e578b; box-shadow: 0 0 0 2px #2e578b1c; }
-.assistant-is-editing .assistant-input-row,
-.assistant-input-row:has(textarea:not(:placeholder-shown)) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.assistant-input-row > textarea { grid-column: 1; grid-row: 1; }
+.assistant-input-row .assistant-send { grid-column: 2; grid-row: 1; }
+.assistant-input-row .assistant-hold-voice,
+.assistant-input-row .assistant-voice { grid-column: 3; grid-row: 1; }
 .assistant-panel textarea { display: block; min-width: 0; min-height: 48px; max-height: 144px; width: 100%; margin: 0; padding: 12px 8px 12px 13px; resize: none; border: 0; outline: none; color: #1e242e; background: transparent; font: inherit; font-size: 16px; line-height: 24px; -webkit-overflow-scrolling: touch; }
 .assistant-panel textarea:focus { outline: none; }
 .assistant-panel textarea::placeholder { color: #757b84; opacity: 1; }
