@@ -10,6 +10,7 @@ const { createStore } = require('./saas/store.cjs');
 const { createMailer, loopback } = require('./saas/mail.cjs');
 const { createAuth } = require('./saas/auth.cjs');
 const { createFamilies } = require('./saas/families.cjs');
+const { games: familyCatalog, createFamilyGames } = require('./saas/family-games.cjs');
 const { createBusiness } = require('./saas/business.cjs');
 const { MAX_UPLOAD_JSON_BYTES } = require('./saas/award-photos.cjs');
 const { createLifecycle } = require('./saas/lifecycle.cjs');
@@ -29,10 +30,11 @@ const MIME = Object.freeze({ '.html': 'text/html; charset=utf-8', '.css': 'text/
   '.webmanifest': 'application/manifest+json; charset=utf-8' });
 const TOP_LEVEL = new Set(['/index.html', '/styles.css', '/award-photos.css', '/award-photos.js', '/app.js', '/reminder-calendar.js', '/edge-swipe.js', '/push-client.js', '/push-sw.js', '/model.js', '/assistant.js', '/pet.js', '/pet.css',
   '/manifest.webmanifest', '/saas-client.js', '/saas.css', '/farm-world.css', '/home-points.js', '/home-points.css', '/child-island.css', '/assistant-panel.js', '/assistant-panel.css', '/voice-input.js', '/voice-pcm-worklet.js',
-  '/partner-game-entry.js', '/partner-game.js', '/partner-game.css', '/operator-partner-games.js', '/operator-partner-games.css']);
+  '/partner-game-entry.js', '/partner-game.js', '/partner-game.css',
+  '/family-game-client.js', '/family-games-ui.js', '/family-games-ui.css', '/grove-player.js', '/grove-player.css', '/operator-partner-games.js', '/operator-partner-games.css']);
 const OPERATOR_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.wav', '.ogg']);
-const BUSINESS = new Set(['/api/state', '/api/meta', '/api/action', '/api/assistant',
+const BUSINESS = new Set(['/api/family-game', '/api/state', '/api/meta', '/api/action', '/api/assistant',
   '/api/assistant/chat/read', '/api/assistant/chat/turn', '/api/assistant/chat/clear', '/api/partner-game', '/api/award-photos', '/api/award-photos/discard', '/api/award-photos/read', TICKET_PATH,
   '/api/push/config', '/api/push/status', '/api/push/subscribe', '/api/push/unsubscribe']);
 
@@ -124,6 +126,7 @@ async function createSaasServer(options = {}) {
   const reportError = typeof options.onError === 'function' ? options.onError : code => console.error('[SaaS] ' + code);
   const auth = createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie: new URL(publicOrigin).protocol === 'https:', reportError });
   const families = createFamilies({ store, auth, mail, now, publicOrigin });
+  const familyGames = createFamilyGames({ store, auth, now });
   const business = createBusiness({ store, auth, now, assistant });
   const lifecycle = createLifecycle({ store, auth, now });
   let partnerGames;
@@ -149,7 +152,7 @@ async function createSaasServer(options = {}) {
   function staticRequest(request, response, pathname) {
     if (pathname === '/runtime.js') {
       response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME['.js'] });
-      return response.end(request.method === 'HEAD' ? undefined : 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=' + voice.enabled + ';\n');
+      return response.end(request.method === 'HEAD' ? undefined : 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=' + voice.enabled + ';\nwindow.__TTJF_GROVE__=' + !!familyCatalog.get('taoxi-grove').engine + ';\n');
     }
     if (pathname === '/') { pathname = '/index.html'; }
     const isAsset = pathname.startsWith('/assets/');
@@ -180,6 +183,18 @@ async function createSaasServer(options = {}) {
   function serveHtml(request, response, bytes, headers) {
     response.writeHead(200, { ...commonHeaders, 'Content-Type': MIME['.html'], 'Content-Length': bytes.length, ...headers });
     response.end(request.method === 'HEAD' ? undefined : bytes);
+  }
+  async function familyGamePage(ctx, request, response, game) {
+    await familyGames.authorizeFrame(ctx);
+    if (request.headers['sec-fetch-dest'] && request.headers['sec-fetch-dest'] !== 'iframe') {
+      S.fail(403, 'GAME_HOST_REQUIRED', '请从孩子的小岛进入游戏');
+    }
+    const bytes = readHtmlFile('.' + game.entry + '.gz');
+    const gzip = /(?:^|,)[ ]*gzip(?:[ ]*,|$)/i.test(request.headers['accept-encoding'] || '');
+    const policy = GAME_POLICY.replace('img-src data:', 'img-src data: blob:; media-src data: blob:');
+    return serveHtml(request, response, gzip ? bytes : require('node:zlib').gunzipSync(bytes), {
+      'Content-Security-Policy': policy, Vary: 'Accept-Encoding', ...(gzip ? { 'Content-Encoding': 'gzip' } : {})
+    });
   }
   async function publicGame(request, response, pathname) {
     if (!partnerGameCatalog.some(game => game.entry === pathname)) S.fail(404, 'NOT_FOUND', '未找到资源');
@@ -265,6 +280,9 @@ async function createSaasServer(options = {}) {
       return section === 'members' ? families.members(ctx, familyId) : ctx.method === 'GET' ? families.invitations(ctx, familyId) : families.invite(ctx, familyId, body);
     }
     if (BUSINESS.has(p)) {
+      if (p === '/api/family-game' && ctx.method === 'GET') {
+        return familyGames.run(ctx, { op: 'status', gameId: ctx.gameId });
+      }
       requireMethod(ctx, ['/api/state', '/api/meta', '/api/partner-game', '/api/push/config'].includes(p) ? ['GET'] : ['POST']);
       switch (p) {
         case '/api/push/config': return subscriptions.config(ctx);
@@ -273,6 +291,7 @@ async function createSaasServer(options = {}) {
         case '/api/push/unsubscribe': return subscriptions.unsubscribe(ctx, body);
         case '/api/state': return business.state(ctx);
         case '/api/meta': return business.meta(ctx);
+        case '/api/family-game': return familyGames.run(ctx, body);
         case '/api/partner-game': return partnerSelection(ctx);
         case '/api/action': return business.action(ctx, body);
         case '/api/assistant': return business.interpret(ctx, body);
@@ -295,17 +314,27 @@ async function createSaasServer(options = {}) {
       if (typeof request.url !== 'string' || !request.url.startsWith('/')) { S.fail(400, 'INVALID_PATH', '路径无效'); }
       try { ctx.pathname = decodeURIComponent(request.url.split('?')[0]); }
       catch (_) { S.fail(400, 'INVALID_PATH', '路径无效'); }
+      if (ctx.pathname === '/api/family-game' && ctx.method === 'GET') {
+        ctx.gameId = new URL(request.url, publicOrigin).searchParams.get('gameId');
+      }
       if (!/^\/[A-Za-z0-9_./-]*$/.test(ctx.pathname) || ctx.pathname.split('/').some(segment => segment.startsWith('.'))) { S.fail(400, 'INVALID_PATH', '路径无效'); }
       if (!ctx.pathname.startsWith('/api/')) {
         requireMethod(ctx, ['GET', 'HEAD']);
         if (['/operator/partner-games', '/operator/partner-games/preview'].includes(ctx.pathname)) return await operatorPage(ctx, request, response);
-        if (ctx.pathname.startsWith('/games/')) return await publicGame(request, response, ctx.pathname);
+        if (ctx.pathname.startsWith('/games/')) {
+          for (const game of familyCatalog.values()) {
+            if (game.engine && ctx.pathname === game.entry) return await familyGamePage(ctx, request, response, game);
+          }
+          return await publicGame(request, response, ctx.pathname);
+        }
         return staticRequest(request, response, ctx.pathname);
       }
       let body;
       if (ctx.write) {
         if (!sameOrigin(request, publicOrigin)) { request.resume(); S.fail(403, 'ORIGIN_DENIED', '仅允许同源提交'); }
-        body = await readJson(request, ctx.pathname === '/api/award-photos' ? MAX_UPLOAD_JSON_BYTES : maxBodyBytes);
+        const limit = ctx.pathname === '/api/award-photos' ? MAX_UPLOAD_JSON_BYTES :
+          ctx.pathname === '/api/family-game' ? 2 * 1024 * 1024 + 1024 : maxBodyBytes;
+        body = await readJson(request, limit);
         // Public auth routes remain usable with an expired cookie, but a live
         // authenticated browser must send its session-bound CSRF token too.
         if (ctx.rawToken && ctx.pathname.startsWith('/api/auth/') && !['/api/auth/logout', '/api/auth/change-password', '/api/auth/delete-account', '/api/auth/role'].includes(ctx.pathname)) {

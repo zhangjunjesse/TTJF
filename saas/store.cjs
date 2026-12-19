@@ -4,7 +4,7 @@ const path = require('node:path');
 const S = require('./security.cjs');
 const { createDatabase } = require('./sqlite.cjs');
 
-const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql', '007-web-push.sql', '008-parent-device-scope.sql', '009-device-role.sql'];
+const MIGRATIONS = ['001-initial.sql', '002-lifecycle.sql', '003-assistant-chat.sql', '004-parent-devices.sql', '005-award-photos.sql', '006-partner-game-settings.sql', '007-web-push.sql', '008-parent-device-scope.sql', '009-device-role.sql', '010-family-games.sql'];
 const REQUIRED_COLUMNS = {
   saas_schema_migrations: ['version', 'applied_at'],
   saas_users: ['id', 'email', 'password_hash', 'verified_at', 'created_at'],
@@ -27,9 +27,13 @@ const REQUIRED_COLUMNS = {
   saas_partner_game_settings: ['singleton', 'game_id', 'revision', 'updated_by', 'updated_at'],
   saas_push_subscriptions: ['id', 'endpoint', 'p256dh', 'auth', 'session_hash', 'family_id', 'user_id', 'created_at'],
   saas_push_deliveries: ['subscription_id', 'task_id', 'due_at', 'attempts', 'retry_at'],
+  saas_game_controls: ['family_id', 'settings_revision', 'settings', 'wallet', 'active'],
+  saas_game_saves: ['family_id', 'game_id', 'revision', 'snapshot'],
+  saas_game_receipts: ['family_id', 'action_id', 'digest'],
   saas_rate_limits: ['scope', 'count', 'expires_at']
 };
-const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5, saas_partner_game_settings: 6, saas_push_subscriptions: 7, saas_push_deliveries: 7 };
+const TABLE_VERSION = { saas_assistant_chats: 3, saas_assistant_turns: 3, saas_parent_devices: 4, saas_award_photos: 5, saas_award_photo_discards: 5, saas_partner_game_settings: 6, saas_push_subscriptions: 7, saas_push_deliveries: 7,
+  saas_game_controls: 10, saas_game_saves: 10, saas_game_receipts: 10 };
 async function assertDatabaseSchema(database, { allowOlder = false } = {}) {
   const names = new Set((await database.query("SELECT name FROM sqlite_schema WHERE type='table'")).rows.map(row => row.name));
   if (!names.has('saas_schema_migrations')) throw new Error('SQLite schema is missing or incomplete. Start the application once to initialize it, or select a complete existing SQLite database.');

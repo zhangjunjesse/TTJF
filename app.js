@@ -6,6 +6,7 @@
   var saas = window.__TTJF_SAAS__ === true, SaaS = window.FamilySaas;
   var chat = saas ? window.FamilyAssistantPanel : null;
   var PartnerGame = saas ? window.FamilyPartnerGame : null;
+  var familyGame = saas ? window.FamilyGameClient : null;
   var AwardPhotos = saas ? window.FamilyAwardPhotos : null, awardPhotoDrafts = {}, awardPhotoSelection = null;
   var local = !saas && (location.protocol === 'file:' || window.__FAMILY_OFFLINE__ === true), state = null, revision = 0, connected = false, serverReached = false;
   var syncBusy = false, pending = false, retryTx = null, submittedAwards = {}, setupTx = null, parentRevision = -1, recognition = null, toastTimer, wakeLock = null;
@@ -202,6 +203,7 @@
     if (wakeLock) { var oldLock = wakeLock; wakeLock = null; try { var release = oldLock.release(); if (release && release.catch) release.catch(function () {}); } catch (e) {} }
     ['complete', 'points', 'redeem'].forEach(function (name) { var audio = document.getElementById('sound-' + name); if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) {} } });
     if (PartnerGame) PartnerGame.dispose();
+    if (familyGame) familyGame.reset(keepAvatar);
     state = null; revision = 0; parentRevision = -1; connected = false; serverReached = false;
     syncBusy = false; pending = false; retryTx = null; submittedAwards = {}; setupTx = null; privateConfig = null; drafts = {}; awardPhotoDrafts = {}; reminderSound = '';
     familyDay = null; serverTime = 0; serverReceived = 0; assistantSequence++; avatarSequence++; ui = freshUI();
@@ -330,6 +332,7 @@
     return matched;
   }
   function suspendFamily() {
+    if (familyGame) familyGame.suspend();
     rememberDraft(); rememberSheetFocus();
     if (retryTx && retryTx.action.type === 'points.add' && (retryTx.inFlight || retryTx.uncertain)) rememberSubmittedAward(retryTx);
     var main = document.getElementById('main'), saved = { view: ui.view, homeMode: ui.homeMode, childTab: ui.childTab || 'home', homePeriod: ui.homePeriod || '7', homeCustomRange: ordinary(ui.homeCustomRange || null), reminderDate: ui.reminderDate, reminderMode: ui.reminderMode, reminderCalendarOpen: !!ui.reminderCalendarOpen, trendExpanded: !!ui.trendExpanded, filter: ui.filter, history: ui.history, sound: ui.sound, petTab: ui.petTab, homeFocus: ordinary(ui.homeFocus || null), homeScrollTop: ui.homeScrollTop || 0, recordHomeReturn: !!ui.recordHomeReturn, form: savedForm(ui.form), stack: ui.stack.map(savedForm), drafts: ordinary(drafts), awardPhotos: savedAwardPhotoDrafts(), submittedAwards: savedSubmittedAwards(), scrollTop: main ? main.scrollTop : 0, revision: revision };
@@ -1457,14 +1460,15 @@
   }
   function pendingPointRequests() { return isChildRole() ? [] : (state.pointRequests || []).filter(function (r) { return r.status === 'pending'; }); }
   function pendingGiftRequests() { return isChildRole() ? [] : (state.requests || []).filter(function (r) { return r.status === 'pending'; }); }
-  function homeInboxCount() { return dueTasks().length + pendingPointRequests().length + pendingGiftRequests().length; }
+  function gameRequests() { return familyGame ? familyGame.pending() : []; }
+  function homeInboxCount() { return dueTasks().length + pendingPointRequests().length + pendingGiftRequests().length + gameRequests().length; }
   function homeInboxKey() {
     return dueTasks().map(function (t) { return t.id + ':' + (t.snoozeUntil || ''); }).join('|') + '/' +
       pendingPointRequests().map(function (r) { return r.id + ':' + r.updatedAt; }).join('|') + '/' +
-      pendingGiftRequests().map(function (r) { return r.id; }).join('|') + '/' + revision;
+      pendingGiftRequests().concat(gameRequests()).map(function (r) { return r.id; }).join('|') + '/' + revision;
   }
   function homeInboxButton() {
-    var due = dueTasks().length, ptReqs = pendingPointRequests().length, giftReqs = pendingGiftRequests().length, requests = ptReqs + giftReqs, count = due + requests;
+    var due = dueTasks().length, ptReqs = pendingPointRequests().length, giftReqs = pendingGiftRequests().length, requests = ptReqs + giftReqs + gameRequests().length, count = due + requests;
     return count ? button('home-inbox', icon(due ? 'clock' : ptReqs ? 'star' : 'gift') + '<span>' + (due && requests ? '待处理' : due ? '提醒' : '待审批') + '<b>' + count + '</b></span>', 'home-inbox-button', '', due + '条到点提醒，' + requests + '份待审批申请') : '';
   }
   function homeInboxTitle() { return '待处理 · ' + homeInboxCount() + ' 项'; }
@@ -1485,7 +1489,10 @@
     return (list.length ? '<h3 class="inbox-heading">到点提醒</h3>' + list.map(function (t) { return '<section class="inbox-task"><h3>' + esc(t.title) + '</h3><p>' + niceDate(t.date) + ' ' + esc(t.time || '当天事项') + '</p><div class="reminder-banner-actions">' + button('task-ack', '知道了', 'btn', t.id) + button('task-snooze', '10分钟后', 'btn', t.id) + button('task-toggle', '完成', 'btn reminder-primary', t.id) + '</div></section>'; }).join('') : '') +
       (ptRequests.length ? '<h3 class="inbox-heading">加分申请</h3>' + ptRequests.map(pointRequestStrip).join('') : '') +
       (requests.length ? '<h3 class="inbox-heading">礼品申请</h3>' + requests.map(requestStrip).join('') : '') +
-      (!list.length && !ptRequests.length && !requests.length ? empty('待处理 0') : '');
+      (gameRequests().length ? '<h3 class="inbox-heading">游戏申请</h3>' + gameRequests().map(function (r) {
+        return '<div class="request-strip"><div class="request-copy"><strong>桃溪物语 · ' + r.amount + (r.kind === 'coins' ? ' 金币' : ' 分钟') +
+          '<em>−' + r.points + ' 分</em></strong></div>' + button('grove-review', '审核', 'btn primary') + '</div>';
+      }).join('') : '') + (homeInboxCount() ? '' : empty('待处理 0'));
   }
   var homeLabels = { points: '积分', companion: '伙伴' };
   function homeModeSwitch() {
@@ -1935,7 +1942,10 @@
     if (saas) ui.homeMode = 'points';
     if (saas && ui.homeMode === 'companion') return PartnerGame ? PartnerGame.page() : '<section class="partner-game-page" data-home-mode="companion" aria-label="伙伴游戏"><p role="status">游戏没有加载完成，请刷新页面重试。</p></section>';
     var homeOptions = { state: state, summary: homeSummary(), trendOpen: !!ui.trendExpanded, icon: icon, button: button, childTab: ui.childTab || 'home', now: appClock(), zone: calendarZone() };
-    if (isChildRole()) return window.FamilyHomePoints.renderChild(homeOptions);
+    if (isChildRole()) {
+      if (familyGame) homeOptions.gameCard = '<div data-game-card>' + familyGame.card(ui.childTab === 'shop') + '</div>';
+      return window.FamilyHomePoints.renderChild(homeOptions);
+    }
     if (ui.homeMode === 'points') {
       return window.FamilyHomePoints.render(homeOptions);
     }
@@ -2297,7 +2307,7 @@
     var positive = kind === 'points', detail = '', meta = '';
     if (kind === 'purchases') meta = record.quantity + ' 件 × ' + record.unitPoints + ' 分/件';
     else if (positive) { detail = record.reason || ''; meta = pointCategoryName(record.categoryId, categories) + (detail.trim() ? '' : ' · 未填写原因'); }
-    else { detail = record.note || ''; meta = category(record.category) + '礼品' + (record.quantity > 1 ? ' × ' + record.quantity : ''); }
+    else { detail = record.note || ''; meta = record.gameId ? '游戏兑换' : category(record.category) + '礼品' + (record.quantity > 1 ? ' × ' + record.quantity : ''); }
     var repeated = detail.trim() === String(record.name).trim();
     var photos = positive && record.photoIds && record.photoIds.length ? '<span class="points-record-photo-badge" role="img" aria-label="' + record.photoIds.length + ' 张照片" title="' + record.photoIds.length + ' 张照片">' + icon('photo') + (record.photoIds.length > 1 ? '<span>' + record.photoIds.length + '</span>' : '') + '</span>' : '';
     var content = '<span class="points-ledger-copy"><strong>' + esc(record.name) + '</strong>' + photos + '<span class="points-ledger-meta"><time datetime="' + esc(record.at) + '">' + esc(niceTime(record.at)) + '</time>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</span></span><b class="record-number ' + (positive ? 'is-earned' : 'is-spent') + (String(record.points).length > 6 ? ' points-ledger-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></b>' + (detail.trim() && !repeated ? '<span class="points-ledger-note">' + esc(detail) + '</span>' : '') + icon('chevron');
@@ -2343,10 +2353,11 @@
     var record = detailRecord(data);
     if (!record) return '<p class="points-summary-empty">这条记录已不存在</p>';
     var positive = data.recordKind === 'points', purchase = data.recordKind === 'purchase', parts = M.calendarParts(record.at, calendarZone());
-    var kind = positive ? '加分' : purchase ? '道具购买' : '礼品兑换', reason = positive ? record.reason : record.note;
+    var kind = positive ? '加分' : purchase ? '道具购买' : record.gameId ? '游戏兑换' : '礼品兑换', reason = positive ? record.reason : record.note;
     var date = parts.year + '年' + parts.month + '月' + parts.day + '日';
     var metadata = '<div><dt>日期</dt><dd><time datetime="' + esc(parts.date) + '">' + esc(date) + '</time></dd></div><div><dt>时间</dt><dd><time datetime="' + esc(record.at) + '">' + esc(parts.time) + '</time></dd></div>';
     if (purchase) metadata += '<div><dt>数量</dt><dd>' + record.quantity + ' 件</dd></div><div><dt>单价</dt><dd>' + record.unitPoints + ' 分 / 件</dd></div>';
+    else if (record.gameId) metadata += '<div><dt>类别</dt><dd>游戏兑换</dd></div>';
     else if (!positive) {
       metadata += '<div><dt>类别</dt><dd>' + esc(category(record.category)) + '礼品</dd></div>';
       if (record.quantity > 1) metadata += '<div><dt>数量</dt><dd>' + esc(record.quantity) + '</dd></div><div><dt>单价</dt><dd>' + esc(record.points / record.quantity) + ' 分</dd></div>';
@@ -2356,7 +2367,7 @@
         ? '<div><dt>积分分类</dt><dd>' + esc(name) + '</dd></div>'
         : '<div class="record-category"><dt>积分分类</dt><dd>' + button('edit-award-category', '<span>' + esc(name) + '</span><span class="record-category-edit">修改</span>', 'text-button record-category-button', record.id, '修改积分分类，当前为' + name) + '</dd></div>';
     }
-    var note = purchase ? '' : '<section class="points-record-detail-note" aria-labelledby="points-record-note-title"><h4 id="points-record-note-title">' + (positive ? '原因' : '备注') + '</h4><p>' + esc(reason || (positive ? '未填写原因' : '未填写备注')) + '</p></section>';
+    var note = purchase || record.gameId ? '' : '<section class="points-record-detail-note" aria-labelledby="points-record-note-title"><h4 id="points-record-note-title">' + (positive ? '原因' : '备注') + '</h4><p>' + esc(reason || (positive ? '未填写原因' : '未填写备注')) + '</p></section>';
     return '<section class="points-record-detail" data-record-kind="' + esc(data.recordKind) + '" data-record-id="' + esc(record.id) + '"><div class="points-record-detail-heading"><span class="points-record-detail-kind">' + kind + '</span><h3>' + esc(record.name) + '</h3><strong class="points-record-detail-amount' + (positive ? '' : ' is-spent') + (String(record.points).length > 8 ? ' points-detail-amount-long' : '') + '">' + (positive ? '+' : '−') + record.points + '<small> 分</small></strong></div><dl class="points-record-detail-meta">' + metadata + '</dl>' + note + (positive && AwardPhotos ? AwardPhotos.details(record.photoIds) : '') + '</section>';
   }
   function editPointStatus(f, scored) {
@@ -2518,7 +2529,8 @@
     var rewardCount = (state.rewards || []).filter(function (item) { return item.enabled; }).length;
     var manage = menuRow('point-categories', '积分分类', categoryCount + ' 个分类', 'list') +
       menuRow('point-list', '常用行为', templateCount + ' 项启用', 'star') +
-      menuRow('reward-list', '礼品管理', rewardCount + ' 项可兑', 'gift');
+      menuRow('reward-list', '礼品管理', rewardCount + ' 项可兑', 'gift') +
+      (familyGame ? menuRow('grove-manage', '游戏管理', '桃溪物语 · 时长与金币', 'clock') : '');
     var family = saas
       ? menuRow('saas-account', '账号与家庭', SaaS.identity().family.name, 'people') +
         menuRow('family-settings', '家庭设置', state.childName, 'settings') +
@@ -3044,7 +3056,7 @@
       var detailTarget = detailRecord(d);
       if (!isChildRole() && detailTarget && d.recordKind === 'points') {
         footer = button('record-delete', '删除', 'btn danger', 'points:' + detailTarget.id, '删除加分记录') + button('record-edit', '编辑记录', 'btn primary', detailTarget.id, '编辑加分记录');
-      } else if (!isChildRole() && detailTarget && d.recordKind === 'redemption') {
+      } else if (!isChildRole() && detailTarget && !detailTarget.gameId && d.recordKind === 'redemption') {
         footer = button('record-delete', '删除兑换记录', 'btn danger full', 'redemption:' + detailTarget.id);
       }
     } else if (f.kind === 'editPoint') {
@@ -3740,6 +3752,11 @@
   function exportData() { var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = '家庭积分提醒-' + today() + '.json'; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a); setTimeout(function () { URL.revokeObjectURL(url); }, 1000); toast('记录已导出'); }
   function onAction(action, id, element) {
     if (!scopeReady()) return;
+    if (familyGame && action.indexOf('grove-') === 0) {
+      if (action === 'grove-retry') familyGame.refresh(true);
+      else familyGame.open(action);
+      return;
+    }
     if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-edit', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
     if (AwardPhotos && action.indexOf('award-photo-') === 0) {
       if (pending) return;
@@ -4339,10 +4356,27 @@
   }
   if (drafts['points:new'] && drafts['points:new'].itemId) { var legacyPointDraft = clone(drafts['points:new']), legacyKey = 'points:' + legacyPointDraft.itemId; if (!drafts[legacyKey]) drafts[legacyKey] = clone(legacyPointDraft); delete legacyPointDraft.itemId; legacyPointDraft.saveAsTemplate = false; drafts['points:new'] = legacyPointDraft; saveStore(DRAFT, drafts); }
   var preferences = readStore(PREF, {}); ui.sound = !!preferences.sound; ui.display = false;
+  if (familyGame) familyGame.setup({
+    notify: toast,
+    changed: function (version) {
+      var card = document.querySelector('[data-game-card]');
+      if (card) {
+        var focused = card.contains(document.activeElement) && document.activeElement.getAttribute('data-action');
+        card.innerHTML = familyGame.card(ui.childTab === 'shop');
+        if (focused) {
+          var target = card.querySelector('[data-action="' + focused + '"]:enabled') || card.querySelector('button:enabled');
+          if (target) target.focus({ preventScroll: true });
+        }
+      }
+      renderReminder();
+      if (version > revision) sync();
+    }
+  });
   if (PartnerGame) PartnerGame.setup({ active: partnerIsVisible, capture: scopeToken, current: scopeCurrent, request: request });
   if (saas) {
     fitViewport();
     if (SaaS) SaaS.start({ clear: clearFamily, suspend: suspendFamily, refresh: sync, roleChanged: function (role) {
+      if (familyGame) { familyGame.reset(); familyGame.refresh(true); }
       pending = false;
       discardOpenAwardPhotos();
       discardAvatar();
@@ -4358,6 +4392,7 @@
     }, enter: function (result, saved, taskId) {
       if (!setSnapshot(result)) { SaaS.recheck(); return; }
       ui.homeMode = 'points';
+      if (familyGame) familyGame.refresh(true);
       lastDay = today(); ui.sound = soundPreference(saved && saved.sound); loadMeta();
       if (taskId && !isChildRole()) {
         ui.view = 'reminders';
@@ -4373,6 +4408,7 @@
   if (window.FamilyEdgeSwipe) {
     window.FamilyEdgeSwipe.init({
       resolveTarget: function () {
+        if (familyGame && familyGame.active()) return null;
         var viewer = document.querySelector('dialog.award-photo-viewer[open]');
         if (viewer) {
           if (viewer.querySelector('.award-photo-stage.zoomed')) return null;
@@ -4423,6 +4459,6 @@
     });
   }
   var lastDay = today();
-  setInterval(function () { if (!scopeReady()) return; sync(); renderReminder(); if (lastDay !== today()) { lastDay = today(); if (!ui.auth && (!ui.form || ui.form.kind === 'homeWeek' || (local && ui.form.kind === 'petHub'))) render(false); } }, 5000);
+  setInterval(function () { if (!scopeReady()) return; if (familyGame) familyGame.refresh(false); sync(); renderReminder(); if (lastDay !== today()) { lastDay = today(); if (!ui.auth && (!ui.form || ui.form.kind === 'homeWeek' || (local && ui.form.kind === 'petHub'))) render(false); } }, 5000);
   window.FamilyDemo = { getState: function () { return clone(state); }, getUI: function () { if (!scopeReady()) return { ready: false, view: 'account', role: currentRole(), childTab: 'home', connected: false, revision: 0, form: null, auth: false, pending: false, aiBusy: false, screenAwake: false, farmView: null, farmStatus: null, farmRender: null }; return { ready: true, view: ui.view, role: currentRole(), childTab: ui.childTab || 'home', homeMode: ui.homeMode, connected: connected, revision: revision, form: ui.form ? ui.form.kind : null, auth: !!ui.auth, authPhase: ui.auth ? ui.auth.phase : null, parentConfigured: meta.parent.configured, parentMethod: meta.parent.method, parentDeviceEnabled: parentDevice.enabled, parentDeviceBusy: !!(parentDevice.loading || parentDevice.busy), setupUncertain: !!(setupTx && setupTx.uncertain), pending: pending, assistantMode: meta.assistant.mode, aiBusy: ui.assistantBusy || !!(ui.form && ui.form.aiBusy), petReaction: ui.petReaction, petKind: currentPet().kind, growth: growthInfo(), homeLayout: homeWide() ? 'landscape' : 'portrait', frequentItemIds: rankedItems().slice(0, homeItemLimit()).map(function (p) { return p.id; }), picker: ui.form && ui.form.kind === 'behaviorPicker' ? pickerData() : null, inboxCount: homeInboxCount(), screenAwake: !!ui.display, homeFeedback: ui.homeFeedback, familyDay: saas || local ? today() : familyDay, petStatus: playStatus(), careBusy: ui.careBusy || !!(pending && retryTx && retryTx.action.type === 'pet.care'), petTab: ui.form && ui.form.kind === 'petHub' ? ui.form.data.tab : ui.petTab, pointsMode: ui.form && ui.form.kind === 'points' ? ui.form.data.itemId ? 'common' : 'custom' : null, saveAsTemplate: !!(ui.form && ui.form.kind === 'points' && !ui.form.data.itemId && ui.form.data.saveAsTemplate), petTouches: ui.petTouches, farmView: null, farmStatus: null, farmRender: null }; } };
 }());

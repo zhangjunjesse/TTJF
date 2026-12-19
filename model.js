@@ -1658,6 +1658,7 @@
       var refundPoints = bool(action.restorePoints, '是否退还积分');
       record = find(next.redemptions, key);
       if (!record) { fail('兑换记录不存在'); }
+      if (record.gameId) { fail('游戏奖励已发放，无法删除兑换记录'); }
       if (!refundPoints) {
         var spentAdj = balanceAdjustments(next);
         next.balanceAdjustments = { earned: spentAdj.earned, spent: spentAdj.spent + record.points };

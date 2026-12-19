@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const M = require('../model.js');
 const H = require('../saas/testing.cjs');
+const gameRuntime = 'window.__TTJF_GROVE__=' + !!require('../saas/family-games.cjs').games.get('taoxi-grove').engine + ';\n';
 const S = require('../saas/security.cjs');
 
 test('real SQLite all business endpoints, replays and conflicts are tenant-authorized before returning data', async t => {
@@ -358,7 +359,7 @@ test('SaaS static runtime, no-store, origin and CSRF enforcement expose no priva
   const f = await H.fixture(t);
   const user = await H.family(f, await H.register(f, 'transport@example.test'));
   assert.deepEqual((await H.request(f.server, 'GET', '/api/health')).body, { ok: true });
-  assert.equal((await H.request(f.server, 'GET', '/runtime.js')).body, 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=false;\n');
+  assert.equal((await H.request(f.server, 'GET', '/runtime.js')).body, 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=false;\n' + gameRuntime);
   for (const route of ['/data/state.json', '/saas/migrations/001-initial.sql', '/.env.saas.local', '/saas-server.cjs', '/assets/../../saas-server.cjs']) {
     const response = await H.request(f.server, 'GET', route);
     assert.ok([400, 404].includes(response.status), route);

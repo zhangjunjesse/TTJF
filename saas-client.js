@@ -47,10 +47,11 @@
         boundary(true); checkSession(status === 401 ? '请重新登录' : errorText(status, result), preferred); return;
       }
       if (options.business && status !== 0 && !owns(result)) {
-        // A proxy may reject a photo before the request reaches the family API.
+        // A proxy may reject an upload before it reaches the family API.
         // Keep the draft and discard the unscoped response body.
-        if (['/api/award-photos', '/api/award-photos/read', '/api/award-photos/discard'].includes(url) &&
-            (status === 413 || status >= 500) && !result.userId && !result.familyId) {
+        var gameRequest = url.split('?')[0] === '/api/family-game';
+        if ((gameRequest || ['/api/award-photos', '/api/award-photos/read', '/api/award-photos/discard'].includes(url)) &&
+            (status === 413 || status >= 500 || (gameRequest && status === 429)) && !result.userId && !result.familyId) {
           done(status, {}); return;
         }
         boundary(true); view = 'error'; message = '家庭校验未完成'; render(); return;
@@ -433,6 +434,16 @@
       checkSession();
     },
     capture: capture, current: current, owns: owns, track: track, request: request,
+    // hide() invalidates normal XHRs synchronously. Capture only this departing
+    // session's headers and never apply a reply across the boundary.
+    leaveGame: function (command) {
+      if (!ready || !family || !csrf || deviceRole !== 'child' || command.op !== 'leave') return;
+      var body = JSON.stringify(command);
+      // Large saves exceed the browser's keepalive quota. A normal independent
+      // fetch can still finish while the page is backgrounded.
+      return root.fetch('/api/family-game', { method: 'POST', keepalive: new Blob([body]).size <= 60000, credentials: 'same-origin', body: body,
+        headers: { 'Content-Type': 'application/json', 'X-Family-ID': family.id, 'X-CSRF-Token': csrf } }).catch(function () {});
+    },
     ready: function () { return ready && !suspended && !document.hidden; },
     isOwner: function () { return !!family && family.role === 'owner'; },
     deviceRole: function () { return deviceRole; },

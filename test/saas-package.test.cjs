@@ -172,3 +172,20 @@ test('Docker context includes all SQL migrations including legacy-garden and rej
     assert.equal(isPathIgnoredByDockerignore(denied, rules), true, `${denied} must be excluded by .dockerignore`);
   }
 });
+
+test('the family game package ships the pinned frame and its server engine only', () => {
+  const rules = parseDockerignoreRules(read('.dockerignore'));
+  const docker = read('Dockerfile.saas');
+  assert.match(docker, /COPY --chown=node:node games\/taoxi-grove \.\/games\/taoxi-grove/);
+  assert.match(docker, /COPY --chown=node:node saas \.\/saas/);
+  const payload = ['games/taoxi-grove/index.html.gz', 'saas/taoxi-grove.cjs'];
+  const bundled = payload.some(file => fs.existsSync(path.join(ROOT, file)));
+  for (const file of [...payload, 'games/taoxi-grove/version.json', 'saas/game-time.cjs', 'saas/family-games.cjs']) {
+    assert.equal(isPathIgnoredByDockerignore(file, rules), false, file);
+    if (bundled || !payload.includes(file)) assert.ok(fs.statSync(path.join(ROOT, file)).isFile(), file);
+  }
+  assert.equal(!!require('../saas/family-games.cjs').games.get('taoxi-grove').engine, bundled);
+  for (const file of ['games/taoxi-grove/trial.html', 'games/taoxi-grove/save.json', 'games/other/index.html.gz']) {
+    assert.equal(isPathIgnoredByDockerignore(file, rules), true, file);
+  }
+});

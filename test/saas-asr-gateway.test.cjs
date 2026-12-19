@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 const { WebSocket } = require('ws');
 const H = require('../saas/testing.cjs');
+const gameRuntime = 'window.__TTJF_GROVE__=' + !!require('../saas/family-games.cjs').games.get('taoxi-grove').engine + ';\n';
 const S = require('../saas/security.cjs');
 
 const TICKET = '/api/assistant/voice/ticket';
@@ -102,7 +103,7 @@ test('voice ticket uses real SaaS origin, CSRF, verified account and family auth
   }
   assert.equal((await H.request(f.server, 'GET', TICKET, undefined, owner)).status, 405);
   const runtime = await H.request(f.server, 'GET', '/runtime.js');
-  assert.equal(runtime.body, 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=true;\n');
+  assert.equal(runtime.body, 'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=true;\n' + gameRuntime);
   assert.doesNotMatch(runtime.body, /PRIVATE_PROVIDER_SENTINEL|privateValue/);
   const ticket = await ticketFor(f, owner);
   assert.equal((await socket(f, owner, ticket, { headers: { Origin: undefined } })).status, 403);
@@ -224,7 +225,7 @@ test('voice ticket issuance has a persistent per-minute limit and no configurati
   const disabled = await f.start({ asrConfig: undefined,
     env: { ASR_PROVIDER: 'browser', VOLC_ASR_API_KEY: 'PRIVATE_PROVIDER_SENTINEL' } });
   assert.equal((await H.request(disabled, 'GET', '/runtime.js')).body,
-    'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=false;\n');
+    'window.__TTJF_SAAS__=true;\nwindow.__TTJF_VOLC_ASR__=false;\n' + gameRuntime);
   assert.equal((await H.request(disabled, 'POST', TICKET, {}, owner)).status, 503);
   assert.equal((await H.request(disabled, 'POST', TICKET, {})).status, 401);
 });

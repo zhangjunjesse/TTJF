@@ -40,3 +40,7 @@ __pycache__/
 !/artifacts/v13-live-login.png
 !/artifacts/v14-live-preview.json
 !/artifacts/v14-live-login.png
+
+# Built from the private game repository during release assembly.
+/games/taoxi-grove/index.html.gz
+/saas/taoxi-grove.cjs

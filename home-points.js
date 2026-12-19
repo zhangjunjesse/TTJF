@@ -33,7 +33,7 @@
           points: record.points, at: record.at, photoCount: source[0] === 'points' && Array.isArray(record.photoIds) ? record.photoIds.length : 0,
           timestamp: new Date(record.at).getTime(), order: index, sourceOrder: sourceOrder,
           actionIndex: actionIndex === undefined ? -1 : actionIndex,
-          positive: source[0] === 'points', kindLabel: kindLabel(source[0]) });
+          positive: source[0] === 'points', kindLabel: record.gameId ? '游戏兑换' : kindLabel(source[0]) });
       });
     });
     // Only equal recorded times use saved action order. Unmatched legacy rows follow
@@ -654,7 +654,7 @@
     }).join('');
     var emptyShop = '<section class="island-requests-card"><p class="child-requests-empty">爸爸妈妈还没有上架礼物哦，先多攒些星星吧</p></section>';
     return '<section class="points-home child-home island-shop-page" data-home-mode="points" aria-label="心愿小铺"><h1 class="points-home-title">心愿小铺</h1>' +
-      banner + pendingHtml + (cards ? '<div class="island-tile-grid">' + cards + '</div>' : emptyShop) + '</section>';
+      banner + (options.gameCard || '') + pendingHtml + (cards ? '<div class="island-tile-grid">' + cards + '</div>' : emptyShop) + '</section>';
   }
   function render(options) {
     var summary = summaryFor(options);
@@ -675,7 +675,7 @@
       button(options, 'child-point-request', draw(options, 'spark') + '<span>我做好事啦</span>', 'island-cta-earn', '', '申请加分') +
       button(options, 'child-tab', draw(options, 'gift') + '<span>心愿小铺</span>', 'island-cta-shop', 'shop', '进入心愿小铺') + '</div>';
     return '<section class="points-home child-home island-home-page" data-home-mode="points" aria-label="我的星光小岛"><h1 class="points-home-title">我的星光小岛</h1>' +
-      '<div class="island-primary-col">' + hero + actions + '</div>' +
+      '<div class="island-primary-col">' + hero + actions + (options.gameCard || '') + '</div>' +
       '<div class="island-feed-col">' + childRequestsSection(options, summary) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</div></section>';
   }
   function categorySection(report, options, summary) {
