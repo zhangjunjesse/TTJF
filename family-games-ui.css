@@ -1,0 +1,369 @@
+/* The peach orchard shares the island's warm paper and rounded illustrations. */
+.grove-island-card, .grove-shop-entry, .grove-dialog {
+  --grove-ink: #273d33;
+  --grove-secondary-ink: #526451;
+  --grove-action: #32634b;
+  --grove-action-ink: #fff;
+  --grove-paper: #fffcf5;
+  --grove-tint: #edf3e8;
+  --grove-line: #d4ddcb;
+  color: var(--grove-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.grove-icon { width: 20px; height: 20px; flex: none; vertical-align: middle; }
+.grove-art { display: block; max-width: 100%; height: auto; pointer-events: none; }
+.grove-island-card {
+  position: relative;
+  min-width: 0;
+  padding: 14px 18px 17px;
+  border: 1.5px solid #e5d8b9;
+  border-radius: 24px;
+  background: linear-gradient(115deg, #fffaf0 6%, #fcf3df 66%, #f2f0d9);
+  box-shadow: 0 5px 16px rgb(111 89 46 / 8%);
+}
+.grove-card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(94px, 31%, 160px);
+  align-items: center;
+  gap: 8px;
+  min-height: 88px;
+}
+.grove-card-main h2 { margin: 0; color: #304b37; font-size: clamp(20px, 5vw, 25px); line-height: 1.35; font-weight: 800; }
+.grove-card-main .grove-art { width: 100%; }
+.grove-remaining { display: flex; align-items: center; gap: 6px; margin: 5px 0 0; color: #52634e; font-size: 14px; line-height: 1.5; }
+.grove-remaining .grove-icon { width: 17px; height: 17px; }
+.grove-remaining strong { color: #365640; font-weight: 750; }
+.grove-reason { margin: 3px 0 7px; color: #754a26; font-size: 13px; }
+.grove-card-actions, .grove-confirm-actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 9px; }
+.grove-card-actions { margin-top: 5px; }
+.grove-card-actions > button { flex: 1 1 auto; }
+.grove-primary, .grove-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 720;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.grove-primary { color: var(--grove-action-ink); background: var(--grove-action); }
+.grove-secondary { color: var(--grove-action); border-color: var(--grove-line); background: #fff; }
+.grove-primary .grove-icon { width: 15px; height: 15px; }
+.grove-card-actions .grove-primary { box-shadow: 0 2px 0 #284e3e; }
+.grove-card-actions .grove-secondary { background: #fffcf2; border-color: #d8d5bb; }
+.grove-island-card button:disabled:not([aria-busy="true"]), .grove-dialog button:disabled:not([aria-busy="true"]) {
+  border-color: transparent;
+  color: #59625c;
+  background: #e5e8e1;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.grove-shop-entry {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  min-height: 80px;
+  min-width: 0;
+  padding: 9px 16px 9px 10px;
+  border: 1.5px solid #e6d9be;
+  border-radius: 20px;
+  background: linear-gradient(108deg, #f8f0da, #fffaf0 64%);
+  box-shadow: 0 3px 12px rgb(111 89 46 / 6%);
+  text-align: left;
+}
+.grove-entry-art { display: block; flex: 0 0 79px; }
+.grove-entry-copy { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.grove-entry-copy strong { font-size: 17px; line-height: 1.45; }
+.grove-entry-copy small { color: var(--grove-secondary-ink); font-size: 13px; }
+.grove-shop-entry > .grove-icon { width: 17px; height: 17px; }
+
+/* The native dialog stays in the top layer, including when opened above a management sheet. */
+.grove-dialog {
+  position: fixed;
+  inset: var(--form-viewport-top, 0px) 0 max(0px, calc(var(--form-covered-height, 0px) - var(--form-viewport-top, 0px)));
+  width: min(560px, calc(100vw - 40px));
+  min-width: 0;
+  max-width: none;
+  max-height: calc(100vh - 40px);
+  max-height: calc(var(--form-height, 100dvh) - 40px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--grove-line);
+  border-radius: 24px;
+  overflow: hidden;
+  background: var(--grove-paper);
+  box-shadow: 0 22px 80px rgb(27 43 36 / 24%);
+  font: inherit;
+  line-height: 1.45;
+}
+.grove-dialog[open] { display: flex; flex-direction: column; }
+.grove-dialog [hidden] { display: none !important; }
+.grove-dialog *, .grove-island-card *, .grove-shop-entry * { box-sizing: border-box; }
+.grove-dialog::backdrop { background: rgb(32 42 36 / 44%); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+.grove-dialog.grove-parent {
+  --grove-ink: #26323e;
+  --grove-secondary-ink: #536170;
+  --grove-action: #345d86;
+  --grove-tint: #edf2f7;
+  --grove-line: #d8dfe5;
+  --grove-paper: #faf9f5;
+}
+.grove-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 17px 12px 20px;
+  border-bottom: 1px solid var(--grove-line);
+  background: var(--grove-paper);
+}
+.grove-brand, .grove-token {
+  display: inline-grid;
+  flex: none;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  border-radius: 13px;
+  color: #3c6d50;
+  background: #e7eedb;
+}
+.grove-parent .grove-brand { color: var(--grove-action); background: var(--grove-tint); }
+.grove-title { flex: 1; min-width: 0; }
+.grove-dialog-header h2 { margin: 0; font-size: 20px; line-height: 1.25; letter-spacing: .01em; font-weight: 760; overflow-wrap: anywhere; }
+.grove-dialog-header p { margin: 3px 0 0; color: var(--grove-secondary-ink); font-size: 12px; }
+.grove-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px;
+  border: 0;
+  border-radius: 13px;
+  color: var(--grove-action);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 650;
+}
+.grove-refresh .grove-icon { width: 17px; height: 17px; }
+.grove-tabs {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 12px 20px 0;
+  padding: 3px;
+  border-radius: 15px;
+  background: #e9edf0;
+}
+.grove-tabs button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--grove-secondary-ink);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 650;
+}
+.grove-tabs button[aria-pressed="true"] { color: var(--grove-action); background: #fff; box-shadow: 0 1px 3px rgb(36 50 61 / 13%); }
+.grove-feedback {
+  flex: none;
+  margin: 9px 20px 1px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: #2e5943;
+  background: #e8f3e8;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.grove-feedback:empty { display: none; }
+.grove-feedback.grove-error { color: #8d3730; background: #fbebe7; }
+.grove-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 17px 20px 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding: 12px;
+}
+.grove-dialog :is(h3, legend) { color: var(--grove-ink); font-size: 16px; line-height: 1.4; font-weight: 730; }
+.grove-dialog h3 { margin: 0; }
+.grove-dialog :is(.grove-block, .grove-product-fields, .grove-time-range) { min-width: 0; }
+.grove-block {
+  margin: 0 0 14px;
+  padding: 14px 15px;
+  border: 1px solid var(--grove-line);
+  border-radius: 16px;
+  background: #fff;
+}
+.grove-block:last-child { margin-bottom: 0; }
+.grove-dialog legend { max-width: 100%; padding: 0 5px; margin: 0 0 0 -3px; }
+.grove-dialog :is(.grove-block, .grove-confirm) h3 + p { margin-top: 7px; }
+#grove-settings-form, #grove-gift-form { margin: 0; }
+#grove-gift-form { margin-top: 14px; }
+.grove-block .grove-note { margin: 8px 0 0; }
+.grove-note { margin: 0; color: var(--grove-secondary-ink); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.grove-fields-two, .grove-time-range, .grove-fields-three { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.grove-fields-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grove-field { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; color: var(--grove-ink); font-size: 13px; font-weight: 620; }
+.grove-dialog :is(input[type="time"], select), .grove-input-unit {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 45px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid #aebbc3;
+  border-radius: 10px;
+  color: var(--grove-ink);
+  background: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 550;
+  line-height: normal;
+}
+.grove-dialog select { display: block; cursor: pointer; }
+.grove-dialog input[type="time"] { display: block; text-align: left; }
+.grove-input-unit { gap: 4px; padding-block: 0; cursor: text; }
+.grove-input-unit input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 43px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--grove-ink);
+  font: inherit;
+  font-size: 16px;
+  appearance: textfield;
+}
+.grove-input-unit input::-webkit-inner-spin-button, .grove-input-unit input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
+.grove-input-unit > span { flex: none; color: var(--grove-secondary-ink); font-size: 12px; font-weight: 550; }
+.grove-toggle { position: relative; display: flex; min-height: 45px; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; color: var(--grove-ink); font-size: 14px; font-weight: 640; }
+.grove-toggle + .grove-fields-two, .grove-toggle + .grove-fields-three { margin-top: 9px; }
+.grove-toggle input { position: absolute; right: 0; width: 46px; height: 44px; margin: 0; opacity: 0; }
+.grove-switch { display: inline-flex; flex: none; align-items: center; width: 41px; height: 24px; padding: 2px; border: 1px solid #929da4; border-radius: 99px; background: #c7cfd1; pointer-events: none; }
+.grove-switch::before { content: ""; width: 18px; height: 18px; border-radius: 100%; background: #fff; box-shadow: 0 1px 2px rgb(20 33 40 / 25%); }
+.grove-toggle input:checked + .grove-switch { justify-content: flex-end; border-color: var(--grove-action); background: var(--grove-action); }
+.grove-period + .grove-period { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--grove-line); }
+.grove-period-mode { display: grid; grid-template-columns: minmax(0, 1fr) minmax(104px, 135px); align-items: center; gap: 12px; font-size: 14px; font-weight: 650; }
+.grove-time-range { margin: 11px 0 0; padding: 0; border: 0; }
+.grove-product-fields { margin: 16px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--grove-line); }
+.grove-product-fields legend { margin-left: 0; padding: 0 10px 0 0; font-size: 14px; }
+.grove-product-fields .grove-toggle { font-weight: 550; }
+.grove-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px 15px; border-top: 1px solid var(--grove-line); background: var(--grove-paper); }
+.grove-footer p { width: 100%; margin: 0; color: #754b30; font-size: 13px; line-height: 1.45; }
+.grove-footer p:empty { display: none; }
+.grove-footer button { flex: 1; min-width: min(120px, 100%); }
+.grove-wallet { padding: 13px 15px; margin-bottom: 14px; border: 1px solid var(--grove-line); border-radius: 16px; background: var(--grove-tint); }
+.grove-wallet dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.grove-wallet dl > div { min-width: 0; }
+.grove-wallet dl > div + div { padding-left: 14px; border-left: 1px solid #c6d2c6; }
+.grove-wallet dt { display: flex; align-items: center; gap: 5px; color: var(--grove-secondary-ink); font-size: 13px; font-weight: 600; }
+.grove-wallet .grove-icon, .grove-price .grove-icon { width: 16px; height: 16px; }
+.grove-wallet dd { margin: 4px 8px 0 0; font-size: 18px; font-weight: 740; overflow-wrap: anywhere; }
+.grove-wallet dd small { font-size: 13px; }
+.grove-wallet .grove-note { margin-top: 9px; }
+.grove-offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.grove-offer { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 7px; padding: 14px; border: 1px solid #d5ddc9; border-radius: 17px; background: #fcfdf8; }
+.grove-offer-coins { border-color: #e7d5af; background: #fffbef; }
+.grove-offer-heading { display: flex; align-items: center; gap: 7px; }
+.grove-offer .grove-token { width: 31px; height: 31px; border-radius: 10px; }
+.grove-offer-coins .grove-token { color: #866020; background: #f9e7b8; }
+.grove-amount { margin: 2px 0 0; font-size: 14px; }
+.grove-amount b { font-size: 26px; line-height: 1.2; letter-spacing: -.025em; }
+.grove-price { display: flex; align-items: center; gap: 4px; margin: 0; color: #7a531f; font-size: 14px; font-weight: 690; }
+.grove-offer > small { color: var(--grove-secondary-ink); font-size: 12px; }
+.grove-offer button { width: 100%; margin-top: auto; padding-inline: 5px; }
+.grove-shop-note { margin: 11px 1px 0; }
+.grove-shop-note + .grove-block { margin-top: 16px; }
+.grove-pending-list { display: grid; gap: 8px; margin: 7px 0 0; padding: 0; list-style: none; }
+.grove-pending-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-block: 5px; }
+.grove-pending-row + .grove-pending-row { border-top: 1px solid var(--grove-line); padding-top: 10px; }
+.grove-pending-row > div:first-child { flex: 1 1 138px; min-width: 0; }
+.grove-pending-row strong, .grove-pending-row small { display: block; overflow-wrap: anywhere; }
+.grove-pending-row strong { font-size: 14px; }
+.grove-pending-row small { margin-top: 3px; color: var(--grove-secondary-ink); font-size: 12px; }
+.grove-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.grove-row-actions button { padding-inline: 12px; }
+#grove-gift-form button { margin-top: 10px; }
+.grove-confirm { margin: 0; padding: 17px; border: 1px solid var(--grove-line); border-radius: 18px; background: #fff; }
+.grove-confirm h3 { margin: 9px 0 12px; font-size: 20px; }
+.grove-bill { margin: 0 0 12px; }
+.grove-bill > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--grove-line); font-size: 14px; }
+.grove-bill dt { color: var(--grove-secondary-ink); }
+.grove-bill dd { margin: 0; font-weight: 720; }
+.grove-confirm-actions { margin-top: 15px; }
+.grove-confirm-actions button { flex: 1; }
+.grove-confirm-actions .grove-primary { flex: 1.5; }
+.grove-island-card button:focus-visible, .grove-shop-entry:focus-visible, .grove-dialog :is(button, input, select, [tabindex]):focus-visible,
+.grove-toggle input:focus-visible + .grove-switch, .grove-input-unit:focus-within {
+  outline: 2px solid var(--grove-action);
+  outline-offset: 2px;
+}
+.grove-dialog .grove-input-unit input:focus-visible { outline: none; }
+
+@media (max-width: 599px) {
+  .grove-dialog {
+    width: 100%;
+    max-height: calc(100vh - 10px);
+    max-height: calc(var(--form-height, 100dvh) - max(10px, env(safe-area-inset-top, 0px)));
+    margin: auto 0 0;
+    padding: 0 max(0px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border-bottom: 0;
+    border-radius: 22px 22px 0 0;
+  }
+  .grove-dialog-header { padding: 10px 11px 9px 15px; }
+  .grove-scroll { padding: 13px 14px 16px; }
+  .grove-tabs { margin: 9px 14px 0; }
+  .grove-feedback { margin-inline: 14px; }
+  .grove-footer { padding: 10px 14px; }
+}
+@media (max-width: 419px) {
+  .grove-fields-three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grove-island-card { padding-inline: 14px; }
+  .grove-offer { padding: 11px 10px; }
+  .grove-offer h3 { font-size: 14px; }
+}
+@media (max-width: 339px) {
+  .grove-brand, .grove-refresh span { display: none; }
+  .grove-offers { grid-template-columns: minmax(0, 1fr); }
+  .grove-card-actions { gap: 6px; }
+  .grove-card-actions button { padding-inline: 8px; }
+  .grove-block { padding: 11px; }
+}
+@media (max-height: 500px) {
+  .grove-dialog { max-height: calc(100vh - 8px); max-height: calc(var(--form-height, 100dvh) - 8px); }
+  .grove-dialog-header { padding-block: 3px; }
+  .grove-tabs { margin-top: 4px; }
+  .grove-footer { padding-block: 5px; }
+}
+.short-form-viewport .grove-dialog { overflow-y: auto; overscroll-behavior: contain; }
+.short-form-viewport .grove-scroll { flex: none; overflow: visible; }
+@media (forced-colors: active) {
+  .grove-switch { border-color: ButtonText; }
+  .grove-switch::before { background-color: ButtonText; }
+  .grove-toggle input:checked + .grove-switch { outline: 2px solid Highlight; }
+}

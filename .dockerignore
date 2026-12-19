@@ -57,6 +57,15 @@
 !tools/
 !tools/saas-data.cjs
 !tools/saas-db.cjs
+!family-game-client.js
+!family-games-ui.js
+!family-games-ui.css
+!grove-player.js
+!grove-player.css
+!games/
+!games/taoxi-grove/
+!games/taoxi-grove/index.html.gz
+!games/taoxi-grove/version.json
 !assets/
 !assets/**
 saas/testing.cjs

@@ -102,6 +102,8 @@ async function restoreDatabase({ source, output, appStopped = false }) {
         await client.query('UPDATE saas_assistant_chats SET pending_turn_id=NULL,pending_expires_at=NULL');
         await client.query('DELETE FROM saas_award_photos WHERE action_id IS NULL');
         await client.query('DELETE FROM saas_award_photo_discards');
+        // Game leases are bound to the sessions invalidated by this restore.
+        await client.query('UPDATE saas_game_controls SET active=NULL WHERE active IS NOT NULL');
         for (const table of ['saas_assistant_leases', 'saas_parent_devices', 'saas_parent_grants', 'saas_parent_challenges', 'saas_sessions', 'saas_email_tokens', 'saas_invitations']) {
           await client.query('DELETE FROM ' + table);
         }
