@@ -11,7 +11,11 @@
 .saas-content { display: flex; flex-direction: column; gap: 12px; }
 .saas-content form { display: flex; flex-direction: column; gap: 16px; }
 .saas-content .field { display: flex; flex-direction: column; gap: 6px; margin: 0; width: 100%; }
-.saas-content .field input, .saas-content .field select { min-height: 50px; width: 100%; padding: 11px 12px; font-size: 16px; border: 1px solid #d5d1c8; border-radius: 12px; background: #fff; scroll-margin: 20px 0; }
+.saas-content .field input, .saas-content .field select { min-height: 50px; width: 100%; padding: 11px 12px; font-size: 16px; border: 1px solid #d5d1c8; border-radius: 12px; background: #fff; scroll-margin: 20px 0; touch-action: auto; -webkit-user-select: text; user-select: text; }
+/* The installed iOS web app uses a separate WebKit input/keyboard surface. Keep account fields in a normal touch context instead of the app-wide gesture lock. */
+body.saas-screen, body.saas-screen #app, body.saas-screen .saas-main { touch-action: auto; }
+.saas-pwa-note { flex: 1 1 100%; margin: 0; color: #5c636e; font-size: 14px; }
+.saas-pwa-link { flex: 1 1 100%; justify-content: center; min-height: 44px; border: 1px solid #d5d0c7; border-radius: 12px; background: #fff; text-decoration: none; }
 .saas-card .btn, .saas-card .text-button { min-height: 48px; min-width: 48px; font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
 .saas-footer, .saas-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .saas-footer { margin-top: 20px; }

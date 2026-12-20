@@ -65,15 +65,16 @@ function harness(options = {}) {
     createSeed() { calls.seed++; if (options.legacy) return M.createSeed(NOW); throw Error('SaaS tried to seed'); },
     normalize(value) { calls.normalize++; return M.normalize(value); }
   });
+  const navigator = { standalone: !!options.standalone, wakeLock: { request() { return { then(resolve, reject) { wake.push({ resolve, reject }); } }; } } };
   const window = {
     __TTJF_SAAS__: !options.legacy, FamilyModel: model, performance: { now: () => elapsed }, innerWidth: 390, innerHeight: 844,
-    localStorage: storage, location: { protocol: 'http:', hash: options.hash || '', pathname: '/', search: '' },
+    navigator, localStorage: storage, location: { protocol: 'http:', hash: options.hash || '', pathname: '/', search: '' },
     history: { replaceState(unused, title, url) { window.location.hash = ''; window.replacedURL = url; } },
     addEventListener(name, fn) { (windowEvents[name] || (windowEvents[name] = [])).push(fn); },
     BroadcastChannel: Channel, SpeechRecognition: Speech, requestAnimationFrame(fn) { fn(); }, matchMedia() { return { matches: false }; }
   };
   const context = { window, document, location: window.location, localStorage: storage, XMLHttpRequest: XHR, FileReader: Reader, Image,
-    navigator: { wakeLock: { request() { return { then(resolve, reject) { wake.push({ resolve, reject }); } }; } } },
+    navigator,
     URL: { createObjectURL() { return 'blob:private-' + images.length; }, revokeObjectURL(url) { revoked.push(url); } },
     Uint8Array, Date, console, Blob: class {}, setTimeout(fn) { timeouts.push(fn); return timeouts.length; }, clearTimeout() {},
     setInterval(fn) { intervals.push(fn); return intervals.length; }, clearInterval() {} };
@@ -160,6 +161,30 @@ test('parent executes assistant and ledger actions directly without PIN or chall
   assert.equal(h.ui().pending, false); assert.equal(h.ui().auth, false);
   assert.equal(h.state().points.filter(row => row.id === 'points-' + binding.actionId).length, 1);
   assert.equal(M.totals(h.state()).earned, before.earned + 7);
+});
+
+test('standalone login keeps the form mounted across keyboard lifecycle events and explains its separate session', () => {
+  const h = harness({ standalone: true });
+  h.pending('/api/session').respond(200, { authenticated: false });
+  assert.match(h.html(), /saas-pwa-note/);
+  assert.match(h.html(), /桌面版首次使用请在这里登录/);
+  assert.match(h.html(), /target=\"_blank\"/);
+  const input = h.element('saas-email'); h.document.activeElement = input;
+  h.document.hidden = true; h.emitDocument('visibilitychange');
+  assert.equal(h.window.FamilySaas.status().view, 'login');
+  assert.equal(h.document.activeElement, input);
+  assert.match(h.html(), /saas-email/);
+  h.document.hidden = false; h.emitDocument('visibilitychange');
+  assert.equal(h.pending('/api/session').method, 'GET');
+  assert.equal(h.window.FamilySaas.status().view, 'login');
+  assert.equal(h.document.activeElement, input);
+  h.pending('/api/session').respond(200, { authenticated: false });
+  assert.equal(h.window.FamilySaas.status().view, 'login');
+  assert.equal(h.document.activeElement, input);
+  h.document.hidden = true; h.emitDocument('visibilitychange');
+  h.document.hidden = false; h.emitWindow('focus');
+  assert.equal(h.window.FamilySaas.status().view, 'login');
+  assert.equal(h.document.activeElement, input);
 });
 
 test('v13 registration waits for email, unverified login cannot load or create a family, fragments require explicit POST', () => {

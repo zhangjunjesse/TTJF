@@ -129,15 +129,22 @@
     for (var i = 0; i < rows.length; i++) if (rows[i].id === saved.familyId) return rows[i].role === saved.role;
     return false;
   }
-  function adoptSession(result, preferred, saved) {
+  function adoptSession(result, preferred, saved, preserveUnauthForm) {
     var reminder = fragment && fragment.kind === 'reminder' ? fragment : null;
     if (reminder) fragment = null;
     if (saved && !sameSession(result, saved)) { boundary(true); saved = null; }
+    var keepForm = !!preserveUnauthForm && !user && !busy && unauthenticatedView(view);
     if (!result.authenticated || !result.user || !result.csrfToken) {
+      var previousView = view;
       user = null; families = []; family = null; deviceRole = null; csrf = '';
       view = fragment && (fragment.kind === 'verify' || fragment.kind === 'reset') ? fragment.kind : 'login';
-      if (saved && ['login', 'register', 'forgot', 'pending', 'reset', 'verify'].indexOf(saved.view) >= 0) { view = saved.view; form = saved.form; }
-      resume = null; render(); return;
+      if (saved && unauthenticatedView(saved.view)) { view = saved.view; form = saved.form; }
+      resume = null;
+      // Do not replace a mounted unauthenticated form during a keyboard or
+      // visibility round trip. An authenticated response still follows the
+      // normal branch below and replaces it with the app.
+      if (keepForm && view === previousView) return;
+      render(); return;
     }
     user = result.user; csrf = result.csrfToken; families = Array.isArray(result.families) ? result.families : []; family = null;
     deviceRole = result.deviceRole === 'parent' || result.deviceRole === 'child' ? result.deviceRole : null;
@@ -163,15 +170,16 @@
     else if (families.length === 1) enterFamily(families[0].id);
     else { view = families.length ? 'families' : 'onboarding'; render(); }
   }
-  function checkSession(note, preferred) {
+  function checkSession(note, preferred, preserveUnauthForm) {
     if (checking || logoutLock) return;
-    var saved = resume;
+    var saved = resume, keepForm = !!preserveUnauthForm && !user && !busy && unauthenticatedView(view);
     if (preferred === undefined) preferred = family && user ? { userId: user.id, familyId: family.id } : saved;
-    boundary(true, !!saved); suspended = false; view = 'checking'; message = note || ''; checking = true; render();
+    if (keepForm) { suspended = false; message = note || ''; checking = true; }
+    else { boundary(true, !!saved); suspended = false; view = 'checking'; message = note || ''; checking = true; render(); }
     request('GET', '/api/session', null, function (status, result) {
       checking = false;
       if (status !== 200) { view = 'error'; message = errorText(status, result); render(); return; }
-      adoptSession(result, preferred, saved);
+      adoptSession(result, preferred, saved, keepForm);
     }, { auth: true });
   }
   function enterFamily(id, saved, taskId) {
@@ -254,6 +262,16 @@
   function field(label, name, type, value, extra) { return '<label class="field" for="saas-' + name + '"><span>' + label + '</span><input id="saas-' + name + '" name="' + name + '" type="' + type + '" value="' + esc(value || '') + '" ' + (extra || '') + (busy ? ' disabled' : '') + '></label>'; }
   function email() { return field('邮箱', 'email', 'email', form.email || (view === 'unverified' && user ? user.email : ''), 'required maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" inputmode="email"'); }
   function password(label, name, existing) { return field(label, name, 'password', '', 'required maxlength="128"' + (existing ? '' : ' minlength="10"') + ' autocomplete="' + (existing ? 'current-password' : 'new-password') + '"'); }
+  function standaloneApp() {
+    try { return !!(root.navigator && root.navigator.standalone) || !!(root.matchMedia && root.matchMedia('(display-mode: standalone)').matches); }
+    catch (e) { return false; }
+  }
+  function unauthenticatedView(next) { return ['login', 'register', 'forgot', 'pending', 'reset', 'verify'].indexOf(next) >= 0; }
+  function browserEntry() {
+    if (!standaloneApp()) return '';
+    var href = root.location && root.location.href ? root.location.href : ((root.location && root.location.pathname) || '/') + ((root.location && root.location.search) || '');
+    return '<p class="saas-pwa-note">桌面版首次使用请在这里登录。部分设备不会共享浏览器的登录状态。</p><a class="text-button saas-pwa-link" href="' + esc(href) + '" target="_blank" rel="noopener">在浏览器中打开</a>';
+  }
   function formMarkup(kind, body, title) { return '<form id="saas-form" data-saas-form="' + kind + '" novalidate>' + body + '<button type="submit" class="btn primary full" aria-busy="' + busy + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '处理中' : title) + '</button></form>'; }
   function back() { return button('back', family ? '返回账号' : user ? '返回家庭' : '返回登录'); }
   function memberMarkup() {
@@ -282,7 +300,7 @@
     else if (view === 'logout-error' || view === 'logout-wait') { title = view === 'logout-wait' ? '退出处理中' : '退出未完成'; body = button('logout', '重试退出', true); }
     else if (view === 'login') {
       title = '登录'; body = formMarkup('login', email() + password('密码', 'password', true), '登录');
-      footer = button('register', '注册账号') + button('forgot', '忘记密码') + (fragment && fragment.kind === 'invite' ? '<p class="saas-short-status">登录后接受邀请</p>' : '');
+      footer = browserEntry() + button('register', '注册账号') + button('forgot', '忘记密码') + (fragment && fragment.kind === 'invite' ? '<p class="saas-short-status">登录后接受邀请</p>' : '');
     } else if (view === 'register') { title = '注册'; body = formMarkup('register', email() + password('密码 · 10–128位', 'password') + password('确认密码', 'confirmPassword'), '注册'); footer = button('login', '返回登录'); }
     else if (view === 'pending' || view === 'unverified') {
       title = '邮箱待验证'; body = '<p class="saas-identity">' + esc(user ? user.email : form.email) + '</p>' + button('resend', '重发验证邮件', true) + button('retry-session', '已验证 · 刷新');
@@ -402,6 +420,12 @@
     if (!started || suspended) return;
     // Logout screens contain no private DOM; let their authentication request settle.
     if (logoutLock) { suspended = true; return; }
+    // Keep the unauthenticated form mounted while a home-screen app is being
+    // backgrounded. iOS can briefly emit visibility/page lifecycle events while
+    // bringing up its native keyboard. Replacing #app here steals the input
+    // focus before the keyboard is shown. checkSession() still revalidates the
+    // cookie on return and clears this form before adopting a session.
+    if (!user && !busy && unauthenticatedView(view)) { suspended = true; return; }
     if (!resume) resume = { userId: user && user.id, familyId: family && family.id, role: family && family.role, deviceRole: deviceRole, csrf: csrf, verified: !!(user && user.verified), view: view, form: JSON.parse(JSON.stringify(form)), createId: createId, business: ready && hooks && hooks.suspend ? hooks.suspend() : null };
     boundary(true, true); suspended = true; view = 'checking'; render();
   }
@@ -471,10 +495,10 @@
   document.addEventListener('click', function (event) { var el = event.target; while (el && el !== document) { if (el.getAttribute && el.getAttribute('data-saas')) { event.preventDefault(); act(el.getAttribute('data-saas'), el.getAttribute('data-id')); return; } el = el.parentNode; } });
   document.addEventListener('submit', function (event) { if (event.target.id === 'saas-form') { event.preventDefault(); submit(event.target); } });
   document.addEventListener('input', function (event) { var input = event.target; if (input.form && input.form.id === 'saas-form' && ['email', 'name', 'childName', 'invite', 'userId'].indexOf(input.name) >= 0) form[input.name] = input.value; });
-  document.addEventListener('visibilitychange', function () { if (document.hidden) hide(); else if (started && suspended) checkSession(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) hide(); else if (started && suspended) checkSession('', undefined, true); });
   root.addEventListener('pagehide', hide);
-  root.addEventListener('pageshow', function (event) { if (started && (suspended || (event && event.persisted))) { if (!suspended) hide(); checkSession(); } });
-  root.addEventListener('focus', function () { if (started && !document.hidden && !checking) { if (suspended) checkSession(); else probeSession(); } });
+  root.addEventListener('pageshow', function (event) { if (started && (suspended || (event && event.persisted))) { if (!suspended) hide(); checkSession('', undefined, true); } });
+  root.addEventListener('focus', function () { if (started && !document.hidden && !checking) { if (suspended) checkSession('', undefined, true); else probeSession(); } });
   root.addEventListener('storage', function (event) { if (event.key === SIGNAL) changed(event.newValue); });
   root.addEventListener('hashchange', function () { if (started && readFragment()) checkSession(); });
   if (root.BroadcastChannel) { try { channel = new root.BroadcastChannel(SIGNAL); channel.onmessage = function (event) { changed(event.data); }; } catch (e) {} }
