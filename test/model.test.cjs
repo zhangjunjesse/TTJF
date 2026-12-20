@@ -22,6 +22,43 @@ function freeze(value) {
 }
 function rich() { return action(seed(), 'points.add', { name: '长期坚持', points: 1000, reason: '真实记录优秀表现' }); }
 
+test('future reminders record early completion, preserve history, and re-evaluate after undo', () => {
+  const now = new Date(2026, 10, 14, 12, 30, 0);
+  let state = Model.createEmptyFamily({ childName: '提前完成测试' }, now);
+  state = action(state, 'task.save', { task: { type: 'event', title: '下周旅行', date: '2026-11-21', time: '09:00', remindDays: 3 } }, now);
+  const taskId = state.tasks[0].id;
+  state = action(state, 'task.toggle', { taskId }, now);
+  assert.equal(state.tasks[0].done, true);
+  assert.equal(state.tasks[0].completionStatus, 'completed_early');
+  assert.equal(state.tasks[0].completedAt, now.toISOString());
+  assert.equal(state.tasks[0].date, '2026-11-21');
+  assert.deepEqual(Model.totals(state), { earned: 0, spent: 0, available: 0 });
+  const completedAt = state.tasks[0].completedAt;
+  state = action(state, 'task.save', { task: { id: taskId, title: '下周旅行改名' } }, now);
+  assert.equal(state.tasks[0].completionStatus, 'completed_early');
+  assert.equal(state.tasks[0].completedAt, completedAt);
+  state = action(state, 'task.delete', { taskId }, now);
+  state = action(state, 'task.restore', { taskId }, now);
+  assert.equal(state.tasks[0].completionStatus, 'completed_early');
+  state = action(state, 'task.toggle', { taskId }, now);
+  assert.equal(state.tasks[0].completionStatus, 'pending');
+  assert.equal(state.tasks[0].completedAt, '');
+  state = action(state, 'task.toggle', { taskId }, new Date(2026, 10, 21, 12, 30, 0));
+  assert.equal(state.tasks[0].completionStatus, 'completed');
+  assert.equal(state.tasks[0].completedAt, new Date(2026, 10, 21, 12, 30, 0).toISOString());
+});
+
+test('legacy done reminders normalize to ordinary completed without inventing early evidence', () => {
+  const legacy = Model.createSeed(NOW);
+  delete legacy.tasks[0].completionStatus;
+  delete legacy.tasks[0].completedAt;
+  legacy.tasks[0].done = true;
+  const normalized = Model.normalize(legacy);
+  assert.equal(normalized.tasks[0].completionStatus, 'completed');
+  assert.equal(normalized.tasks[0].completedAt, '');
+  assert.throws(() => Model.normalize({ ...normalized, tasks: [{ ...normalized.tasks[0], completionStatus: 'completed_early', completedAt: '' }] }), /提前完成/);
+});
+
 test('seed is deterministic, fixed IDs and real ledgers total 128 / 40 / 88', () => {
   const state = seed();
   assert.deepEqual(state, seed());

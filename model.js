@@ -174,6 +174,15 @@
     if (typeof value !== 'boolean') { fail(label + '必须为是或否'); }
     return value;
   }
+  var COMPLETION_STATUSES = ['pending', 'completed_early', 'completed'];
+  function completionStatus(row) {
+    if (row.completionStatus === undefined) return row.done ? 'completed' : 'pending';
+    return member(row.completionStatus, COMPLETION_STATUSES, '完成状态');
+  }
+  function completionTimestamp(value) {
+    if (value === undefined || value === '') return '';
+    return storedTimestamp(value);
+  }
   function member(value, values, label) {
     if (values.indexOf(value) < 0) { fail(label + '无效'); }
     return value;
@@ -664,6 +673,11 @@
       time(row.time);
       text(row.note, '事项备注', false);
       bool(row.done, '完成状态');
+      var status = completionStatus(row);
+      var completedAt = completionTimestamp(row.completedAt);
+      if (status === 'pending' && (row.done || completedAt)) { fail('未完成事项不能有完成证据'); }
+      if (status !== 'pending' && !row.done) { fail('完成状态与完成标记不一致'); }
+      if (status === 'completed_early' && !completedAt) { fail('提前完成必须有完成时间'); }
       bool(row.deleted, '删除状态');
       storedTimestamp(row.createdAt);
       integer(row.remindDays, '提醒天数', 0);
@@ -1309,6 +1323,13 @@
     state.redemptions.push(record);
     if (request) { request.status = 'approved'; request.updatedAt = at; request.redemptionId = record.id; }
   }
+  function validateCompletionTimes(state, current) {
+    state.tasks.forEach(function (task) {
+      if (task.completedAt && asDate(task.completedAt).getTime() > current.getTime()) {
+        fail('完成时间不能晚于当前时间');
+      }
+    });
+  }
   function normalize(state) {
     totals(state);
     var next = JSON.parse(JSON.stringify(state));
@@ -1325,6 +1346,8 @@
     next.tasks.forEach(function (task) {
       if (task.ackAt === undefined) { task.ackAt = ''; }
       if (task.snoozeUntil === undefined) { task.snoozeUntil = ''; }
+      if (task.completionStatus === undefined) { task.completionStatus = task.done ? 'completed' : 'pending'; }
+      if (task.completedAt === undefined) { task.completedAt = ''; }
     });
     next.pointItems.forEach(function (item) { if (item.reason === undefined) { item.reason = ''; } });
     return next;
@@ -1348,6 +1371,7 @@
     today = dateKey(current, zone);
     at = timestamp(current);
     next = normalize(state);
+    validateCompletionTimes(next, current);
 
     if (typeof action.type === 'string' && action.type.indexOf('farm.') === 0) {
       applyFarm(next, action, current, zone);
@@ -1402,6 +1426,8 @@
         time: time(field(input, previous, 'time', '')),
         note: text(field(input, previous, 'note', ''), '事项备注', false),
         done: previous ? previous.done : false,
+        completionStatus: previous ? previous.completionStatus : 'pending',
+        completedAt: previous ? previous.completedAt : '',
         deleted: false,
         createdAt: previous ? previous.createdAt : at,
         remindDays: integer(field(input, previous, 'remindDays', 0), '提醒天数', 0),
@@ -1424,7 +1450,15 @@
       if (!previous) { fail('事项不存在'); }
       if (action.type === 'task.toggle') {
         if (previous.deleted) { fail('请先恢复已删除事项'); }
-        previous.done = !previous.done;
+        if (previous.done) {
+          previous.done = false;
+          previous.completionStatus = 'pending';
+          previous.completedAt = '';
+        } else {
+          previous.done = true;
+          previous.completionStatus = previous.date > today ? 'completed_early' : 'completed';
+          previous.completedAt = at;
+        }
       } else { previous.deleted = action.type === 'task.delete'; }
       previous.ackAt = ''; previous.snoozeUntil = '';
     } else if (action.type === 'task.ack' || action.type === 'task.snooze') {
@@ -1738,8 +1772,8 @@
     }
     function task(key, title, offset, clock, note, done, type) {
       return { id: key, type: type || 'task', title: title, date: addDays(today, offset), time: clock,
-        note: note, done: !!done, deleted: false, createdAt: at, remindDays: type === 'event' ? 7 : 0,
-        ackAt: '', snoozeUntil: '' };
+        note: note, done: !!done, completionStatus: done ? 'completed' : 'pending', completedAt: '', deleted: false,
+        createdAt: at, remindDays: type === 'event' ? 7 : 0, ackAt: '', snoozeUntil: '' };
     }
     return {
       version: 1,

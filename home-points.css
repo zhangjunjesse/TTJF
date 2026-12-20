@@ -95,7 +95,7 @@ body:has(.points-home) #toast.points-receipt {
 }
 .points-home {
   position: relative; display: grid; flex: none; align-self: flex-start; align-content: start;
-  grid-template-columns: minmax(0, 1fr); grid-template-areas: "wallet" "trend" "recent";
+  grid-template-columns: minmax(0, 1fr); grid-template-areas: "wallet" "dynamics" "trend" "recent";
   gap: var(--home-section-gap); width: 100%; max-width: 640px; min-width: 0; margin: 0 auto; padding: 16px var(--home-gutter) 32px;
   color: var(--ledger-ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -148,9 +148,9 @@ body:has(.points-home) #toast.points-receipt {
 .points-pending-copy small { font-size: 13px; color: #5c636e; overflow-wrap: anywhere; }
 .points-pending-cta { display: inline-flex; align-items: center; gap: 2px; flex: none; color: #2a5182; font-size: 13px; font-weight: 650; white-space: nowrap; }
 .points-pending-cta .icon { width: 14px; height: 14px; margin: 0; }
-.child-home { grid-template-areas: "wallet" "requests" "recent"; }
+.child-home { grid-template-areas: "wallet" "requests" "dynamics" "recent"; }
 @media (min-width: 960px) and (min-aspect-ratio: 11/10) {
-  .child-home { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: max-content 1fr; grid-template-areas: "wallet requests" "recent requests"; }
+  .child-home { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: max-content max-content 1fr; grid-template-areas: "wallet requests" "dynamics requests" "recent requests"; }
 }
 .child-wallet-card { gap: 12px; padding: 16px 18px; border: 1px solid #e6e3dc; border-radius: 20px; background: #ffffff; }
 .child-balance-strip {
@@ -231,6 +231,17 @@ body:has(.points-home) #toast.points-receipt {
 
 .points-section-heading { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; }
 .points-section-heading h2 { margin: 0; color: var(--ledger-ink); font-size: 19px; font-weight: 640; line-height: 26px; letter-spacing: -.025em; }
+.points-reminder-dynamics { grid-area: dynamics; }
+.points-reminder-dynamics .points-section-heading { min-height: 38px; }
+.reminder-dynamic-caption { color: #5c636e; font-size: 12px; }
+.reminder-dynamic-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.reminder-dynamic-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 58px; border-top: 1px solid #e6e3dc; }
+.reminder-dynamic-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; color: #2e578b; background: #edf2f8; }
+.reminder-dynamic-icon .icon { width: 16px; height: 16px; margin: 0; }
+.reminder-dynamic-copy { display: grid; min-width: 0; gap: 2px; }
+.reminder-dynamic-copy strong { overflow: hidden; color: var(--ledger-ink); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-dynamic-copy span { overflow: hidden; color: #5c636e; font-size: 12px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-dynamic-status { color: #2a5182; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .points-section-link.text-button,
 .trend-more,
 .trend-all {
@@ -409,7 +420,7 @@ body:has(.points-home) #toast.points-receipt {
 .points-trend button:not(.trend-more, .trend-all):focus-visible, .points-week-filter select:focus-visible { outline: 2px solid #2e578b; outline-offset: 2px; }
 .points-home .points-small-amount, .points-week-detail .points-small-amount { font-size: 15px; line-height: 1.4; }
 @media (min-width: 960px) and (min-aspect-ratio: 11/10) {
-  .points-home { max-width: 1020px; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: max-content 1fr; grid-template-areas: "wallet trend" "recent trend"; align-items: start; gap: 28px clamp(28px,4.5vw,52px); padding-block: 24px 40px; }
+  .points-home { max-width: 1020px; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: max-content max-content 1fr; grid-template-areas: "wallet trend" "dynamics trend" "recent trend"; align-items: start; gap: 28px clamp(28px,4.5vw,52px); padding-block: 24px 40px; }
   .points-today-score { font-size: 60px; }
   .points-today-score.points-amount-long { font-size: 26px; }
 }
@@ -578,6 +589,7 @@ body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { ba
 .calendar-day-pill.is-task { border-left: 2px solid #2e578b; background: #e7eff9; color: #214573; }
 .calendar-day-pill.is-event { border-left: 2px solid #b5772a; background: #faefd9; color: #7c4f19; }
 .calendar-day-pill.is-done { border-left: 2px solid #c2beb5; background: #efede7; color: #7a7f88; text-decoration: line-through; }
+.calendar-day-pill.is-early { border-left: 2px solid #2e578b; background: #e5effb; color: #214573; }
 .calendar-day-more { display: block; padding-left: 3px; color: #5c636e; font-size: 10px; font-weight: 600; line-height: 13px; text-align: left; }
 .calendar-agenda-heading { margin: 18px 0 4px; }
 @media (max-width: 335px) {
@@ -598,6 +610,7 @@ body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { ba
 .reminders-screen .task-row { margin: 0; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent; box-shadow: none; }
 .reminders-screen .task-complete { color: var(--action-primary); border-color: #c9d7e8; background: #edf2f8; box-shadow: none; }
 .reminders-screen .task-row.is-done .task-complete { color: #fff; background: var(--action-primary); }
+.reminders-screen .task-row.is-early .task-copy small { color: #2a5182; font-weight: 700; }
 .reminders-screen :is(.task-time, .task-copy small, .task-note, .events-label) { color: var(--muted); }
 .view-reminders .reminder-banner { border: 0; color: var(--ink); background: var(--tint); box-shadow: none; }
 .view-reminders .reminder-banner-copy :is(strong, small, .icon) { color: var(--action-secondary-ink); }
