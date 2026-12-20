@@ -2156,10 +2156,11 @@
       approve + button('redemption-cancel', '取消申请', ledger ? 'btn outline' : 'btn danger', req.id) + '</div></div>';
   }
   function taskRow(t) {
-    var status = t.done ? '已完成' : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
+    var status = t.done ? (t.completionStatus === 'completed_early' ? '提前完成' : '已完成') : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
     if (t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
     var openAction = isChildRole() ? 'task-detail' : 'task-edit', openTitle = (isChildRole() ? '查看提醒：' : '编辑提醒：') + t.title;
-    return '<div class="task-row ' + (t.done ? 'is-done' : '') + (t.date < today() && !t.done ? ' is-overdue' : '') + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle) + '</div>';
+    var rowClass = (t.done ? 'is-done ' : '') + (t.completionStatus === 'completed_early' ? 'is-early ' : '') + (t.date < today() && !t.done ? 'is-overdue' : '');
+    return '<div class="task-row ' + rowClass + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle) + '</div>';
   }
   function selectedReminderDate() { return ui.reminderDate || today(); }
   function selectReminderDate(date) {
@@ -2185,7 +2186,8 @@
         title: task.title,
         type: task.type === 'event' ? 'event' : 'task',
         time: task.time || '',
-        done: !!task.done
+        done: !!task.done,
+        completionStatus: task.completionStatus || (task.done ? 'completed' : 'pending')
       });
     });
     function rank(item) {
@@ -2211,7 +2213,9 @@
     var offset = firstDay.getUTCDay(), days = [], byDate = calendarMonthIndex(state.tasks, month);
     for (var i = 1; i <= last.getUTCDate(); i++) {
       var key = month + '-' + pad(i), items = byDate[key] || [];
-      var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) { return item.title; }).join('、') : '';
+      var summary = items.length ? '，共 ' + items.length + ' 项安排：' + items.slice(0, 3).map(function (item) {
+        return item.title + (item.completionStatus === 'completed_early' ? '（提前完成）' : '');
+      }).join('、') : '';
       var info = key === date ? selected : dayInfo(key);
       var label = key + (key === current ? ' 今天' : '') + (info.detail ? '，' + info.detail : '') + summary;
       var attrs = 'aria-pressed="' + (key === date) + '" ' + (key === current ? 'aria-current="date" ' : '');
@@ -2221,7 +2225,7 @@
       if (items.length) {
         var shown = items.length > 3 ? items.slice(0, 2) : items;
         pills = '<span class="calendar-day-events" aria-hidden="true">' + shown.map(function (item) {
-          var tone = item.done ? 'is-done' : item.type === 'event' ? 'is-event' : 'is-task';
+          var tone = item.completionStatus === 'completed_early' ? 'is-early' : item.done ? 'is-done' : item.type === 'event' ? 'is-event' : 'is-task';
           return '<span class="calendar-day-pill ' + tone + '">' + esc(item.title) + '</span>';
         }).join('') + (items.length > 3 ? '<span class="calendar-day-more">+' + (items.length - 2) + '</span>' : '') + '</span>';
       }
@@ -3307,8 +3311,9 @@
       title = td && td.type === 'event' ? '重要事件' : '提醒详情';
       if (!td || td.deleted) body = empty('这条提醒已不存在');
       else {
-        var tdStatus = td.done ? '已完成' : td.snoozeUntil && new Date(td.snoozeUntil).getTime() > appClock().getTime() ? '稍后提醒' : td.ackAt ? '已知道' : '待完成';
-        var tdRows = [['事项', td.title], ['状态', tdStatus], ['日期', niceDate(td.date)], ['时间', td.time || '当天']];
+        var tdStatus = td.done ? (td.completionStatus === 'completed_early' ? '提前完成' : '已完成') : td.snoozeUntil && new Date(td.snoozeUntil).getTime() > appClock().getTime() ? '稍后提醒' : td.ackAt ? '已知道' : '待完成';
+        var tdRows = [['事项', td.title], ['状态', tdStatus], ['原定日期', niceDate(td.date)], ['时间', td.time || '当天']];
+        if (td.done && td.completedAt) tdRows.push(['完成时间', niceTime(td.completedAt)]);
         if (td.type === 'event' && td.remindDays > 0) tdRows.push(['提前提醒', td.remindDays + ' 天']);
         body = facts(tdRows) + (td.note ? '<section class="points-record-detail-note"><h4>备注</h4><p>' + esc(td.note) + '</p></section>' : '');
         footer = button('task-toggle', td.done ? '撤销完成' : '标记完成', 'btn ' + (td.done ? 'outline' : 'primary') + ' full', td.id);

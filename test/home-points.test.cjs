@@ -17,6 +17,27 @@ function redemption(id, at, points = 2) {
   return { id, at, points, rewardId: 'reward-test', name: '彩虹铅笔', category: 'daily', note: '' };
 }
 
+test('reminder dynamics show only current early completions in completion-time order', () => {
+  const state = empty();
+  state.tasks = [
+    { id: 'early-old', title: '提前读书', date: '2026-11-25', done: true, deleted: false, completionStatus: 'completed_early', completedAt: '2026-11-20T16:00:00.000Z' },
+    { id: 'early-new', title: '提前整理', date: '2026-11-26', done: true, deleted: false, completionStatus: 'completed_early', completedAt: '2026-11-20T17:00:00.000Z' },
+    { id: 'ordinary', title: '今天完成', date: '2026-11-20', done: true, deleted: false, completionStatus: 'completed', completedAt: '2026-11-20T18:00:00.000Z' },
+    { id: 'deleted', title: '已删除提前完成', date: '2026-11-27', done: true, deleted: true, completionStatus: 'completed_early', completedAt: '2026-11-20T19:00:00.000Z' }
+  ];
+  const html = Home.reminderDynamics({ state, zone });
+  assert.match(html, /提醒动态/);
+  assert.match(html, /提前整理/);
+  assert.match(html, /提前读书/);
+  assert.doesNotMatch(html, /今天完成|已删除提前完成/);
+  assert.ok(html.indexOf('提前整理') < html.indexOf('提前读书'));
+  state.tasks[0].completionStatus = 'pending';
+  state.tasks[0].done = false;
+  const refreshed = Home.reminderDynamics({ state, zone });
+  assert.match(refreshed, /提前整理/);
+  assert.doesNotMatch(refreshed, /提前读书/);
+});
+
 test('seven-day summary counts Shanghai civil days across midnight and the start boundary', () => {
   const state = empty();
   state.points = [

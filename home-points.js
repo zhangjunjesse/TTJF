@@ -22,6 +22,23 @@
   }
   function kindLabel(kind) { return { points: '加分', redemption: '礼品兑换', purchase: '道具购买' }[kind]; }
 
+  function reminderDynamics(options) {
+    var state = options && options.state, zone = options && options.zone;
+    var rows = (state && state.tasks || []).filter(function (task) {
+      return !task.deleted && task.done && task.completionStatus === 'completed_early' && task.completedAt;
+    }).sort(function (a, b) {
+      return new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime() || a.id.localeCompare(b.id);
+    });
+    if (!rows.length) return '';
+    var items = rows.map(function (task) {
+      var completed = M.calendarParts(task.completedAt, zone);
+      return '<li class="reminder-dynamic-row"><span class="reminder-dynamic-icon" aria-hidden="true">' + draw(options, 'calendar') + '</span>' +
+        '<span class="reminder-dynamic-copy"><strong>' + esc(task.title) + '</strong><span>原定 ' + esc(dateLabel(task.date)) + ' · 完成于 ' + esc(dateLabel(completed.date) + ' ' + completed.time) + '</span></span>' +
+        '<span class="reminder-dynamic-status">提前完成</span></li>';
+    }).join('');
+    return '<section class="points-reminder-dynamics points-paper" aria-labelledby="points-reminder-dynamics-heading"><div class="points-section-heading"><h2 id="points-reminder-dynamics-heading">提醒动态</h2><span class="reminder-dynamic-caption">未来事项</span></div><ul class="reminder-dynamic-list">' + items + '</ul></section>';
+  }
+
   function ledgerRecords(state) {
     var rows = [], actionIndexes = Object.create(null);
     state.appliedActions.forEach(function (id, index) { actionIndexes[id] = index; });
@@ -659,7 +676,7 @@
   function render(options) {
     var summary = summaryFor(options);
     return '<section class="points-home" data-home-mode="points" aria-label="积分首页"><h1 class="points-home-title">成长积分册</h1>' +
-      wallet(options, summary) + categoryTrend(Object.assign({}, options, { summary: summary })) + recent(options, summary) + '</section>';
+      wallet(options, summary) + reminderDynamics(options) + categoryTrend(Object.assign({}, options, { summary: summary })) + recent(options, summary) + '</section>';
   }
   function renderChild(options) {
     var summary = summaryFor(options), total = summary.totals, childTab = options.childTab || 'home';
@@ -676,7 +693,7 @@
       button(options, 'child-tab', draw(options, 'gift') + '<span>心愿小铺</span>', 'island-cta-shop', 'shop', '进入心愿小铺') + '</div>';
     return '<section class="points-home child-home island-home-page" data-home-mode="points" aria-label="我的星光小岛"><h1 class="points-home-title">我的星光小岛</h1>' +
       '<div class="island-primary-col">' + hero + actions + (options.gameCard || '') + '</div>' +
-      '<div class="island-feed-col">' + childRequestsSection(options, summary) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</div></section>';
+      '<div class="island-feed-col">' + childRequestsSection(options, summary) + reminderDynamics(options) + recent(Object.assign({}, options, { childHeading: '最近收获' }), summary) + '</div></section>';
   }
   function categorySection(report, options, summary) {
     var rows = report.rows, periodLabel = summary && summary.periodLabel || '近 7 天', previousLabel = summary && summary.previousLabel || '上个 7 天';
@@ -834,5 +851,5 @@
       '<p class="points-summary-footnote">仅统计加分记录</p>' + button(options, 'records', draw(options, 'list') + '<span>查看全部积分记录</span>', 'btn outline full points-summary-records') + '</div>';
   }
 
-  return { analyze: analyze, render: render, renderChild: renderChild, categoryTrend: categoryTrend, otherCategoriesBody: otherCategoriesBody, summaryBody: summaryBody, templateCategoryLabels: templateCategoryLabels, resolvePeriod: resolvePeriod };
+  return { analyze: analyze, render: render, renderChild: renderChild, reminderDynamics: reminderDynamics, categoryTrend: categoryTrend, otherCategoriesBody: otherCategoriesBody, summaryBody: summaryBody, templateCategoryLabels: templateCategoryLabels, resolvePeriod: resolvePeriod };
 }));
