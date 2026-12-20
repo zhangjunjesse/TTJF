@@ -105,10 +105,12 @@
   }
 
   function settingsForm(settings) {
+    const sessionMinutes = Number.isSafeInteger(settings.sessionMinutes) ? settings.sessionMinutes : 15;
     return '<form id="grove-settings-form" autocomplete="off"><fieldset class="grove-block"><legend>游玩时间</legend>' +
-      toggle('enabled', '允许孩子进入游戏', settings.enabled) + '<div class="grove-fields-two">' +
+      toggle('enabled', '允许孩子进入游戏', settings.enabled) + '<div class="grove-fields-three">' +
       numberField('freeMinutes', '每日免费时长', settings.freeMinutes, 0, 1440, '分钟') + numberField('maxMinutes', '每日总上限', settings.maxMinutes, 1, 1440, '分钟') +
-      '</div><p class="grove-note">每天先用免费时间，再用时间银行。两项合计受每日总上限限制。</p></fieldset>' +
+      numberField('sessionMinutes', '单次游戏上限', sessionMinutes, 1, 1440, '分钟') +
+      '</div><p class="grove-note">每天先用免费时间，再用时间银行。每天总上限和每次上限都会生效。</p></fieldset>' +
       '<fieldset class="grove-block"><legend>允许游玩的时段</legend>' + periodFields('weekday', '工作日', settings.weekday) +
       periodFields('weekend', '周末', settings.weekend) + '<p class="grove-note">按北京时间计算。</p></fieldset>' +
       '<fieldset class="grove-block"><legend>积分兑换</legend>' + toggle('approval', '每笔兑换由家长审批', settings.approval) +
@@ -119,7 +121,7 @@
   function readSettings(form) {
     const field = name => form.elements.namedItem(name);
     const settings = { enabled: field('enabled').checked, freeMinutes: field('freeMinutes').valueAsNumber,
-      maxMinutes: field('maxMinutes').valueAsNumber, approval: field('approval').checked };
+      maxMinutes: field('maxMinutes').valueAsNumber, sessionMinutes: field('sessionMinutes').valueAsNumber, approval: field('approval').checked };
     for (const key of ['weekday', 'weekend']) {
       settings[key] = field(key + 'Mode').value === 'all' ? null : { start: field(key + 'Start').value, end: field(key + 'End').value };
     }

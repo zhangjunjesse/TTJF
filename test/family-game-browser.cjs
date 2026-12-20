@@ -55,6 +55,8 @@ Q.execute(async () => {
     await click(page, action('grove-manage'));
     await see(page, '#grove-settings-form');
     assert.equal(await page.$eval(field('freeMinutes'), node => node.value), '15');
+    assert.equal(await page.$eval(field('sessionMinutes'), node => node.value), '15');
+    await B.fill(page, field('sessionMinutes'), 7);
     await page.select(field('weekdayMode'), 'window');
     await B.fill(page, field('weekdayStart'), '18:00');
     await B.fill(page, field('weekdayEnd'), '19:00');
@@ -70,6 +72,7 @@ Q.execute(async () => {
     await shot(page, 'parent-gift');
     const value = await status();
     assert.equal(value.settings.coins.amount, 23);
+    assert.equal(value.settings.sessionMinutes, 7);
     assert.equal(value.bankMs, 180000);
     assert.equal(value.availablePoints, 30);
     await click(page, act('close'));

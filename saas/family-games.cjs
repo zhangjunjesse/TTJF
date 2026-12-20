@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const M = require('../model.js');
 const S = require('./security.cjs');
-const { defaults, validateSettings, allowance, settle, MINUTE, exact, integer, check } = require('./game-time.cjs');
+const { defaults, normalizeSettings, validateSettings, allowance, sessionRemaining, settle, MINUTE, exact, integer, check } = require('./game-time.cjs');
 
 // Public checkouts work without the private game. A partial or mismatched
 // release must fail before opening the database or charging a family.
@@ -72,7 +72,7 @@ function authorize(command, role) {
 async function controls(client, id, now) {
   const data = (await client.query('SELECT * FROM saas_game_controls WHERE family_id=$1', [id])).rows[0];
   const row = data ? {
-    settings: JSON.parse(data.settings), settingsRevision: data.settings_revision,
+    settings: normalizeSettings(JSON.parse(data.settings)), settingsRevision: data.settings_revision,
     wallet: JSON.parse(data.wallet), active: data.active && JSON.parse(data.active)
   } : {
     settings: defaults(), settingsRevision: 1,
@@ -92,6 +92,7 @@ function status(row, family, gameId, now) {
   const { remainingMs, openMs, blockedReason } = allowance(row, now);
   return { gameId, title: games.get(gameId).title, settings, settingsRevision,
     remainingMs: blockedReason ? remainingMs : openMs, blockedReason, bankMs: wallet.bankMs, availablePoints: M.totals(family.state).available,
+    sessionRemainingMs: sessionRemaining(row),
     pending: wallet.pending.filter(r => r.gameId === gameId), counts: wallet.counts,
     queuedCoins: wallet.queuedCoins[gameId] || 0, ledgerRevision: family.revision };
 }
@@ -136,14 +137,18 @@ async function manage(client, family, row, command, now) {
     conflict('GAME_SETTINGS_CHANGED', '规则已更新，请刷新后重新确认');
   }
   if (op === 'configure') {
-    validateSettings(command.settings);
-    if (S.canonical(settings) !== S.canonical(command.settings)) {
-      row.settings = command.settings;
+    check(command.settings && typeof command.settings === 'object' && !Array.isArray(command.settings));
+    const nextSettings = Object.hasOwn(command.settings, 'sessionMinutes')
+      ? command.settings
+      : { ...command.settings, sessionMinutes: defaults().sessionMinutes };
+    validateSettings(nextSettings);
+    if (S.canonical(settings) !== S.canonical(nextSettings)) {
+      row.settings = nextSettings;
       row.settingsRevision++;
       wallet.pending = [];
       // Price changes must not reset daily spending limits. Reducing the
       // playing window can, however, cut the existing authorization short.
-      if (row.active) row.active.until = Math.min(row.active.until, now + allowance(row, now).openMs);
+      if (row.active) row.active.until = Math.min(row.active.until, now + allowance(row, now).openMs, now + sessionRemaining(row));
     }
     return;
   }
@@ -188,6 +193,7 @@ async function play(client, familyId, session, row, command, now) {
   let state;
   if (op === 'start') {
     if (!openMs) conflict('GAME_CLOSED', blockedReason);
+    if (mine && !sessionRemaining(row)) conflict('SESSION_LIMIT', '本次游戏时间已用完，请先退出后再进入');
     if (active && !mine && now < active.until + (active.started ? FINAL_SAVE_MS : 0)) {
       conflict('GAME_BUSY', '家园正在另一处打开或保存，请先退出或稍后再试');
     }
@@ -203,16 +209,19 @@ async function play(client, familyId, session, row, command, now) {
         delete row.wallet.queuedCoins[gameId];
       }
       if (!save || coins) await writeSave(client, familyId, gameId, state, ++saveRevision);
-      active = row.active = { session, gameId, playId, started: false, until: now + LOAD_MS, saveRevision };
+      active = row.active = { session, gameId, playId, started: false,
+        sessionUsedMs: mine && Number.isSafeInteger(active?.sessionUsedMs) ? active.sessionUsedMs : 0,
+        until: now + LOAD_MS, saveRevision };
     }
   } else {
     if (!mine || now > active.until + FINAL_SAVE_MS) conflict('PLAY_EXPIRED', '本次游戏已结束，请重新进入');
     if (op === 'pulse') {
-      if (now >= active.until && openMs) conflict('PLAY_EXPIRED', '游戏已暂停，请重新进入');
       if (openMs) {
+        if (!sessionRemaining(row)) conflict('SESSION_LIMIT', '本次游戏时间已用完，请先退出后再进入');
+        if (now >= active.until) conflict('PLAY_EXPIRED', '游戏已暂停，请重新进入');
         active.started = true;
         active.last = now;
-        active.until = now + Math.min(PULSE_MS, openMs);
+        active.until = now + Math.min(PULSE_MS, openMs, sessionRemaining(row));
       }
     }
     if (op === 'save' || (op === 'leave' && command.state !== null && active.started)) {
@@ -240,7 +249,9 @@ async function play(client, familyId, session, row, command, now) {
     if (op === 'stop' || op === 'leave') row.active = null;
   }
   const leaseMs = Math.max(0, active.until - now);
-  return { state, remainingMs: openMs, leaseMs, saveRevision: active.saveRevision, blockedReason };
+  const playRemainingMs = Math.min(openMs, sessionRemaining(row));
+  return { state, remainingMs: playRemainingMs, sessionRemainingMs: sessionRemaining(row), leaseMs, saveRevision: active.saveRevision,
+    blockedReason: blockedReason || (!playRemainingMs && active.started ? '本次游戏时间已用完' : '') };
 }
 function createFamilyGames({ store, auth, now }) {
   function run(ctx, command) {

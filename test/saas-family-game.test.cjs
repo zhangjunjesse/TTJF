@@ -230,6 +230,47 @@ test('bank persists across days and server restarts, time cap and weekday window
   }
 });
 
+test('daily total and per-session limits are enforced independently', async t => {
+  const { f, parent, child, send } = await setup(t);
+  await send(parent, configure({ ...defaults(), freeMinutes: 0, maxMinutes: 2, sessionMinutes: 1 }));
+  await send(parent, gift('time', 5));
+  const first = session();
+  const opened = await send(child, first('start'));
+  assert.equal(opened.remainingMs, 60000);
+  assert.equal(opened.sessionRemainingMs, 60000);
+  await send(child, first('pulse'));
+  for (let i = 0; i < 5; i++) {
+    f.clock.value += 10000;
+    const reply = await send(child, first('pulse'));
+    assert.equal(reply.sessionRemainingMs, (50 - i * 10) * 1000);
+  }
+  f.clock.value += 10000;
+  assert.equal((await send(child, first('pulse'), 409)).code, 'SESSION_LIMIT');
+  await send(child, first('stop'));
+  const second = session();
+  const next = await send(child, second('start'));
+  assert.equal(next.remainingMs, 60000);
+  assert.equal(next.sessionRemainingMs, 60000);
+  await send(child, second('pulse'));
+  for (let i = 0; i < 5; i++) {
+    f.clock.value += 10000;
+    await send(child, second('pulse'));
+  }
+  f.clock.value += 10000;
+  const dailyExhausted = await send(child, second('pulse'));
+  assert.equal(dailyExhausted.remainingMs, 0);
+  await send(child, second('stop'));
+  assert.equal((await send(child, session()('start'), 409)).code, 'GAME_CLOSED');
+});
+
+test('a legacy settings payload receives the default per-session limit', async t => {
+  const { parent, send } = await setup(t);
+  const legacy = { ...defaults(), freeMinutes: 5, maxMinutes: 5 };
+  delete legacy.sessionMinutes;
+  const result = await send(parent, configure(legacy));
+  assert.equal(result.settings.sessionMinutes, 15);
+});
+
 test('the family frame requires a child session and iframe navigation', async t => {
   const { f, parent, child } = await setup(t);
   const entry = '/games/taoxi-grove/index.html';

@@ -5,7 +5,7 @@ const DAY = 1440 * MINUTE;
 
 function defaults() {
   return {
-    enabled: true, freeMinutes: 15, maxMinutes: 30, approval: false, weekday: null, weekend: null,
+    enabled: true, freeMinutes: 15, maxMinutes: 30, sessionMinutes: 15, approval: false, weekday: null, weekend: null,
     time: { enabled: true, points: 5, amount: 5, limit: 3 },
     coins: { enabled: true, points: 2, amount: 10, limit: 5 }
   };
@@ -24,6 +24,7 @@ function validateSettings(value) {
   exact(value, Object.keys(defaults()));
   check(typeof value.enabled === 'boolean' && typeof value.approval === 'boolean');
   integer(value.maxMinutes, 1440);
+  integer(value.sessionMinutes, 1440);
   integer(value.freeMinutes, value.maxMinutes, 0);
   for (const key of ['weekday', 'weekend']) {
     const period = value[key];
@@ -42,6 +43,25 @@ function validateSettings(value) {
   }
 }
 
+// Old rows predate the per-session setting. Fill only missing settings from
+// the current defaults so existing families keep their rules and can be saved
+// by the normal configure flow.
+function normalizeSettings(value) {
+  const base = defaults();
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const maxMinutes = Number.isSafeInteger(source.maxMinutes) && source.maxMinutes >= 1 ? source.maxMinutes : base.maxMinutes;
+  const sessionMinutes = Number.isSafeInteger(source.sessionMinutes) && source.sessionMinutes >= 1
+    ? Math.min(source.sessionMinutes, 1440) : base.sessionMinutes;
+  return {
+    ...base,
+    ...source,
+    maxMinutes,
+    sessionMinutes,
+    time: { ...base.time, ...(source.time || {}) },
+    coins: { ...base.coins, ...(source.coins || {}) }
+  };
+}
+
 // Same Shanghai day as TTJF. The game's own dates advance independently.
 function calendar(now) {
   const local = new Date(now + 8 * 3600000);
@@ -49,6 +69,10 @@ function calendar(now) {
     elapsed: +local % DAY };
 }
 function periodMs(value) { return (+value.slice(0, 2) * 60 + +value.slice(3)) * MINUTE; }
+function sessionRemaining(row) {
+  const used = row.active && Number.isSafeInteger(row.active.sessionUsedMs) ? row.active.sessionUsedMs : 0;
+  return Math.max(0, row.settings.sessionMinutes * MINUTE - used);
+}
 function allowance(row, now) {
   const { settings, wallet } = row;
   const date = calendar(now);
@@ -71,12 +95,16 @@ function settle(row, now) {
   const { active, wallet, settings } = row;
   if (active && active.started) {
     const end = Math.min(now, active.until);
-    const delta = Math.max(0, end - active.last);
+    const used = Number.isSafeInteger(active.sessionUsedMs) ? active.sessionUsedMs : 0;
+    const elapsed = Math.max(0, end - active.last);
+    const delta = Math.min(elapsed, Math.max(0, settings.sessionMinutes * MINUTE - used));
     const free = Math.min(delta, Math.max(0, settings.freeMinutes * MINUTE - wallet.freeUsedMs));
     wallet.freeUsedMs += free;
     wallet.usedMs += delta;
     wallet.bankMs -= delta - free;
+    active.sessionUsedMs = (Number.isSafeInteger(active.sessionUsedMs) ? active.sessionUsedMs : 0) + delta;
     active.last += delta;
+    if (delta < elapsed) active.until = active.last;
     if (wallet.bankMs < 0) throw new Error('Game time underflow');
   }
   const day = calendar(now).day;
@@ -86,4 +114,4 @@ function settle(row, now) {
     wallet.counts = { time: 0, coins: 0 };
   }
 }
-module.exports = { defaults, validateSettings, allowance, settle, MINUTE, exact, integer, check };
+module.exports = { defaults, normalizeSettings, validateSettings, allowance, sessionRemaining, settle, MINUTE, exact, integer, check };

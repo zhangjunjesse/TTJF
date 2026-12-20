@@ -71,7 +71,8 @@ test('restoring a family game releases the active device and preserves progress,
     await game(child, { op: 'status' }, 401);
     const fresh = await childLogin();
     assert.equal((await game(fresh, { op: 'pulse', playId }, 409)).code, 'PLAY_EXPIRED');
-    assert.deepEqual(await game(fresh, purchase), before, 'replay preserves the wallet, pending request, points and settings');
+    const replay = await game(fresh, purchase);
+    assert.deepEqual({ ...replay, sessionRemainingMs: undefined }, { ...before, sessionRemainingMs: undefined }, 'replay preserves the wallet, pending request, points and settings');
     const begin = { op: 'start', playId: randomUUID() };
     const resumed = await game(fresh, begin);
     assert.equal(resumed.state.name, progress.name);

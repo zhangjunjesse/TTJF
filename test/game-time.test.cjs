@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { defaults, validateSettings, allowance, settle, MINUTE } = require('../saas/game-time.cjs');
+const { defaults, validateSettings, allowance, sessionRemaining, settle, MINUTE } = require('../saas/game-time.cjs');
 
 test('time windows use Shanghai weekdays, exclusive end and no device or game calendar', () => {
   const row = { settings: defaults(), wallet: { bankMs: 0 } };
@@ -19,11 +19,23 @@ test('time windows use Shanghai weekdays, exclusive end and no device or game ca
   assert.equal(view('2026-12-18T20:00:00').openMs, 0);
   assert.equal(view('2026-12-19T09:00:00').openMs, 15 * MINUTE);
   assert.equal(view('2026-12-19T18:00:00').openMs, 0);
-  for (const patch of [{maxMinutes:14},{freeMinutes:-1},{approval:'false'},{unknown:true},
+  assert.equal(row.settings.sessionMinutes, 15);
+  for (const patch of [{maxMinutes:14},{sessionMinutes:0},{sessionMinutes:1441},{freeMinutes:-1},{approval:'false'},{unknown:true},
     {weekday:{start:'09:00',end:'09:00'}},{weekend:{start:'08:00',end:'24:99'}},
     {coins:{...row.settings.coins, points:0}}, {time:{...row.settings.time, limit:1.5}}]) {
     assert.throws(() => validateSettings({ ...row.settings, ...patch }), {code:'VALIDATION_ERROR'});
   }
+});
+
+test('per-session allowance follows active play and never exceeds the configured session cap', () => {
+  const row = { settings: { ...defaults(), sessionMinutes: 1 }, wallet: { bankMs: 0, freeUsedMs: 0, usedMs: 0 }, active: { started: true, sessionUsedMs: 30 * 1000, last: 30 * 1000, until: 90 * 1000 } };
+  assert.equal(sessionRemaining(row), 30 * 1000);
+  settle(row, 45 * 1000);
+  assert.equal(row.active.sessionUsedMs, 45 * 1000);
+  assert.equal(sessionRemaining(row), 15 * 1000);
+  settle(row, 75 * 1000);
+  assert.equal(row.active.sessionUsedMs, 60 * 1000);
+  assert.equal(sessionRemaining(row), 0);
 });
 
 test('a lost pulse spends free time first, then only the leased bank time, once, even across midnight', () => {
