@@ -6,11 +6,11 @@ const Q = require('./saas-browser.cjs');
 const {createAssistantService} = require('../assistant-service.cjs');
 
 const multi = 'Two pending edits reach the editor and SQLite after a single apply';
-const restore = 'Restoring the saved time keeps the unsaved note through PIN verification';
+const restore = 'Restoring the saved time keeps the unsaved note through parent save';
 const saved = 'Saved note edit leaves an unapplied pending meeting move behind';
 const applied = 'Applied move is removed from the editor when only the saved meeting note is changed';
 const swimming = 'Swimming draft keeps its target and date with a dirty meeting editor open';
-const manualTime = 'Pending note keeps the hand-edited time in the card, editor, PIN and SQLite';
+const manualTime = 'Pending note keeps the hand-edited time in the card, editor, save request and SQLite';
 const explicitTime = 'Explicitly requesting the prior time replaces a manual time override';
 const skippedTime = 'A changed time from an unapplied intermediate card reaches the editor';
 const date = '2027-02-12', nextDay = '2027-02-13';
@@ -42,29 +42,33 @@ Q.execute(async () => {
     Q.active(page);
     const headers = await Q.signInFixture(page, 'calendar-' + randomUUID() + '@example.test');
     const familyId = await Q.fixtureFamily(headers, '日程编辑测试家庭', '小禾');
-    const setup = await env.request('/api/action', {method:'POST', headers:{...headers, 'X-Family-ID':familyId},
-      body:{revision:1, action:{id:'setup', type:'parent.setup', method:'pin', pin:Q.PIN, confirmPin:Q.PIN}}});
-    assert.equal(setup.status, 200);
     await page.goto(env.origin, {waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => ['business','families'].includes(window.FamilySaas?.status().view));
     if ((await Q.status(page)).view === 'families') await Q.click(page, Q.sa('select-family', familyId));
     await Q.ready(page, familyId);
+    assert.equal((await Q.status(page)).deviceRole, 'parent');
     await Q.B.navigate(page, 'reminders');
 
     async function storedTasks() {
       const {rows} = await env.database.query('SELECT state FROM saas_families WHERE id=$1', [familyId]);
       return rows[0].state.tasks;
     }
-    async function verify() {
-      await Q.B.verify(page, Q.PIN);
+    async function save() {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/action'),
+        Q.click(page, Q.save)
+      ]);
+      assert.equal(response.status(), 200);
+      const {action} = JSON.parse(response.request().postData());
+      assert.equal(action.type, 'task.save');
       await Q.B.noSheet(page);
       await Q.settled(page);
+      return action.task;
     }
     for (const title of ['家长会', '游泳课']) {
       await Q.click(page, Q.action('task-new'));
       await Q.B.fillForm(page, {title, ...original});
-      await Q.click(page, Q.save);
-      await verify();
+      await save();
     }
     const before = await storedTasks();
     const meeting = before.find(row => row.title === '家长会');
@@ -110,19 +114,16 @@ Q.execute(async () => {
       const patch = card.action.payload.task;
       const preview = await page.$eval('.assistant-draft-pending', el => el.innerText);
       const editor = await applyCard();
-      await Q.click(page, Q.save);
-      await page.waitForSelector('#parent-form [name="answer"]');
-      const review = await page.$$eval('.authorization-summary dl > div', rows =>
-        Object.fromEntries(rows.map(el => [el.querySelector('dt').textContent, el.querySelector('dd').textContent])));
-      assert.deepEqual(await storedTasks(), before, 'Changes must wait for PIN approval');
-      await verify();
+      assert.deepEqual(await storedTasks(), before, 'Applying the draft must wait for an explicit save');
+      const submitted = await save();
+      assert.equal(submitted.id, target.id);
       const after = await storedTasks();
       assert.deepEqual(after.filter(row => row.id !== target.id), before.filter(row => row.id !== target.id),
         'Every other SQLite record must stay unchanged');
       const updated = after.find(row => row.id === target.id);
       assert.deepEqual({id:patch.id, card:fields({...target, ...patch}), editor,
-        pin:fields({title:review['提醒'], date:review['日期'], time:review['时间'], note:review['备注']}), sqlite:fields(updated)},
-      {id:target.id, card:expectedCard, editor:expectedForm, pin:expectedForm, sqlite:expectedForm});
+        submitted:fields(submitted), sqlite:fields(updated)},
+      {id:target.id, card:expectedCard, editor:expectedForm, submitted:expectedForm, sqlite:expectedForm});
       if (expectedPreview) assert.ok(preview.includes(expectedPreview), preview);
     }
     return {page, meeting, swim, openPanel, openTask, turn, applyCard, confirm};
