@@ -681,7 +681,6 @@
       if (status === 'completed_early' && !completedAt) { fail('提前完成必须有完成时间'); }
       bool(row.deleted, '删除状态');
       if (row.cancelled !== undefined) { bool(row.cancelled, '取消状态'); }
-      if (row.cancelled && row.deleted) { fail('事项不能同时取消和删除'); }
       storedTimestamp(row.createdAt);
       integer(row.remindDays, '提醒天数', 0);
       if (row.ackAt !== undefined && row.ackAt !== '') { storedTimestamp(row.ackAt); }
@@ -1347,6 +1346,8 @@
     if (next.pointCategories === undefined) { next.pointCategories = pointCategories(next); }
     else { next.pointCategories = next.pointCategories.map(categoryRecord); }
     next.tasks.forEach(function (task) {
+      // Legacy task.delete kept unknown fields. Preserve the later soft delete until restore.
+      if (task.deleted && task.cancelled) { delete task.cancelled; }
       if (task.ackAt === undefined) { task.ackAt = ''; }
       if (task.snoozeUntil === undefined) { task.snoozeUntil = ''; }
       if (task.completionStatus === undefined) { task.completionStatus = task.done ? 'completed' : 'pending'; }

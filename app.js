@@ -1863,7 +1863,7 @@
     else if (a.type === 'redemption.request') { kind = 'request'; patch = {rewardId:p.rewardId, quantity:p.quantity || 1}; }
     else if (a.type === 'redemption.approve') { kind = 'approve'; patch = {requestId:p.requestId, note:p.note || ''}; }
     else if (['task.toggle','task.ack','task.snooze'].indexOf(a.type) >= 0) { kind = 'taskAction'; patch = {type:a.type, taskId:p.taskId, minutes:p.minutes, title:result.title || '处理提醒'}; }
-    else if (['pointItem.delete','redemption.cancel','reward.redeem','settings.update','task.delete','task.restore'].indexOf(a.type) >= 0) {
+    else if (['pointItem.delete','redemption.cancel','reward.redeem','settings.update','task.cancel','task.restore'].indexOf(a.type) >= 0) {
       kind = 'assistantReview'; patch = {command:Object.assign({}, p, {type:a.type}), title:result.title || '核对操作'};
     } else return null;
     if (!patch || (patch.id && !previous)) return null;

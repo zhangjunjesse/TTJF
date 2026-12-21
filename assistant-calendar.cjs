@@ -181,8 +181,8 @@ function changeError(args,expected) {
 }
 function prepareChange(task,args,state,now,options,normalize,priorFields) {
   if (args.operation==='cancel') {
-    if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是删除已保存的日程？请核对后再操作。');
-    return normalize({type:'task.delete',payload:{taskId:task.id}},state,now);
+    if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是取消已保存的日程？请核对后再操作。');
+    return normalize({type:'task.cancel',payload:{taskId:task.id}},state,now);
   }
   if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
   const patch={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};

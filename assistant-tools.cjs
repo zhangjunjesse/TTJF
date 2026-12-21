@@ -312,7 +312,7 @@ function actionPayloadValid(type,payload) {
   if (type==='redemption.approve') {
     return valid({type:'object',properties:{requestId:idSchema,expectedPoints},required:['requestId','expectedPoints']},payload);
   }
-  if (['task.toggle','task.delete','task.ack','task.snooze'].includes(type)) return valid({type:'object',properties:{taskId:idSchema,...(type==='task.snooze'?{minutes:{type:'integer',minimum:10,maximum:10}}:{})},required:['taskId',...(type==='task.snooze'?['minutes']:[])]},payload);
+  if (['task.toggle','task.cancel','task.ack','task.snooze'].includes(type)) return valid({type:'object',properties:{taskId:idSchema,...(type==='task.snooze'?{minutes:{type:'integer',minimum:10,maximum:10}}:{})},required:['taskId',...(type==='task.snooze'?['minutes']:[])]},payload);
   return false;
 }
 function normalizeAction(action,state,now,options) {
@@ -354,7 +354,7 @@ function normalizeAction(action,state,now,options) {
     if (type==='task.save' && p.task.id) p.task=copy(entity(preview.tasks,p.task.id),Object.keys(p.task));
   }
   catch (error) { return clarify(error.message); }
-  const titles = {'points.add':'确认本次加分','points.categorizeBatch':'确认批量整理分类','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'核对日程草稿','task.delete':'核对取消日程','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
+  const titles = {'points.add':'确认本次加分','points.categorizeBatch':'确认批量整理分类','pointItem.save':'确认常用行为规则','pointItem.delete':'确认删除常用行为','reward.save':'确认礼品设置','redemption.request':'确认兑换申请','redemption.approve':'确认批准兑换','redemption.cancel':'确认取消申请','reward.redeem':'确认直接兑换','task.save':'核对日程草稿','task.cancel':'核对取消日程','task.toggle':'确认提醒状态','task.ack':'确认知道了','task.snooze':'确认十分钟后提醒','settings.update':'确认设置'};
   let summary = '候选尚未保存，请检查后确认。';
   if (type==='points.add') { const item=p.itemId && entity(state.pointItems,p.itemId); summary=(p.name || item.name)+' · +'+(p.points || item.points)+' 分'+(p.reason?' · '+p.reason:''); }
   else if (type==='points.categorizeBatch') {
