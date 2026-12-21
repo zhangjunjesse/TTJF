@@ -253,7 +253,8 @@ async function management() {
     const task = state.tasks.find(row => row.title === '带好水杯'); assert.ok(task);
     await click(page, a('task-edit', task.id));
     const after = await confirmEdit(a('task-delete', task.id), 'task.cancel', '取消提醒', /带好水杯/);
-    assert.deepEqual((({cancelled, deleted}) => [cancelled, deleted])(after.tasks.find(row => row.id === task.id)), [true, false]);
+    const cancelledTask = after.tasks.find(row => row.id === task.id);
+    assert.deepEqual([cancelledTask.cancelled, cancelledTask.deleted], [true, false]);
   });
 }
 async function scope() {

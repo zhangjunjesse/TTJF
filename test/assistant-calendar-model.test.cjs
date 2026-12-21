@@ -31,6 +31,13 @@ test('calendar reads require an explicit valid date and at most 31 inclusive day
   assert.deepEqual(prep.calendarDates,['2026-12-02','2026-12-03']);
 });
 
+test('cancelled reminders do not appear in calendar reads, choices or status drafts', () => {
+  const state=M.apply(family(),{id:'cancel',type:'task.cancel',taskId:'task-first'},now,T.ZONE);
+  assert.deepEqual(Calendar.calendarRead(state.tasks,{date}).data.rows.map(t=>t.id),['task-second']);
+  assert.deepEqual(Calendar.matchingTasks(state.tasks,{title:'郊游'}).map(t=>t.id),['task-second']);
+  assert.equal(T.executeTool('draft_reminder_status',{operation:'done',taskId:'task-first'},state,now).kind,'clarify');
+});
+
 test('only a structured model choice can resolve an ambiguous calendar change',()=>{
   const state=family(),before=structuredClone(state);
   const args={operation:'move',sourceDate:date,title:'郊游',date:'2026-12-07'};

@@ -266,7 +266,9 @@ async function run() {
       await click(page, a('day', '1')); await click(page, a('task-edit', taskId)); await click(page, a('task-copy', taskId));
       await form({ title: '合成复制提醒' }); await authorize('copy reminder'); copyId = (await state()).tasks.find(row => row.title === '合成复制提醒').id; assert.notEqual(copyId, taskId);
       await Q.home(page); await B.navigate(page, 'reminders'); await click(page, a('day', '1'));
-      await click(page, a('task-edit', copyId)); await authorize('cancel reminder', a('task-delete', copyId)); assert.deepEqual((({cancelled, deleted}) => [cancelled, deleted])((await state()).tasks.find(row => row.id === copyId)), [true, false]);
+      await click(page, a('task-edit', copyId)); await authorize('cancel reminder', a('task-delete', copyId));
+      const cancelledCopy = (await state()).tasks.find(row => row.id === copyId);
+      assert.deepEqual([cancelledCopy.cancelled, cancelledCopy.deleted], [true, false]);
       assert.deepEqual(await totals(page), { earned: 0, spent: 0, available: 0 });
     });
     await Q.check('Completion/undo and real foreground due/snooze/ack never add points', async () => {
@@ -303,7 +305,9 @@ async function run() {
       await Q.audit(page, 'phone-advance-reminders'); await click(page, a('reminder-mode', 'events')); assert.ok(await page.$(a('task-edit', far)));
       await click(page, a('task-edit', near)); await click(page, a('task-tomorrow', near)); await authorize('move important event tomorrow');
       const moved = (await state()).tasks.find(row => row.id === near); assert.equal(moved.date, day(1)); assert.equal(moved.type, 'event'); assert.equal(moved.remindDays, 3); assert.equal(moved.note, '合成活动备注');
-      await click(page, a('task-edit', near)); await authorize('cancel important event', a('task-delete', near)); assert.deepEqual((({cancelled, deleted}) => [cancelled, deleted])((await state()).tasks.find(row => row.id === near)), [true, false]);
+      await click(page, a('task-edit', near)); await authorize('cancel important event', a('task-delete', near));
+      const cancelledEvent = (await state()).tasks.find(row => row.id === near);
+      assert.deepEqual([cancelledEvent.cancelled, cancelledEvent.deleted], [true, false]);
     });
   });
 

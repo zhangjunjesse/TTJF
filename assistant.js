@@ -86,7 +86,7 @@
     }
     if (q.type === 'tasks') {
       date = q.date || M.dateKey(now); M.dateKey(date); rows = [];
-      for (i = 0; i < state.tasks.length; i++) { if (state.tasks[i].date === date && !state.tasks[i].deleted && !state.tasks[i].done) { rows.push((state.tasks[i].time || '当天') + ' ' + state.tasks[i].title); } }
+      for (i = 0; i < state.tasks.length; i++) { if (state.tasks[i].date === date && M.isActiveTask(state.tasks[i]) && !state.tasks[i].done) { rows.push((state.tasks[i].time || '当天') + ' ' + state.tasks[i].title); } }
       return answer(rows.length ? date + '：' + rows.join('；') + '。' : date + ' 没有未完成的事项。');
     }
     return clarify('可以帮你查积分、看提醒，或整理一笔加分和一个礼品。');
@@ -169,7 +169,7 @@
       payload = {task:copyFields(p.task, ['id','type','title','date','time','note','remindDays'])};
       title = p.task.id ? '修改提醒' : '添加提醒';
       row = p.task.id ? find(state.tasks, p.task.id) : null;
-      if (p.task.id && !row) { return clarify('要修改哪条提醒？请从列表选择。'); }
+      if (p.task.id && !M.isActiveTask(row)) { return clarify('要修改哪条提醒？请从列表选择。'); }
       summary = (p.task.date || (row && row.date) || '') + ' ' + (p.task.time === undefined ? ((row && row.time) || '') : p.task.time) + ' · ' + (p.task.title || (row && row.title) || '');
     } else if (type === 'reward.save' && plain(p.reward)) {
       payload = {reward:copyFields(p.reward, ['id','name','points','category','icon','enabled'])};
@@ -182,7 +182,7 @@
       title = '申请兑换'; summary = row.name + (p.quantity > 1 ? ' × ' + p.quantity : '') + ' · ' + row.points * (p.quantity || 1) + ' 分，等待家长确认';
     } else if (type === 'task.toggle' || type === 'task.ack' || type === 'task.snooze') {
       payload = copyFields(p, ['taskId']); row = find(state.tasks, payload.taskId);
-      if (!row || row.deleted) { return clarify('要处理哪条提醒？请从列表选择。'); }
+      if (!M.isActiveTask(row)) { return clarify('要处理哪条提醒？请从列表选择。'); }
       if (type === 'task.snooze') { payload.minutes = 10; }
       title = type === 'task.toggle' ? (row.done ? '恢复为未完成' : '完成提醒') : (type === 'task.ack' ? '知道了' : '10 分钟后提醒');
       summary = title + ' · ' + row.title;

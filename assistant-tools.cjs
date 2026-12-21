@@ -234,7 +234,7 @@ function read(name, args, state, now, readOptions={}) {
     const behaviorLabel=args.behavior?'，“'+args.behavior+'”'+(args.exactBehavior?'加分':'相关加分'):'';
     if (name === 'read_week_summary') {
       if (args.behavior) return answer((range.period==='week'?'本周':'最近七日')+'行为加分',since+' 至 '+today+behaviorLabel+'共 '+earned+' 分（'+rows.length+' 笔）。这里只统计该行为的真实加分记录。',{type:'week',period:range.period,...behaviorScope},{...range,behavior:args.behavior,earned,count:rows.length});
-      const completed = state.tasks.filter(row => !row.deleted && row.done && row.date >= since && row.date <= today).length;
+      const completed = state.tasks.filter(row => M.isActiveTask(row) && row.done && row.date >= since && row.date <= today).length;
       const label=range.period==='week'?'本周':'最近七日', data = {...range,earned,spent,net:earned-spent,completed,available:totals.available};
       return answer(label+'小结',label+' '+since + ' 至 ' + today + '：获得 ' + earned + ' 分，消费 ' + spent + ' 分，净变化 ' + (earned-spent) + ' 分；该范围安排中已完成 ' + completed + ' 条提醒。当前可用 ' + totals.available + ' 分。',{type:'week',period:range.period},data);
     }
@@ -327,7 +327,7 @@ function normalizeAction(action,state,now,options) {
   if (p.item && p.item.id) references.push([state.pointItems,p.item.id]);
   if (p.rewardId) references.push([state.rewards,p.rewardId]);
   if (p.reward && p.reward.id) references.push([state.rewards,p.reward.id]);
-  if (p.taskId || p.task && p.task.id) references.push([state.tasks,p.taskId || p.task.id]);
+  if (p.taskId || p.task && p.task.id) references.push([state.tasks.filter(M.isActiveTask),p.taskId || p.task.id]);
   if (p.requestId) references.push([state.requests || [],p.requestId]);
   if (p.settings && p.settings.preferredReward) references.push([state.rewards,p.settings.preferredReward]);
   if (references.some(([list,id]) => { const row=entity(list,id); return !row || row.deleted; })) return clarify('目标已不存在，请从当前家庭重新选择。');
@@ -433,7 +433,7 @@ function executeTool(name,args,state,now,options={}) {
     return normalizeAction({type:'redemption.approve',payload:{...args,expectedPoints:reward.points*(request.quantity || 1)}},state,now);
   }
   const row=entity(state.tasks,args.taskId);
-  if (!row || row.deleted) return clarify('这条提醒已不存在，请重新选择。');
+  if (!M.isActiveTask(row)) return clarify('这条提醒已不存在，请重新选择。');
   if ((args.operation==='done' && row.done) || (args.operation==='undo' && !row.done)) return answer('提醒状态',row.title+(row.done?'已经完成。':'已经是未完成状态。'),{type:'tasks',date:row.date,includeDone:true},{rows:[copy(row,['id','title','date','time','done'])]});
   const type={done:'task.toggle',undo:'task.toggle',ack:'task.ack',snooze:'task.snooze'}[args.operation];
   return normalizeAction({type,payload:{taskId:args.taskId,...(type==='task.snooze'?{minutes:10}:{})}},state,now);

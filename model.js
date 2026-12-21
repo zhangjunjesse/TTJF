@@ -19,7 +19,7 @@
   ];
   var LEGACY_DEVICE_ACTIONS = ['points.add', 'reward.redeem', 'redemption.approve'];
   var DAILY_DEVICE_ACTIONS = LEGACY_DEVICE_ACTIONS.concat(['points.categorize', 'points.categorizeBatch', 'points.update', 'pointCategory.save', 'pointCategory.delete', 'pointItem.save',
-    'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.delete', 'task.restore', 'pet.buy']);
+    'pointItem.delete', 'points.delete', 'redemption.delete', 'reward.save', 'reward.delete', 'task.save', 'task.cancel', 'task.delete', 'task.restore', 'pet.buy']);
 
   function allowsParentDevice(action, scopeVersion) {
     if (scopeVersion === 1) {
@@ -260,11 +260,12 @@
     return dateKey(date);
   }
   function timestamp(value) { return asDate(value).toISOString(); }
+  function isActiveTask(task) { return !!task && !task.deleted && !task.cancelled; }
   function reminderDay(tasks, date, zone) {
     var key = dateKey(date, zone);
     var dayStart = calendarKey(key).getTime(), scheduled = [], preparation = [];
     tasks.forEach(function (task) {
-      if (task.deleted) return;
+      if (!isActiveTask(task)) return;
       if (task.date === key) scheduled.push(task);
       else if (task.type === 'event' && !task.done && task.date > key && task.remindDays > 0 &&
         (calendarKey(task.date).getTime() - dayStart) / 86400000 <= task.remindDays) preparation.push(task);
@@ -679,6 +680,8 @@
       if (status !== 'pending' && !row.done) { fail('完成状态与完成标记不一致'); }
       if (status === 'completed_early' && !completedAt) { fail('提前完成必须有完成时间'); }
       bool(row.deleted, '删除状态');
+      if (row.cancelled !== undefined) { bool(row.cancelled, '取消状态'); }
+      if (row.cancelled && row.deleted) { fail('事项不能同时取消和删除'); }
       storedTimestamp(row.createdAt);
       integer(row.remindDays, '提醒天数', 0);
       if (row.ackAt !== undefined && row.ackAt !== '') { storedTimestamp(row.ackAt); }
@@ -1418,6 +1421,7 @@
       key = optionalId(input.id, '事项标识') || id('task-' + action.id, '事项标识');
       previous = find(next.tasks, key);
       if (previous && previous.deleted) { fail('请先恢复已删除事项'); }
+      if (previous && previous.cancelled) { fail('请先恢复已取消事项'); }
       record = {
         id: key,
         type: member(field(input, previous, 'type', 'task'), ['task', 'event'], '事项类型'),
@@ -1445,10 +1449,20 @@
       }
       if (previous) { next.tasks[next.tasks.indexOf(previous)] = record; }
       else { next.tasks.push(record); }
+    } else if (action.type === 'task.cancel') {
+      previous = find(next.tasks, id(action.taskId, '事项标识'));
+      if (!previous || previous.deleted) { fail('事项不存在或已删除'); }
+      previous.cancelled = true;
     } else if (action.type === 'task.toggle' || action.type === 'task.delete' || action.type === 'task.restore') {
       previous = find(next.tasks, id(action.taskId, '事项标识'));
       if (!previous) { fail('事项不存在'); }
-      if (action.type === 'task.toggle') {
+      if (previous.cancelled && action.type !== 'task.restore') { fail('请先恢复已取消事项'); }
+      if (action.type === 'task.restore' && previous.cancelled) {
+        delete previous.cancelled;
+      } else if (action.type === 'task.toggle') {
+        if (action.expectedFamilyDay !== undefined && action.expectedFamilyDay !== today) {
+          fail('家庭日期已变，请核对提醒后再完成。');
+        }
         if (previous.deleted) { fail('请先恢复已删除事项'); }
         if (previous.done) {
           previous.done = false;
@@ -1459,11 +1473,15 @@
           previous.completionStatus = previous.date > today ? 'completed_early' : 'completed';
           previous.completedAt = at;
         }
-      } else { previous.deleted = action.type === 'task.delete'; }
-      previous.ackAt = ''; previous.snoozeUntil = '';
+        previous.ackAt = ''; previous.snoozeUntil = '';
+      } else {
+        previous.deleted = action.type === 'task.delete';
+        previous.ackAt = ''; previous.snoozeUntil = '';
+      }
     } else if (action.type === 'task.ack' || action.type === 'task.snooze') {
       previous = find(next.tasks, id(action.taskId, '事项标识'));
       if (!previous || previous.deleted) { fail('事项不存在或已删除'); }
+      if (previous.cancelled) { fail('已取消事项无需提醒'); }
       if (previous.done) { fail('已完成事项无需提醒'); }
       if (action.type === 'task.ack') { previous.ackAt = at; previous.snoozeUntil = ''; }
       else {
@@ -1827,7 +1845,7 @@
     };
   }
 
-  return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, totals: totals,
+  return { createSeed: createSeed, createEmptyFamily: createEmptyFamily, dateKey: dateKey, addDays: addDays, calendarParts: calendarParts, calendarTimestamp: calendarTimestamp, reminderDay: reminderDay, isActiveTask: isActiveTask, totals: totals,
     sameRequestedGift: sameRequestedGift, matchesRedemptionRequest: matchesRedemptionRequest, availability: availability, allowsParentDevice: allowsParentDevice, apply: apply, normalize: normalize, growth: growth, frequentPointItems: frequentPointItems,
     pointCategories: pointCategories, previewBatchCategorize: previewBatchCategorize, suggestPointCategory: suggestPointCategory, pointCategorySuggestion: pointCategorySuggestion, categoryAnalysis: categoryAnalysis, categoryAnalysisRange: categoryAnalysisRange,
     petStatus: petStatus, growthStages: growthStages, farmStatus: farmStatus };
