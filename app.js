@@ -661,6 +661,18 @@
   function showError(message) { var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error'); if (el) { el.textContent = message; el.hidden = false; } else toast(message); }
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
   function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
+  function taskHasEdits(form) {
+    var original = form.originalTask, draft = form.data;
+    return !original || !!form.assistantDraft || ['title', 'date', 'time', 'type', 'note', 'remindDays'].some(function (key) {
+      return String(draft[key]) !== String(original[key]);
+    });
+  }
+  function taskToggleLabel(form) {
+    var task = form.originalTask;
+    if (taskHasEdits(form)) return task && task.done ? '保存后可撤销完成' : '保存后可完成';
+    if (task.done) return task.completionStatus === 'completed_early' ? '撤销提前完成' : '撤销完成';
+    return task.date > today() ? '提前完成' : '标记完成';
+  }
   function staleTaskEditor() {
     var form = ui.form;
     if (!form || form.kind !== 'task' || !form.data.id) return false;
@@ -765,6 +777,9 @@
     if (!saas && action.type === 'parent.configure' && meta.parent.configured === false) { if (ui.form) ui.form.parentConfigured = false; render(false); showError('家长验证未设置'); return; }
     if (!local && !connected) { showError('未连接 · 草稿已保留'); return; }
     rememberDraft();
+    if (action.type === 'task.toggle' && ui.form && ui.form.kind === 'task' && taskHasEdits(ui.form)) {
+      clearToast(); showError('请先保存修改，再更改完成状态。'); return;
+    }
     if (reconcileSubmittedAwards()) return;
     var recoveringAward = submittedAwardDraft(action), binding = !recoveringAward && ui.form && ui.form.assistantDraft;
     if (binding && (binding.type !== action.type || binding.familyDay !== today() || binding.sourceRevision !== revision)) {
@@ -2155,12 +2170,19 @@
       esc(req.name) + (req.quantity > 1 ? ' × ' + req.quantity : '') + '<em>' + price + ' 分</em></strong><small>' + note + '</small></div><div class="request-actions">' +
       approve + button('redemption-cancel', '取消申请', ledger ? 'btn outline' : 'btn danger', req.id) + '</div></div>';
   }
+  function taskCompletionText(task) {
+    var status = task.completionStatus === 'completed_early' ? '提前完成' : '已完成';
+    if (!task.completedAt) return status;
+    var at = M.calendarParts(task.completedAt, calendarZone());
+    return status + ' · ' + at.year + '年' + at.month + '月' + at.day + '日 ' + at.time;
+  }
   function taskRow(t) {
-    var status = t.done ? (t.completionStatus === 'completed_early' ? '提前完成' : '已完成') : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
-    if (t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
+    var status = t.done ? taskCompletionText(t) : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
+    if (!t.done && t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
+    var schedule = (t.done ? '原定 ' + niceDate(t.date) + ' ' : '') + (t.time || '当天');
     var openAction = isChildRole() ? 'task-detail' : 'task-edit', openTitle = (isChildRole() ? '查看提醒：' : '编辑提醒：') + t.title;
     var rowClass = (t.done ? 'is-done ' : '') + (t.completionStatus === 'completed_early' ? 'is-early ' : '') + (t.date < today() && !t.done ? 'is-overdue' : '');
-    return '<div class="task-row ' + rowClass + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(t.time || '当天') + '</b>' + (t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle) + '</div>';
+    return '<div class="task-row ' + rowClass + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(schedule) + '</b>' + (!t.done && t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle) + '</div>';
   }
   function selectedReminderDate() { return ui.reminderDate || today(); }
   function selectReminderDate(date) {
@@ -2226,7 +2248,9 @@
         var shown = items.length > 3 ? items.slice(0, 2) : items;
         pills = '<span class="calendar-day-events" aria-hidden="true">' + shown.map(function (item) {
           var tone = item.completionStatus === 'completed_early' ? 'is-early' : item.done ? 'is-done' : item.type === 'event' ? 'is-event' : 'is-task';
-          return '<span class="calendar-day-pill ' + tone + '">' + esc(item.title) + '</span>';
+          var title = esc(item.title);
+          if (tone === 'is-early') title = '<span class="calendar-early-title">' + title + '</span>提前完成';
+          return '<span class="calendar-day-pill ' + tone + '">' + title + '</span>';
         }).join('') + (items.length > 3 ? '<span class="calendar-day-more">+' + (items.length - 2) + '</span>' : '') + '</span>';
       }
       var cellBody = '<span class="calendar-date-line"><span class="calendar-day-num">' + i + '</span>' +
@@ -3218,8 +3242,9 @@
       if (!taskActionTarget || taskActionTarget.deleted) submit = '';
     } else if (f.kind === 'task') {
       title = d.id ? '编辑提醒' : '新增提醒'; submit = '保存提醒';
-      var taskCompletionLabel = d.done ? (d.completionStatus === 'completed_early' ? '撤销提前完成' : '撤销完成') : d.date > today() ? '提前完成' : '标记完成';
-      body = '<div class="form-type-toggle">' + button('form-task-type', '普通待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field('日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions">' + button('task-toggle', taskCompletionLabel, 'btn ' + (d.done ? 'outline' : 'primary'), d.id) + button('task-tomorrow', '改到明天', 'btn outline', d.id) + button('task-copy', '复制提醒', 'btn outline', d.id) + button('task-delete', '取消提醒', 'btn danger', d.id) + '</div>' : '');
+      var taskCompletionLabel = d.id && taskToggleLabel(f);
+      body = d.id && d.done ? '<p class="task-completion">' + esc(taskCompletionText(d)) + '</p>' : '';
+      body += '<div class="form-type-toggle">' + button('form-task-type', '普通待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field(d.done ? '原定日期' : '日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions">' + button('task-toggle', taskCompletionLabel, 'btn ' + (d.done ? 'outline' : 'primary'), d.id) + button('task-tomorrow', '改到明天', 'btn outline', d.id) + button('task-copy', '复制提醒', 'btn outline', d.id) + button('task-delete', '取消提醒', 'btn danger', d.id) + '</div>' : '');
     } else if (f.kind === 'reward') {
       title = d.id ? '编辑礼品' : '添加礼品'; submit = '保存礼品';
       body = field('礼品名称', 'name', d.name || '', 'required maxlength="120"') + field('所需积分', 'points', d.points || '', 'required min="1" step="1" inputmode="numeric"', 'number') + '<div class="field-pair">' + select('兑换日期', 'category', d.category || 'daily', [['daily', '每天'], ['weekend', '周末'], ['outing', '月底']]) + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]) + '</div>';
@@ -4063,6 +4088,10 @@
       if (ui.form.kind === 'points' && input.name === 'recordTime') { ui.form.data.recordTimeEdited = true; ui.form.data.recordDate = today(); }
       if (ui.form.kind === 'pointItem' && !ui.form.data.id && input.name === 'points') ui.form.data.templatePointsChosen = true;
       rememberDraft();
+      if (ui.form.kind === 'task' && ui.form.data.id) {
+        var toggle = form.querySelector('[data-action="task-toggle"]');
+        if (toggle) toggle.textContent = taskToggleLabel(ui.form);
+      }
       if (['points', 'pointItem', 'awardCategory', 'reviewPointRequest', 'editPoint'].indexOf(ui.form.kind) >= 0 && ['name', 'reason', 'categoryId', 'newCategoryName'].indexOf(input.name) >= 0) refreshPointCategory(ui.form);
       if (ui.form.kind === 'editPoint') refreshEditPoint();
       if (ui.form.kind === 'reviewPointRequest' && input.name === 'points') {

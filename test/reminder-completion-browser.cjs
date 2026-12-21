@@ -29,13 +29,13 @@ Q.execute(async () => {
     console.log(JSON.stringify({tasks: state.tasks, totals: Q.M.totals(state)}));
     return state.tasks;
   }
-  async function open(date, id, done = false) {
+  async function open(date, id) {
     await click(a('calendar-date', date));
-    if (done) await click('.completed-list summary');
     await click(a('task-edit', id));
   }
   async function checkDraft() {
     const before = await stored(), draft = await form();
+    assert.match(await text(toggle), /保存后/);
     await click(toggle);
     await Q.settled(page);
     assert.deepEqual(await stored(), before, 'A dirty editor must not commit or toggle');
