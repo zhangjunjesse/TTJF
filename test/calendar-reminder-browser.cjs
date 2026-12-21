@@ -139,7 +139,7 @@ Q.execute(async () => {
     assert.deepEqual([saved.note,saved.time],['带新笔记本','17:00']);
     await click('task-edit',taskId);
   });
-  await Q.check('Backing out of cancellation retains the reminder, then confirming removes it', async () => {
+  await Q.check('Only confirmed cancellation hides the reminder and retains its undeleted history', async () => {
     await click('task-delete', taskId);
     await page.waitForSelector('#parent-form [data-action="points-confirm"]', {visible:true});
     assert.match(await page.$eval('.authorization-summary', el => el.textContent), /家长会.*2027-02-12 17:00/);
@@ -151,7 +151,10 @@ Q.execute(async () => {
     await click('points-confirm');
     await Q.B.noSheet(page);
     await Q.settled(page);
-    assert.deepEqual(await persisted(), []); assert.equal(await selected(), '2027-02-12');
+    const [cancelled] = await persisted();
+    assert.ok(cancelled, 'Cancelled task must remain in non-deleted history');
+    assert.deepEqual([cancelled.id, cancelled.cancelled, cancelled.deleted, cancelled.completionStatus], [taskId, true, false, 'pending']);
+    assert.equal(await selected(), '2027-02-12');
     assert.equal(await page.$('.reminder-list [data-task-id]'), null);
     assert.deepEqual(Q.report.pageErrors, []);
     await Q.shot(page, 'calendar-cancelled');

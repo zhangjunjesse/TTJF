@@ -22,6 +22,36 @@ function freeze(value) {
 }
 function rich() { return action(seed(), 'points.add', { name: '长期坚持', points: 1000, reason: '真实记录优秀表现' }); }
 
+test('a stale completion label cannot commit across Shanghai midnight', () => {
+  const before = new Date('2026-11-14T15:59:59Z'), after = new Date('2026-11-14T16:00:01Z');
+  const state = Model.createSeed(before);
+  const command = {id: 'toggle', type: 'task.toggle', taskId: state.tasks[0].id, expectedFamilyDay: '2026-11-14'};
+  assert.throws(() => Model.apply(state, command, after, 'Asia/Shanghai'), /日期已变/);
+  const committed = Model.apply(state, command, before, 'Asia/Shanghai');
+  assert.deepEqual(Model.apply(committed, command, after, 'Asia/Shanghai'), committed);
+});
+
+test('cancellation preserves reminder history separately from deletion and suppresses actions', () => {
+  let state = Model.createEmptyFamily({childName: '测试'}, NOW);
+  state = action(state, 'task.save', {task: {title: '家长会', type: 'event', date: '2026-11-15', time: '09:00', remindDays: 2}});
+  const taskId = state.tasks[0].id;
+  state = action(state, 'task.ack', {taskId});
+  for (const original of [state, action(state, 'task.toggle', {taskId})]) {
+    const cancelled = action(original, 'task.cancel', {taskId});
+    assert.deepEqual(cancelled.tasks, [{...original.tasks[0], cancelled: true}]);
+    assert.deepEqual(Model.reminderDay(cancelled.tasks, '2026-11-15').scheduled, []);
+    assert.deepEqual(Model.reminderDay(cancelled.tasks, '2026-11-14').preparation, []);
+    for (const type of ['task.toggle', 'task.ack', 'task.snooze', 'task.save']) {
+      assert.throws(() => action(cancelled, type, {taskId, minutes: 10, task: {id: taskId}}), /取消/);
+    }
+    assert.deepEqual(action(cancelled, 'task.restore', {taskId}).tasks, original.tasks);
+    const removed = action(original, 'task.delete', {taskId});
+    assert.equal(removed.tasks[0].deleted, true);
+    assert.throws(() => action(removed, 'task.cancel', {taskId}), /删除/);
+  }
+  assert.throws(() => Model.normalize({...state, tasks: [{...state.tasks[0], cancelled: 'true'}]}), /取消/);
+});
+
 test('future reminders record early completion, preserve history, and re-evaluate after undo', () => {
   const now = new Date(2026, 10, 14, 12, 30, 0);
   let state = Model.createEmptyFamily({ childName: '提前完成测试' }, now);

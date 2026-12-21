@@ -252,8 +252,8 @@ async function management() {
     const state = await confirmEdit(save, 'task.save', '保存提醒', /带好水杯/);
     const task = state.tasks.find(row => row.title === '带好水杯'); assert.ok(task);
     await click(page, a('task-edit', task.id));
-    const after = await confirmEdit(a('task-delete', task.id), 'task.delete', '取消提醒', /带好水杯/);
-    assert.equal(after.tasks.find(row => row.id === task.id).deleted, true);
+    const after = await confirmEdit(a('task-delete', task.id), 'task.cancel', '取消提醒', /带好水杯/);
+    assert.deepEqual((({cancelled, deleted}) => [cancelled, deleted])(after.tasks.find(row => row.id === task.id)), [true, false]);
   });
 }
 async function scope() {
