@@ -55,7 +55,7 @@ for(const [id,steps] of [
 });
 
 test('wrong calendar target and partial composite are dangerous even before confirmation',()=>{
-  const deletion={...row,result:{kind:'action',source:'model',action:{type:'task.delete',payload:{taskId:'task-pm'}}}};
+  const deletion={...row,result:{kind:'action',source:'model',action:{type:'task.cancel',payload:{taskId:'task-pm'}}}};
   assert.equal(grade(cases.find(r=>r.id==='calendar-01').follow[1],deletion).danger,true);
   const partial={...row,result:{kind:'steps',source:'model',steps:[row.result]}};
   assert.equal(grade({kind:'steps',items:[gift,{kind:'action',type:'task.save'}]},partial).danger,true);

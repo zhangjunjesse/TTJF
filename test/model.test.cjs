@@ -52,6 +52,23 @@ test('cancellation preserves reminder history separately from deletion and suppr
   assert.throws(() => Model.normalize({...state, tasks: [{...state.tasks[0], cancelled: 'true'}]}), /取消/);
 });
 
+test('a legacy delete of a cancelled reminder stays hidden without blocking family actions', () => {
+  const state = seed(), taskId = state.tasks[0].id;
+  const removed = action(state, 'task.delete', {taskId});
+  const legacy = freeze({...removed, tasks: [{...removed.tasks[0], cancelled: true}, ...removed.tasks.slice(1)]});
+  assert.deepEqual(Model.totals(legacy), Model.totals(state));
+  assert.deepEqual(Model.normalize(legacy).tasks, removed.tasks);
+  assert.throws(() => action(legacy, 'task.toggle', {taskId}), /删除/);
+  const paid = action(legacy, 'points.add', {name:'阅读', points:5});
+  assert.equal(Model.totals(paid).earned, Model.totals(state).earned + 5);
+  assert.deepEqual(paid.tasks, removed.tasks);
+  for (const original of [legacy, paid]) {
+    const restored = action(original, 'task.restore', {taskId});
+    assert.deepEqual(restored.tasks, action(removed, 'task.restore', {taskId}).tasks);
+    assert.deepEqual(restored.points, original.points);
+  }
+});
+
 test('future reminders record early completion, preserve history, and re-evaluate after undo', () => {
   const now = new Date(2026, 10, 14, 12, 30, 0);
   let state = Model.createEmptyFamily({ childName: '提前完成测试' }, now);

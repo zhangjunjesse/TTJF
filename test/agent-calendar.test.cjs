@@ -35,11 +35,11 @@ test('only a structured choice on a later turn can select one of two matching ev
   assert.deepEqual(next.context.calendarChoices.rows.map(t=>t.id),['task-morning','task-afternoon']);
   assert.equal(next.enabled(),true);
   const card=next.draft(args).result;
-  assert.deepEqual(card.action,{type:'task.delete',payload:{taskId:args.taskId}});
+  assert.deepEqual(card.action,{type:'task.cancel',payload:{taskId:args.taskId}});
   assert.match(card.summary,/15:00/);
   assert.deepEqual(state,before);
   const saved=M.apply(state,{id:'confirm',type:card.action.type,...card.action.payload},now,T.ZONE);
-  assert.deepEqual(saved.tasks.map(t=>t.deleted),[false,true]);
+  assert.deepEqual(saved.tasks,[state.tasks[0],{...state.tasks[1],cancelled:true}]);
 });
 
 test('stale choices cannot silently transfer to the remaining or edited task',()=>{
@@ -132,7 +132,7 @@ test('SQLite preserves a calendar selection across service instances without exp
   }}});
   const next=await turn(second,'下午那场');
   assert.equal(next.status,200);
-  assert.deepEqual(next.body.draft.result.action,{type:'task.delete',payload:{taskId:'task-afternoon'}});
+  assert.deepEqual(next.body.draft.result.action,{type:'task.cancel',payload:{taskId:'task-afternoon'}});
   const current=await H.request(second,'GET','/api/state',undefined,owner);
-  assert.equal(current.body.state.tasks.filter(t=>!t.deleted).length,2);
+  assert.equal(current.body.state.tasks.filter(M.isActiveTask).length,2);
 });

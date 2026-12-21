@@ -67,7 +67,7 @@ test('calendar proposals keep date, time, duplicate and draft checks without int
   assert.equal(change(state,{operation:'move',time:'17:00',reference:'last'},options).action.payload.task.time,'17:00');
   assert.equal(change(state,{operation:'cancel',reference:'last'},options).kind,'clarify');
   const saved={draftStatus:{actions:[{type:'task.save',status:'committed',savedTaskId:'task-first'}]}};
-  assert.deepEqual(change(state,{operation:'cancel',reference:'last'},saved).action,{type:'task.delete',payload:{taskId:'task-first'}});
+  assert.deepEqual(change(state,{operation:'cancel',reference:'last'},saved).action,{type:'task.cancel',payload:{taskId:'task-first'}});
 });
 
 test('calendar chat uses only the structured date and time on the second turn',async()=>{
@@ -88,7 +88,7 @@ test('calendar chat uses only the structured date and time on the second turn',a
   const reply=await service.chat('下午那场',state,now,{messages});
   assert.equal(reply.source,'model');
   assert.equal(inputs.at(-1).instruction,'下午那场');
-  assert.deepEqual(reply.action,{type:'task.delete',payload:{taskId:'task-second'}});
+  assert.deepEqual(reply.action,{type:'task.cancel',payload:{taskId:'task-second'}});
   assert.equal(state.tasks[1].deleted,false);
 });
 
