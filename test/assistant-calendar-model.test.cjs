@@ -185,7 +185,7 @@ test('app.js preserves hand-filled time and type on a manual new-task editor whe
   const appEl=elements.get('app');
   let appHtml='';
   Object.defineProperty(appEl,'innerHTML',{get(){return appHtml;},set(v){appHtml=v;for (const k of Object.keys(overrides)) delete overrides[k];}});
-  const formEl={id:'editor-form',get elements(){
+  const formEl={...makeEl('editor-form'),get elements(){
     const html=elements.get('app').innerHTML, list=[];
     for (const m of html.matchAll(/<(?:input|textarea)\b[^>]*\bname="([^"]+)"[^>]*>/g)) {
       const name=m[1], val=m[0].match(/\bvalue="([^"]*)"/)?.[1]??'';
