@@ -717,11 +717,13 @@ async function requestTwoBooks(page, env, family, open) {
     await click(page,action('jump-rewards'));
     await click(page,action('redemption-approve',request.id));
     assert.match(await page.$eval('.sheet-body',node => node.innerText),/书 × 2\s*4 分/);
+    assert.equal((await Q.ui(page)).role,'parent');
+    assert.equal(await page.$eval(Q.save,node => node.innerText),'确认兑换');
+    assert.deepEqual(await saved(),pending);
+    const marker = env.calls.length;
     await click(page,Q.save);
-    await page.waitForSelector('#parent-form [name="answer"]',{visible:true});
-    await B.fill(page,'#parent-form [name="answer"]',Q.PIN);
-    await click(page,Q.parentSubmit);
     await page.waitForFunction(() => window.FamilyDemo.getState().redemptions.length === 1);
+    assert.deepEqual(env.calls.slice(marker).filter(call => call.action).map(call => call.action.type),['redemption.approve']);
     const after = await saved(), record = after.redemptions[0];
     assert.equal(after.requests[0].redemptionId,record.id);
     assert.equal(after.requests[0].status,'approved');
@@ -781,8 +783,11 @@ async function redeemFootball(page, env, family, open) {
     assert.match(summary, /足球/);
     assert.match(summary, /10\s*分/);
     assert.doesNotMatch(summary, /书/);
+    const marker = env.calls.length;
     await click(page, selector('apply'));
     await page.waitForSelector('#parent-form', {visible:true});
+    assert.equal(await page.$eval(Q.parentSubmit, node => node.innerText), '确认兑换');
+    assert.deepEqual(env.calls.slice(marker).filter(call => call.action), []);
     const review = await page.$eval('.authorization-summary', node => node.textContent);
     assert.match(review, /新增礼品足球.*单价10 分.*数量1.*本次扣分−10/);
     assert.deepEqual(await saved(), before, 'checking the draft must not create a gift or spend points');
@@ -819,6 +824,12 @@ async function redeemFootball(page, env, family, open) {
     assert.equal(await page.$(selector('apply')), null);
     assert.deepEqual(await saved(), after);
     await Q.shot(page, 'football-clarification');
+    await page.reload({waitUntil:'load'});
+    await Q.ready(page, family);
+    const refreshed = await Q.snapshot(page);
+    assert.deepEqual(refreshed.redemptions, after.state.redemptions);
+    assert.deepEqual(Q.M.totals(refreshed), Q.M.totals(after.state));
+    assert.deepEqual(env.calls.slice(marker).filter(call => call.action).map(call => call.action.type), ['reward.redeem']);
     assert.deepEqual(Q.report.pageErrors, []);
   });
 }

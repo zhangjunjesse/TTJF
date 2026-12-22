@@ -1501,9 +1501,16 @@ for (const type of ['task.ack','task.snooze','task.toggle']) {
     assert.equal(cancel.action.type,'task.cancel');
     const cancelled=await save(cancel);
     assert.deepEqual(cancelled.state.tasks,[{...before.state.tasks[0],cancelled:true}]);
-    const restored=await save({revision:cancelled.revision,action:{id:'restore',type:'task.restore',taskId}});
+    const restore={revision:cancelled.revision,action:{id:'restore',type:'task.restore',taskId}};
+    const restored=await save(restore);
     assert.deepEqual(restored.state.tasks,before.state.tasks);
     assert.deepEqual(restored.state.points,before.state.points);
+    const replay=await save(restore);
+    assert.equal(replay.revision,restored.revision);
+    assert.deepEqual(replay.state,restored.state);
+    const repeated=await save({revision:restored.revision,action:{...restore.action,id:'restore-again'}});
+    assert.deepEqual(repeated.state.tasks,before.state.tasks);
+    assert.deepEqual(repeated.state.points,before.state.points);
   });
 }
 
