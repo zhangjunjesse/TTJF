@@ -1458,8 +1458,9 @@
       previous = find(next.tasks, id(action.taskId, '事项标识'));
       if (!previous) { fail('事项不存在'); }
       if (previous.cancelled && action.type !== 'task.restore') { fail('请先恢复已取消事项'); }
-      if (action.type === 'task.restore' && previous.cancelled) {
+      if (action.type === 'task.restore') {
         delete previous.cancelled;
+        previous.deleted = false;
       } else if (action.type === 'task.toggle') {
         if (action.expectedFamilyDay !== undefined && action.expectedFamilyDay !== today) {
           fail('家庭日期已变，请核对提醒后再完成。');
@@ -1476,7 +1477,7 @@
         }
         previous.ackAt = ''; previous.snoozeUntil = '';
       } else {
-        previous.deleted = action.type === 'task.delete';
+        previous.deleted = true;
         previous.ackAt = ''; previous.snoozeUntil = '';
       }
     } else if (action.type === 'task.ack' || action.type === 'task.snooze') {

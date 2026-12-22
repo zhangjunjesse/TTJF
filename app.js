@@ -839,7 +839,9 @@
     if (isPublic(tx.action)) { submitTransaction(tx); return; }
     if (saas) {
       if (isChildRole()) { submitTransaction(tx); return; }
-      var needsConfirm = (tx.action.type === 'points.add' && awardReview !== 'confirmed') || tx.action.type === 'pointItem.delete' || tx.action.type === 'reward.delete' || isTaskRemoval(tx.action);
+      var needsConfirm = (tx.action.type === 'points.add' && awardReview !== 'confirmed') ||
+        (tx.action.type === 'reward.redeem' && tx.assistantDraft) ||
+        tx.action.type === 'pointItem.delete' || tx.action.type === 'reward.delete' || isTaskRemoval(tx.action);
       if (!needsConfirm) { submitTransaction(tx); return; }
       rememberSheetFocus();
       ui.auth = { tx: tx, recoveryAward: !!recoveringAward, rebasedAwardTime: rebasedAwardTime, phase: 'confirm', busy: false, challengeId: null, method: 'pin', question: '', expiresAt: null, autoPin: null };
