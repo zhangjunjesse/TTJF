@@ -511,7 +511,7 @@ test('a calendar change plan only exposes tools that can locate or confirm the r
   const cancel=['draft_calendar_item',{taskId:'task-swim',operation:'cancel'}];
   const {service,requests}=replay([plan],[find],[cancel]);
   const result=await service.chat('取消游泳',giftFamily(23),now);
-  assert.equal(result.action.type,'task.delete');
+  assert.equal(result.action.type,'task.cancel');
   assert.equal(result.action.payload.taskId,'task-swim');
   assert.ok(!names(requests[1]).includes('read_tasks'));
   for(const call of [pickup,['read_tasks',{date:'2026-12-05'}],

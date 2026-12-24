@@ -89,7 +89,7 @@ function serviceTools(input) {
         description:'填写家长提到的物品或行为名称，去掉件数和价格。即使不确定它是否为礼品，也先传入候选名称核对本家目录。'}}:{}),
       ...(pendingRule?{ruleOperation:{type:'string',enum:['revise_pending','separate_rule'],
         description:'仅在加载 points 且家长明确改动已填字段时选 revise_pending，另建或编辑其他规则选 separate_rule。只回答缺项时直接用 complete_point_rule。'}}:{}),
-      calendarOperation:{type:'string',enum:['move','cancel'],description:'移动已保存的日程选 move，删除已保存的日程选 cancel。编辑备注或撤回待确认草稿时只加载 calendar。'},
+      calendarOperation:{type:'string',enum:['move','cancel'],description:'移动已保存的日程选 move，取消已保存的日程选 cancel，保留历史。编辑备注或撤回待确认草稿时只加载 calendar。'},
       balance:{type:'string',enum:['before_and_after'],description:'同时要加分前及全部加分后的余额时，与 points 一起选择。系统提供两次余额，无需另查。'},
       synthesis:{type:'string',enum:['parent','child_message'],description:'仅用于基于记录的只读分析、解释或建议（配合 analysis 使用；需要准备加分、规则或批量归类草稿时请选 points 且省略 synthesis）。给家长解释或建议用 parent，明确要求写给孩子的原话用 child_message。只查数据时省略。'}},required:['skills'],additionalProperties:false},
     execute:({skills,synthesis:requested,calendarOperation,ruleOperation,balance,subject,giftPurpose,withReminder})=>{

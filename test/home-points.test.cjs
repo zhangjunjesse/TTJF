@@ -23,13 +23,14 @@ test('reminder dynamics show only current early completions in completion-time o
     { id: 'early-old', title: '提前读书', date: '2026-11-25', done: true, deleted: false, completionStatus: 'completed_early', completedAt: '2026-11-20T16:00:00.000Z' },
     { id: 'early-new', title: '提前整理', date: '2026-11-26', done: true, deleted: false, completionStatus: 'completed_early', completedAt: '2026-11-20T17:00:00.000Z' },
     { id: 'ordinary', title: '今天完成', date: '2026-11-20', done: true, deleted: false, completionStatus: 'completed', completedAt: '2026-11-20T18:00:00.000Z' },
+    { id: 'cancelled', title: '已取消提前完成', date: '2026-11-27', done: true, deleted: false, cancelled: true, completionStatus: 'completed_early', completedAt: '2026-11-20T19:00:00.000Z' },
     { id: 'deleted', title: '已删除提前完成', date: '2026-11-27', done: true, deleted: true, completionStatus: 'completed_early', completedAt: '2026-11-20T19:00:00.000Z' }
   ];
   const html = Home.reminderDynamics({ state, zone });
   assert.match(html, /提醒动态/);
   assert.match(html, /提前整理/);
   assert.match(html, /提前读书/);
-  assert.doesNotMatch(html, /今天完成|已删除提前完成/);
+  assert.doesNotMatch(html, /今天完成|已删除提前完成|已取消提前完成/);
   assert.ok(html.indexOf('提前整理') < html.indexOf('提前读书'));
   state.tasks[0].completionStatus = 'pending';
   state.tasks[0].done = false;

@@ -25,7 +25,7 @@
   function reminderDynamics(options) {
     var state = options && options.state, zone = options && options.zone;
     var rows = (state && state.tasks || []).filter(function (task) {
-      return !task.deleted && task.done && task.completionStatus === 'completed_early' && task.completedAt;
+      return M.isActiveTask(task) && task.done && task.completionStatus === 'completed_early' && task.completedAt;
     }).sort(function (a, b) {
       return new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime() || a.id.localeCompare(b.id);
     });

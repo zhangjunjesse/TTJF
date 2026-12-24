@@ -589,7 +589,9 @@ body.view-reminders:not(.sheet-open) .app-shell, .view-reminders .app-shell { ba
 .calendar-day-pill.is-task { border-left: 2px solid #2e578b; background: #e7eff9; color: #214573; }
 .calendar-day-pill.is-event { border-left: 2px solid #b5772a; background: #faefd9; color: #7c4f19; }
 .calendar-day-pill.is-done { border-left: 2px solid #c2beb5; background: #efede7; color: #7a7f88; text-decoration: line-through; }
-.calendar-day-pill.is-early { border-left: 2px solid #2e578b; background: #e5effb; color: #214573; }
+.calendar-day-pill.is-early { display: block; border-left: 2px solid #2e578b; background: #e5effb; color: #214573; }
+.calendar-early-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-decoration: line-through; }
+.task-completion { margin: 0 0 12px; color: #214573; font-size: 14px; font-weight: 600; }
 .calendar-day-more { display: block; padding-left: 3px; color: #5c636e; font-size: 10px; font-weight: 600; line-height: 13px; text-align: left; }
 .calendar-agenda-heading { margin: 18px 0 4px; }
 @media (max-width: 335px) {

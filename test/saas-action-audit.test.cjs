@@ -17,7 +17,7 @@ const EXPECTED_TYPES = [
   'pointCategory.save', 'pointItem.delete', 'pointItem.save', 'points.add', 'points.approve', 'points.categorize',
   'points.reject', 'points.request', 'points.requestCancel', 'profile.update', 'redemption.approve', 'redemption.cancel',
   'redemption.request', 'reward.redeem', 'reward.save', 'settings.update', 'task.ack',
-  'task.delete', 'task.restore', 'task.save', 'task.snooze', 'task.toggle'
+  'task.cancel', 'task.delete', 'task.restore', 'task.save', 'task.snooze', 'task.toggle'
 ];
 function sourceHashes() {
   const files = ['saas-server.cjs', 'model.js', 'assistant-service.cjs', 'assistant.js',
@@ -39,7 +39,7 @@ const initialSourceHashes = sourceHashes();
 const H = require('../saas/testing.cjs');
 const M = require('../model.js');
 
-test('independent SaaS audit: all 32 action types and all variants persist, enforce role isolation and replay correctly', async t => {
+test('independent SaaS audit: all 33 action types and all variants persist, enforce role isolation and replay correctly', async t => {
   const report = {
     schemaVersion: 1,
     startedAt: new Date().toISOString(),
@@ -160,6 +160,8 @@ test('independent SaaS audit: all 32 action types and all variants persist, enfo
       true, s => assert.equal(Date.parse(s.tasks[0].snoozeUntil) - f.clock.value, 600000));
     await commit('Complete task', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, true));
     await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, false));
+    await commit('Cancel task', { type: 'task.cancel', taskId: task.id }, true, s => assert.deepEqual(s.tasks[0], { ...task, cancelled: true }));
+    await commit('Restore cancelled task', { type: 'task.restore', taskId: task.id }, true, s => assert.deepEqual(s.tasks[0], task));
     await commit('Soft delete task', { type: 'task.delete', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, true));
     await commit('Restore task', { type: 'task.restore', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, false));
     await commit('Edit task title and note', { type: 'task.save', task: { id: task.id, title: '已编辑', note: '编辑备注' } },
@@ -232,8 +234,8 @@ test('independent SaaS audit: all 32 action types and all variants persist, enfo
     assert.equal(state.farm.houseLevel, 3);
     assert.deepEqual(M.totals(state), { earned: 605, spent: 16, available: 589 });
     assert.deepEqual([...seen].sort(), EXPECTED_TYPES);
-    assert.equal(counter, 104);
-    assert.equal(protectedSeen.size, 19);
+    assert.equal(counter, 106);
+    assert.equal(protectedSeen.size, 20);
     const receiptCount = (await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1',
       [owner.familyId])).rows[0].n;
     assert.equal(receiptCount, counter);

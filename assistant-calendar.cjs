@@ -40,7 +40,7 @@ function calendarRead(tasks,args) {
 }
 
 const editableFields=['type','title','date','time','note','remindDays'];
-const activeTask=(state,id)=>state.tasks.find(task=>!task.deleted && task.id===id);
+const activeTask=(state,id)=>state.tasks.find(task=>M.isActiveTask(task) && task.id===id);
 
 function priorCalendar(state,options) {
   const entries=options.draftStatus?.actions;
@@ -131,7 +131,7 @@ function editDescription(base,fields,actual,original) {
 function proposal(task,state,options,normalize,now,change,explicitFields) {
   const supplied = !task.id && !change ? (explicitFields || editableFields.filter(key=>Object.hasOwn(task,key))) : null;
   if (!task.id) task={type:'task',time:'',...task};
-  const duplicate = !task.id && state.tasks.find(t=>!t.deleted && t.title===task.title && t.date===task.date && t.time===(task.time||''));
+  const duplicate = !task.id && state.tasks.find(t=>M.isActiveTask(t) && t.title===task.title && t.date===task.date && t.time===(task.time||''));
   if (duplicate) return clarify(details(duplicate)+' 已在日历中。请核对已有事项。');
   const result=normalize({type:'task.save',payload:{task}},state,now);
   if (result.kind==='action') {
@@ -155,7 +155,7 @@ function proposal(task,state,options,normalize,now,change,explicitFields) {
   return result;
 }
 function matchingTasks(tasks,args) {
-  return tasks.filter(t=>!t.deleted && (!args.title || t.title.includes(args.title)) &&
+  return tasks.filter(t=>M.isActiveTask(t) && (!args.title || t.title.includes(args.title)) &&
     (!args.sourceDate || t.date===args.sourceDate) && (args.sourceTime===undefined || t.time===args.sourceTime));
 }
 function pendingChoice(messages) {
@@ -181,8 +181,8 @@ function changeError(args,expected) {
 }
 function prepareChange(task,args,state,now,options,normalize,priorFields) {
   if (args.operation==='cancel') {
-    if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是删除已保存的日程？请核对后再操作。');
-    return normalize({type:'task.delete',payload:{taskId:task.id}},state,now);
+    if (!task.id || args.base==='pending') return clarify('想撤回未提交的草稿，还是取消已保存的日程？请核对后再操作。');
+    return normalize({type:'task.cancel',payload:{taskId:task.id}},state,now);
   }
   if (!args.date && args.time===undefined) return clarify('请告诉我新的日期或时间。');
   const patch={...(args.date?{date:args.date}:{}),...(args.time!==undefined?{time:args.time}:{})};

@@ -31,6 +31,13 @@ test('calendar reads require an explicit valid date and at most 31 inclusive day
   assert.deepEqual(prep.calendarDates,['2026-12-02','2026-12-03']);
 });
 
+test('cancelled reminders do not appear in calendar reads, choices or status drafts', () => {
+  const state=M.apply(family(),{id:'cancel',type:'task.cancel',taskId:'task-first'},now,T.ZONE);
+  assert.deepEqual(Calendar.calendarRead(state.tasks,{date}).data.rows.map(t=>t.id),['task-second']);
+  assert.deepEqual(Calendar.matchingTasks(state.tasks,{title:'郊游'}).map(t=>t.id),['task-second']);
+  assert.equal(T.executeTool('draft_reminder_status',{operation:'done',taskId:'task-first'},state,now).kind,'clarify');
+});
+
 test('only a structured model choice can resolve an ambiguous calendar change',()=>{
   const state=family(),before=structuredClone(state);
   const args={operation:'move',sourceDate:date,title:'郊游',date:'2026-12-07'};
@@ -60,7 +67,7 @@ test('calendar proposals keep date, time, duplicate and draft checks without int
   assert.equal(change(state,{operation:'move',time:'17:00',reference:'last'},options).action.payload.task.time,'17:00');
   assert.equal(change(state,{operation:'cancel',reference:'last'},options).kind,'clarify');
   const saved={draftStatus:{actions:[{type:'task.save',status:'committed',savedTaskId:'task-first'}]}};
-  assert.deepEqual(change(state,{operation:'cancel',reference:'last'},saved).action,{type:'task.delete',payload:{taskId:'task-first'}});
+  assert.deepEqual(change(state,{operation:'cancel',reference:'last'},saved).action,{type:'task.cancel',payload:{taskId:'task-first'}});
 });
 
 test('calendar chat uses only the structured date and time on the second turn',async()=>{
@@ -81,7 +88,7 @@ test('calendar chat uses only the structured date and time on the second turn',a
   const reply=await service.chat('下午那场',state,now,{messages});
   assert.equal(reply.source,'model');
   assert.equal(inputs.at(-1).instruction,'下午那场');
-  assert.deepEqual(reply.action,{type:'task.delete',payload:{taskId:'task-second'}});
+  assert.deepEqual(reply.action,{type:'task.cancel',payload:{taskId:'task-second'}});
   assert.equal(state.tasks[1].deleted,false);
 });
 
@@ -178,7 +185,7 @@ test('app.js preserves hand-filled time and type on a manual new-task editor whe
   const appEl=elements.get('app');
   let appHtml='';
   Object.defineProperty(appEl,'innerHTML',{get(){return appHtml;},set(v){appHtml=v;for (const k of Object.keys(overrides)) delete overrides[k];}});
-  const formEl={id:'editor-form',get elements(){
+  const formEl={...makeEl('editor-form'),get elements(){
     const html=elements.get('app').innerHTML, list=[];
     for (const m of html.matchAll(/<(?:input|textarea)\b[^>]*\bname="([^"]+)"[^>]*>/g)) {
       const name=m[1], val=m[0].match(/\bvalue="([^"]*)"/)?.[1]??'';

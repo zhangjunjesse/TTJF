@@ -9,13 +9,15 @@ const MAX_RESULT_BYTES = 20000;
 // Model output stays at 20KB. A confirmed step may add up to 2000 characters
 // of parent-entered notes/reasons, whose JSON encoding can use six bytes each.
 const MAX_RECEIPT_BYTES = 16000;
-const ACTION_TYPES = new Set(['points.add', 'points.categorizeBatch', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.delete', 'task.ack', 'task.snooze',
+const ACTION_TYPES = new Set(['points.add', 'points.categorizeBatch', 'pointCategory.save', 'pointItem.save', 'pointItem.delete', 'task.save', 'task.toggle', 'task.cancel', 'task.ack', 'task.snooze',
   'reward.save', 'reward.redeem', 'redemption.request', 'redemption.cancel', 'redemption.approve', 'settings.update']);
 const response = (body, status = 200) => ({ status, body });
 const failure = (status, code, error, extra) => response({ code, error, ...extra }, status);
 const plain = value => !!value && Object.getPrototypeOf(value) === Object.prototype;
 const familyDay = sampled => M.dateKey(sampled, 'Asia/Shanghai');
-const staleDraft = (draft, revision, sampled) => draft.sourceRevision !== revision || draft.familyDay !== familyDay(sampled);
+const staleDraft = (draft, revision, sampled) => draft.sourceRevision !== revision || draft.familyDay !== familyDay(sampled) ||
+  // Older clients proposed a delete for cancellation. Require a fresh review.
+  draft.actions.some(item => item.status === 'pending' && item.type === 'task.delete');
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => S.own(value, key)).map(key => [key, value[key]]));
 const brief = value => Array.from(value).length <= 160 ? value : Array.from(value).slice(0, 160).join('') + '…（完整内容已保存在记录中）';
 function recordOf(rows, id) {
@@ -98,7 +100,7 @@ function configurationReceipt(action, state, before) {
     return { record: pick(record, ['id', 'title', 'date', 'time', 'done', 'ackAt', 'snoozeUntil']), payload: { taskId: record.id, ...(type === 'task.snooze' ? { minutes: 10 } : {}) },
       title: '已更新提醒', summary: record.title + ' · ' + status };
   }
-  if (type === 'task.delete') {
+  if (type === 'task.cancel') {
     const record = recordOf(state.tasks, action.taskId);
     return { record: pick(record, ['id', 'title', 'date', 'time']), payload: { taskId: record.id },
       title: '已取消日程', summary: record.date + ' ' + (record.time || '全天') + ' · ' + record.title };
@@ -451,11 +453,11 @@ function createAssistantChats({ store, run, assistant, at, rate }) {
       if (!plain(category) || category.id || category.archived) return { error: failure(400, 'VALIDATION_ERROR', '本次草稿只能新建积分分类') };
     }
     if (!chat.draft || chat.draft.turnId !== turnId || entry.status !== 'pending' ||
-        chat.draft.sourceRevision !== family.revision || body.revision !== family.revision || chat.draft.familyDay !== familyDay(at())) return fail();
+        body.revision !== family.revision || staleDraft(chat.draft, family.revision, at())) return fail();
     const original = chat.draft.result.kind === 'steps' ? chat.draft.result.steps[entry.index] : chat.draft.result;
     const payload = original.action?.payload;
     if (entry.type === 'task.save' && original.calendarProposal && (body.action.task?.id || '') !== (payload?.task?.id || '')) return fail();
-    if (entry.type === 'task.delete' && body.action.taskId !== payload?.taskId) return fail();
+    if (entry.type === 'task.cancel' && body.action.taskId !== payload?.taskId) return fail();
     return { chat, turnId, entry, action: body.action, before: family.state };
   }
   async function prepareResume(client, who, family, body, { replay = false, revision } = {}) {

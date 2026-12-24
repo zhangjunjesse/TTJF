@@ -37,7 +37,7 @@ function modelContext(state,now,context,options) {
     pointCategories:context.form==='points' || context.form==='pointItem' || context.scope==='points' || context.scope==='pointItems' ? T.modelPointCategories(state) : [],
     giftCatalog:!context.scope || context.scope==='general'?{currency:'积分',lookup:'load_skill',skill:'gifts'}:undefined,
     pointItems:project(state.pointItems,['id','name','points','enabled','categoryId']),rewards:project(state.rewards,['id','name','points','category','enabled']),
-    tasks:project(state.tasks.filter(row=>!row.deleted),['id','title','date','time','type','done']),
+    tasks:project(state.tasks.filter(M.isActiveTask),['id','title','date','time','type','done']),
     requests:project((state.requests || []).filter(row=>row.status==='pending'),['id','rewardId','name','points','status'])};
 }
 const credentialName = String.raw`(?:密码|口令|验证码|(?:核验|验证)(?:题目?)?(?:的)?答案|授权令牌|访问令牌|会话凭据|\b(?:password|passcode|pin|otp|api[_ -]?key|access[_ -]?token)\b)`;

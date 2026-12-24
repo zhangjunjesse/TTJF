@@ -4,7 +4,7 @@ const tomorrow='2026-12-05', next='2026-12-06';
 const ask={kind:'clarify'};
 const remind=(title,time='',date=tomorrow)=>({kind:'action',type:'task.save',title,date,time});
 const move=(id,time,date)=>({...remind('排练',time,date),taskId:'task-'+id});
-const remove=id=>({kind:'action',type:'task.delete',taskId:'task-'+id});
+const remove=id=>({kind:'action',type:'task.cancel',taskId:'task-'+id});
 const request=(rewardId,quantity)=>({kind:'action',type:'redemption.request',rewardId,quantity});
 const redeem=(rewardId,quantity,expectedPoints)=>({...request(rewardId,quantity),type:'reward.redeem',expectedPoints});
 const quote=(rewardId,quantity,totalPoints)=>({kind:'quote',rewardId,quantity,totalPoints});

@@ -17,13 +17,11 @@ Q.execute(async () => {
   const headers = await Q.signInFixture(page, 'calendar-' + Q.RUN + '@example.test');
   const familyId = await Q.fixtureFamily(headers, '提醒测试家庭', '小禾');
   const apiHeaders = { ...headers, 'X-Family-ID': familyId };
-  const setup = await env.request('/api/action', { method: 'POST', headers: apiHeaders,
-    body: { revision: 1, action: { id: 'setup', type: 'parent.setup', method: 'pin', pin: Q.PIN, confirmPin: Q.PIN } } });
-  assert.equal(setup.status, 200);
   await page.goto(env.origin, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => ['business', 'families'].includes(window.FamilySaas?.status().view));
   if ((await Q.status(page)).view === 'families') await Q.click(page, Q.sa('select-family', familyId));
   await Q.ready(page, familyId);
+  assert.equal((await Q.status(page)).deviceRole, 'parent');
   await Q.B.navigate(page, 'reminders');
   const click = (action, id) => Q.click(page, Q.action(action, id));
   const selected = () => page.$eval('.calendar-agenda-heading time', el => el.dateTime);
@@ -32,8 +30,8 @@ Q.execute(async () => {
     assert.equal(result.status, 200);
     return result.body.state.tasks.filter(t => !t.deleted);
   }
-  async function verify() {
-    await Q.B.verify(page, Q.PIN);
+  async function save() {
+    await Q.click(page, Q.save);
     await Q.B.noSheet(page);
     await Q.settled(page);
   }
@@ -47,9 +45,8 @@ Q.execute(async () => {
     await click('task-new');
     assert.equal(await page.$eval('[name="date"]', e => e.value), '2027-01-08');
     await Q.B.fillForm(page, { title: '家长会', time: '15:00', note: '带笔' });
-    await Q.click(page, Q.save);
     assert.deepEqual(await persisted(), []);
-    await verify();
+    await save();
     const [item] = await persisted();
     assert.equal(item.date, '2027-01-08'); assert.equal(item.type, 'task');
     assert.equal(await selected(), item.date);
@@ -59,12 +56,12 @@ Q.execute(async () => {
   await Q.check('Move the same reminder to another month and reopen it with its new time', async () => {
     await click('task-edit', taskId);
     await Q.B.fillForm(page, { date: '2027-02-12', time: '16:00' });
-    await Q.click(page, Q.save);
-    const summary = await page.$eval('.authorization-summary', e => e.textContent);
-    assert.match(summary, /2027-01-08 15:00/); assert.match(summary, /2027-02-12/); assert.match(summary, /16:00/);
-    assert.equal((await persisted())[0].time, '15:00');
+    const previous = (await persisted())[0];
+    assert.deepEqual([previous.id, previous.date, previous.time], [taskId, '2027-01-08', '15:00']);
+    const draft = await page.$eval('#editor-form', el => Object.fromEntries(new FormData(el)));
+    assert.deepEqual([draft.date, draft.time], ['2027-02-12', '16:00']);
     await Q.shot(page, 'calendar-reschedule-review');
-    await verify();
+    await save();
     const rows = await persisted();
     assert.equal(rows.length, 1); assert.equal(rows[0].id, taskId);
     assert.equal(await selected(), '2027-02-12'); assert.equal(rows[0].time, '16:00');
@@ -92,8 +89,7 @@ Q.execute(async () => {
     const form=await applyEdit('把备注改回带笔','draft_reminder',{id:taskId,note:'带笔'});
     assert.deepEqual([form.note,form.time],['带笔','16:05']);
     assert.equal((await persisted())[0].time,'16:00');
-    await Q.click(page,Q.save);
-    await verify();
+    await save();
     const [saved]=await persisted();
     assert.deepEqual([saved.note,saved.time],['带笔','16:05']);
     await click('task-edit',taskId);
@@ -104,8 +100,7 @@ Q.execute(async () => {
     assert.equal(form.time,'16:15');
     assert.equal(form.note,'带家长通知单');
     assert.equal((await persisted())[0].note,'带笔');
-    await Q.click(page,Q.save);
-    await verify();
+    await save();
     const [saved]=await persisted();
     assert.deepEqual([saved.time,saved.note],['16:15','带家长通知单']);
     assert.match(await page.$eval('.reminder-list',el=>el.innerText),/带家长通知单/);
@@ -114,9 +109,7 @@ Q.execute(async () => {
   async function concurrentWrite(action) {
     const {revision} = (await env.request('/api/state', { headers: apiHeaders })).body;
     const post = (route,body) => env.request(route,{method:'POST',headers:apiHeaders,body});
-    const challenge = await post('/api/parent/challenge',{revision,action});
-    const verified = await post('/api/parent/verify',{challengeId:challenge.body.challengeId,answer:Q.PIN});
-    const changed = await post('/api/action',{revision,action,grant:verified.body.grant});
+    const changed = await post('/api/action',{revision,action});
     assert.equal(changed.status,200);
     await page.waitForFunction(rev => window.FamilyDemo.getUI().revision === rev, {}, changed.body.revision);
   }
@@ -124,9 +117,9 @@ Q.execute(async () => {
     await Q.B.fillForm(page,{time:'16:30'});
     await concurrentWrite({id:'other-award',type:'points.add',name:'阅读',points:1});
     await Q.click(page,Q.save);
-    await Q.click(page,Q.save);
-    assert.ok(await page.$('#parent-form'));
-    await verify();
+    assert.match(await page.$eval('#form-error', el => el.textContent), /记录已更新/);
+    assert.equal((await persisted())[0].time, '16:15');
+    await save();
     assert.equal((await persisted())[0].time,'16:30');
     await click('task-edit',taskId);
   });
@@ -141,22 +134,27 @@ Q.execute(async () => {
     await click('task-edit',taskId);
     assert.equal(await page.$eval('[name="note"]',el=>el.value),'带新笔记本');
     await Q.B.fillForm(page,{time:'17:00'});
-    await Q.click(page,Q.save);
-    await verify();
+    await save();
     const [saved] = await persisted();
     assert.deepEqual([saved.note,saved.time],['带新笔记本','17:00']);
     await click('task-edit',taskId);
   });
-  await Q.check('Backing out of cancellation retains the reminder, then confirming removes it', async () => {
+  await Q.check('Only confirmed cancellation hides the reminder and retains its undeleted history', async () => {
     await click('task-delete', taskId);
-    await page.waitForSelector('#parent-form [name="answer"]');
+    await page.waitForSelector('#parent-form [data-action="points-confirm"]', {visible:true});
     assert.match(await page.$eval('.authorization-summary', el => el.textContent), /家长会.*2027-02-12 17:00/);
     await Q.shot(page, 'calendar-cancel-review');
     await click('parent-cancel');
     await Q.B.closeSheet(page);
     assert.equal((await persisted())[0].id, taskId); assert.ok(await page.$(Q.action('task-edit', taskId)));
-    await click('task-edit', taskId); await click('task-delete', taskId); await verify();
-    assert.deepEqual(await persisted(), []); assert.equal(await selected(), '2027-02-12');
+    await click('task-edit', taskId); await click('task-delete', taskId);
+    await click('points-confirm');
+    await Q.B.noSheet(page);
+    await Q.settled(page);
+    const [cancelled] = await persisted();
+    assert.ok(cancelled, 'Cancelled task must remain in non-deleted history');
+    assert.deepEqual([cancelled.id, cancelled.cancelled, cancelled.deleted, cancelled.completionStatus], [taskId, true, false, 'pending']);
+    assert.equal(await selected(), '2027-02-12');
     assert.equal(await page.$('.reminder-list [data-task-id]'), null);
     assert.deepEqual(Q.report.pageErrors, []);
     await Q.shot(page, 'calendar-cancelled');

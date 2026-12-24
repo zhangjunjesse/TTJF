@@ -134,7 +134,7 @@ test('a pending edit base cannot turn into deletion of a saved task',()=>{
   }
   for(const options of [fresh,committed]) {
     assert.deepEqual(call('draft_calendar_change',{reference:'last',operation:'cancel',base:'saved'},state,options).action,
-      {type:'task.delete',payload:{taskId:swim}});
+      {type:'task.cancel',payload:{taskId:swim}});
   }
 });
 

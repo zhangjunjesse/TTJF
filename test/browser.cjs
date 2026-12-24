@@ -589,7 +589,8 @@ async function runSuite() {
         await click(page, action('task-edit', taskId));
         await click(page, action('task-delete', taskId));
         await verify(page); await noSheet(page);
-        assert.equal((await state(page)).tasks.find(item => item.id === taskId).deleted, true);
+        const cancelledTask = (await state(page)).tasks.find(item => item.id === taskId);
+        assert.deepEqual([cancelledTask.cancelled, cancelledTask.deleted], [true, false]);
         assert.deepEqual(await totals(page), before);
       });
       await check('An actual foreground due reminder supports acknowledgement and a ten-minute snooze without awarding points', async () => {

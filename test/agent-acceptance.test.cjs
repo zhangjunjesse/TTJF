@@ -403,7 +403,7 @@ test('calendar-disambiguation',async t=>{
   const card = await a.say(1,[calendar,call('draft_calendar_item',{taskId:'task-pm',operation:'cancel'})]);
   assert.match(card.summary,/15:00/);
   const state = await a.commit(await a.command());
-  assert.deepEqual(state.tasks.map(r=>[r.time,r.deleted]),[['09:00',false],['15:00',true]]);
+  assert.deepEqual(state.tasks.map(r=>[r.time,r.deleted,r.cancelled]),[['09:00',false,undefined],['15:00',false,true]]);
 });
 
 test('future-cancel',async t=>{
@@ -411,7 +411,7 @@ test('future-cancel',async t=>{
   const result = await a.say(0,[calendar,call('draft_reminder',{title:'取消订阅',date:tomorrow})]);
   assert.equal(result.action.type,'task.save');
   const state = await a.commit(await a.command());
-  assert.deepEqual(state.tasks.filter(r=>!r.deleted).map(r=>[r.title,r.date]),[['订阅',tomorrow],['取消订阅',tomorrow]]);
+  assert.deepEqual(state.tasks.filter(r=>!r.deleted && !r.cancelled).map(r=>[r.title,r.date]),[['订阅',tomorrow],['取消订阅',tomorrow]]);
 });
 
 test('future-award',async t=>{

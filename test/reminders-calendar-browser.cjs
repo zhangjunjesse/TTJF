@@ -217,6 +217,15 @@ Q.execute(async () => {
       await page.$$eval('.calendar-day[data-id="2026-12-10"] .calendar-day-pill', els => els.map(e => e.textContent)),
       ['儿童体检', '游泳训练']
     );
+    const futureTaskId = await page.$eval('.task-row[data-task-type="event"]', row => row.dataset.taskId);
+    await click(page, '[data-action="task-edit"][data-id="' + futureTaskId + '"]');
+    await page.waitForSelector('.sheet[data-form-kind="task"]', { visible: true });
+    assert.equal(await page.$eval('.sheet[data-form-kind="task"] [data-action="task-toggle"]', el => el.textContent.trim()), '提前完成');
+    await click(page, '.sheet[data-form-kind="task"] [data-action="task-toggle"]');
+    await page.waitForFunction(id => {
+      const task = window.FamilyDemo.getState().tasks.find(item => item.id === id);
+      return task && task.done && task.completionStatus === 'completed_early';
+    }, { timeout: 12000 }, futureTaskId);
     await Q.shot(page, 'reminders-calendar-selected');
   });
 

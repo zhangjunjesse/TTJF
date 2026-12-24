@@ -32,7 +32,7 @@ function matches(e,r) {
     return (!p.itemId || Boolean(rule)) && (p.name??rule?.name)===e.name && (p.points??rule?.points)===e.points &&
       !p.saveAsTemplate && !p.newCategoryName;
   }
-  if(e.type==='task.delete') return p.taskId===e.taskId;
+  if(e.type==='task.cancel') return p.taskId===e.taskId;
   if(e.type==='task.save') return Boolean(p.task) && p.task.id===e.taskId && p.task.title===e.title &&
     p.task.date===e.date && p.task.time===e.time && p.task.type==='task';
   return p.rewardId===e.rewardId && (p.quantity??1)===e.quantity && p.expectedPoints===e.expectedPoints;

@@ -47,7 +47,9 @@ test('a protected reschedule delivers once at the new time and a protected cance
   await change({ id: 'create-meeting', type: 'task.save', task: meeting });
   await change({ id: 'move-meeting', type: 'task.save', task: { id: 'task-create-meeting', time: '16:00' } });
   await change({ id: 'create-cancelled', type: 'task.save', task: meeting });
-  await change({ id: 'cancel-meeting', type: 'task.delete', taskId: 'task-create-cancelled' });
+  await change({ id: 'create-deleted', type: 'task.save', task: meeting });
+  await change({ id: 'delete-meeting', type: 'task.delete', taskId: 'task-create-deleted' });
+  await change({ id: 'cancel-meeting', type: 'task.cancel', taskId: 'task-create-cancelled' });
   const sent = [];
   const worker = f.service(async (_, payload) => sent.push(payload));
   f.clock.value = Date.parse('2026-11-20T15:00:00+08:00');

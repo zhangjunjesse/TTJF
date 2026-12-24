@@ -1,5 +1,6 @@
 'use strict';
 
+const M = require('./model.js');
 const T = require('./assistant-tools.cjs');
 const Calendar = require('./assistant-calendar.cjs');
 const contracts = new Map(T.toolDefinitions().map(({function:tool}) => [tool.name, tool.parameters.properties]));
@@ -19,7 +20,7 @@ function validateChange(contract,args,expected) {
 
 function createCalendar({state,now,options={}}) {
   const context = {};
-  const active = id => state.tasks.find(task => !task.deleted && task.id===id);
+  const active = id => state.tasks.find(task => M.isActiveTask(task) && task.id===id);
   const selected = options.context?.form==='task' && active(options.context.targetId);
   const prior = Calendar.priorCalendar(state,options);
   if (prior) context.lastCalendarTask=summary(prior.task);

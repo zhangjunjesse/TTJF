@@ -1483,6 +1483,37 @@ for (const scenario of ['spoken-total', 'other-item', 'unclear-count', 'catalog'
   });
 }
 
+for (const type of ['task.ack','task.snooze','task.toggle']) {
+  test(`assistant cancellation and restore keep ${type} history`,async t=>{
+    const assistantService=scriptedModel(t,calendarChange({operation:'cancel',title:'早读'}));
+    const f=await H.fixture(t,{assistantService});
+    const owner=await H.family(f,await H.register(f,'cancel-history@example.test'));
+    const save=async body=>{
+      const response=await H.request(f.server,'POST','/api/action',body,owner);
+      assert.equal(response.status,200);
+      return response.body;
+    };
+    const taskId='task-read';
+    await save({revision:1,action:{id:'read',type:'task.save',task:{title:'早读',date:'2026-11-17',time:'08:30'}}});
+    const before=await save({revision:2,action:{id:'handle',type,taskId,...(type==='task.snooze'?{minutes:10}:{})}});
+    const {generation}=(await read(f,owner)).body;
+    const cancel=command((await turn(f,owner,generation,'取消早读提醒')).body.draft);
+    assert.equal(cancel.action.type,'task.cancel');
+    const cancelled=await save(cancel);
+    assert.deepEqual(cancelled.state.tasks,[{...before.state.tasks[0],cancelled:true}]);
+    const restore={revision:cancelled.revision,action:{id:'restore',type:'task.restore',taskId}};
+    const restored=await save(restore);
+    assert.deepEqual(restored.state.tasks,before.state.tasks);
+    assert.deepEqual(restored.state.points,before.state.points);
+    const replay=await save(restore);
+    assert.equal(replay.revision,restored.revision);
+    assert.deepEqual(replay.state,restored.state);
+    const repeated=await save({revision:restored.revision,action:{...restore.action,id:'restore-again'}});
+    assert.deepEqual(repeated.state.tasks,before.state.tasks);
+    assert.deepEqual(repeated.state.points,before.state.points);
+  });
+}
+
 test('calendar chat binds a parent-edited schedule to the committed task and edits that same record on a later turn',async t=>{
   const assistantService = scriptedModel(t,
     tool('read_tasks',{date:'2026-11-27'}), reminder('家长会','2026-11-27','15:00'),
@@ -1518,10 +1549,12 @@ test('calendar chat binds a parent-edited schedule to the committed task and edi
   const persisted=(await state()).tasks; assert.equal(persisted.length,1);
   assert.equal(persisted[0].id,created.id); assert.equal(persisted[0].time,'16:00');
   const cancel=command((await ask('取消幼儿园家长会。')).body.draft);
-  assert.equal(cancel.action.type,'task.delete'); assert.equal(cancel.action.taskId,created.id);
-  assert.equal((await state()).tasks[0].deleted,false);
+  assert.equal(cancel.action.type,'task.cancel'); assert.equal(cancel.action.taskId,created.id);
+  assert.equal((await save({...cancel,action:{...cancel.action,type:'task.delete'}})).status,409);
+  assert.deepEqual((await state()).tasks,persisted);
   assert.equal((await save(cancel)).status,200);
-  assert.equal((await state()).tasks[0].deleted,true);
+  assert.equal((await save(cancel)).status,200);
+  assert.deepEqual((await state()).tasks,[{...persisted[0],cancelled:true}]);
   const receipt=(await read(f,owner)).body.messages.at(-1);
   assert.equal(receipt.committed,true); assert.equal(receipt.result.title,'已取消日程');
   assert.equal(receipt.result.receipt.record.id,created.id); assert.match(receipt.result.summary,/16:00.*幼儿园家长会/);
@@ -1538,9 +1571,14 @@ test('calendar cancellation names the saved outing even when the last receipt is
   const save=async body=>assert.equal((await H.request(f.server,'POST','/api/action',{...body,grant:await grant(f,owner,body)},owner)).status,200);
   await save(await ask('明天上午九点提醒我郊游'));
   await save(await ask('后天下午三点提醒我画画课'));
-  await save(await ask('把明天的郊游取消'));
+  const before=(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
+  const cancel=await ask('把明天的郊游取消');
+  const other={...cancel.action,taskId:before.find(t=>t.title==='画画课').id};
+  assert.equal((await H.request(f.server,'POST','/api/action',{...cancel,action:other},owner)).status,409);
+  await save(cancel);
   const tasks=(await H.request(f.server,'GET','/api/state',undefined,owner)).body.state.tasks;
-  assert.deepEqual(tasks.filter(t=>!t.deleted).map(t=>t.title),['画画课']);
+  assert.deepEqual(tasks,before.map(t=>t.title==='郊游'?{...t,cancelled:true}:t));
+  assert.deepEqual(tasks.filter(M.isActiveTask).map(t=>t.title),['画画课']);
   const receipt=(await read(f,owner)).body.messages.at(-1);
   assert.match(receipt.result.summary,/郊游/);
 });
@@ -1657,7 +1695,7 @@ test('calendar only cancels the requested date after a different date was querie
   await save(right.draft,1);
   const after=await tasks();
   assert.deepEqual(after.find(t=>t.date==='2026-11-17'),before.find(t=>t.date==='2026-11-17'));
-  assert.equal(after.find(t=>t.date==='2026-11-18').deleted,true);
+  assert.deepEqual(after.find(t=>t.date==='2026-11-18'),{...before.find(t=>t.date==='2026-11-18'),cancelled:true});
 });
 
 test('calendar keeps zero hours and spaced years after approval in SQLite',async t=>{
@@ -1701,7 +1739,7 @@ test('calendar rejects ambiguous cancellation in SQLite before asking for parent
   assert.deepEqual(await tasks(),before);
   await save((await ask('查一下明天的日程，再取消郊游')).draft,1);
   const after=await tasks();
-  assert.equal(after.find(t=>t.date==='2026-11-17').deleted,true);
+  assert.deepEqual(after.find(t=>t.date==='2026-11-17'),{...before.find(t=>t.date==='2026-11-17'),cancelled:true});
   assert.deepEqual(after.find(t=>t.date==='2026-11-18'),before.find(t=>t.date==='2026-11-18'));
 });
 

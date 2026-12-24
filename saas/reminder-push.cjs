@@ -1,6 +1,6 @@
 'use strict';
 
-const { calendarTimestamp } = require('../model.js');
+const { calendarTimestamp, isActiveTask } = require('../model.js');
 
 const MINUTE = 60_000;
 const CATCH_UP = 60 * MINUTE;
@@ -16,7 +16,7 @@ const AUTHORIZED = `FROM saas_push_subscriptions p
 function currentTasks(json) {
   const occurrences = new Map();
   for (const task of JSON.parse(json || '[]')) {
-    if (task.deleted || task.done || !task.time || task.ackAt) continue;
+    if (!isActiveTask(task) || task.done || !task.time || task.ackAt) continue;
     const due = Date.parse(task.snoozeUntil || calendarTimestamp(task.date, task.time, 'Asia/Shanghai'));
     occurrences.set(task.id, { id: task.id, title: task.title, due });
   }
