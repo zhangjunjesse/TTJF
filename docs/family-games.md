@@ -40,6 +40,19 @@
 
 公开检出目录的 `npm run test:saas` 使用仅供测试的简化存档验证时长、审批和记账。真实游戏验收与发布必须安装私有产物，并运行浏览器测试。
 
+## 发布产物检查
+
+两件私有产物不进入公开仓库，制作发布包和部署后必须用发布门禁检查真实发布目录或发布包：
+
+```sh
+node tools/verify-family-game-release.cjs --target <发布目录> --report <证据.json>
+node tools/verify-family-game-release.cjs --tar <发布包.tar> --report <证据.json>
+node tools/verify-family-game-release.cjs --url https://miki.zj.cn --report <上线证据.json>
+npm run verify:family-game-release
+```
+
+门禁核对版本清单、两件私有产物存在且 SHA-256 与清单一致、页面可解压，并在临时 SQLite 上真实启动目标发布目录的服务，断言 `/runtime.js` 输出 `window.__TTJF_GROVE__=true`、`/api/health` 正常且 `/games/taoxi-grove/index.html` 返回鉴权错误而不是 404。`--tar` 会解压发布包检查包内内容；`--url` 对已上线环境再核对一次开关和入口路由。任一项失败时命令以非零退出码结束。发布前对发布包、部署后对真实环境各运行一次并保留 JSON 报告。缺少私有产物时应补装与版本清单匹配的产物，不要修改 `runtime.js` 或把开关写成固定值。
+
 ## 更新桃溪版本
 
 在桃溪私有源码仓库完成改动、验证和提交，保持工作树干净。可在天天积分仓库根目录运行以下命令，路径可以换成本机的桃溪仓库。
@@ -54,4 +67,4 @@ npm run test:family-game:browser
 npm run test:saas
 ```
 
-打包命令生成 `games/taoxi-grove/index.html.gz`、`saas/taoxi-grove.cjs` 和 `games/taoxi-grove/version.json`。只提交版本清单，切勿将前两个私有产物推送到公开仓库。从干净的天天积分检出目录组装已有版本时，先将桃溪检出到清单指定提交，构建后用 `git diff --exit-code -- games/taoxi-grove/version.json` 核对，确认无变化后打包。版本清单记录源码提交与两个产物的 SHA-256。发布前先确认对应桃溪提交已在其远端可取回。更新游戏存档格式时，先用旧存档验证读取与升级，禁止静默覆盖打不开的存档。
+打包命令生成 `games/taoxi-grove/index.html.gz`、`saas/taoxi-grove.cjs` 和 `games/taoxi-grove/version.json`。只提交版本清单，切勿将前两个私有产物推送到公开仓库。从干净的天天积分检出目录组装已有版本时，先将桃溪检出到清单指定提交，构建后用 `git diff --exit-code -- games/taoxi-grove/version.json` 核对，确认无变化后打包。版本清单记录源码提交与两个产物的 SHA-256。发布前先确认对应桃溪提交已在其远端可取回。更新游戏存档格式时，先用旧存档验证读取与升级，禁止静默覆盖打不开的存档。打包后运行 `npm run verify:family-game-release -- --report <证据文件>`，制作发布包时把两件私有产物随包带入，再对发布包运行 `--tar` 检查（见上节「发布产物检查」）。

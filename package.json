@@ -5,7 +5,9 @@
   "description": "小小向前 · 邮箱账号、多家庭积分与伙伴小农场",
   "scripts": {
     "build:grove": "node tools/package-grove.cjs",
-    "test:family-game": "node --test --test-concurrency=1 test/game-time.test.cjs test/saas-family-game.test.cjs test/game-restore.test.cjs",
+    "verify:family-game-release": "node tools/verify-family-game-release.cjs",
+    "test:family-game": "node --test --test-concurrency=1 test/game-time.test.cjs test/saas-family-game.test.cjs test/game-restore.test.cjs test/family-game-release.test.cjs",
+    "test:family-game-release": "node --test test/family-game-release.test.cjs",
     "test:family-game:browser": "node test/family-game-browser.cjs",
     "start": "node --env-file-if-exists=.env.saas.local saas-server.cjs",
     "dev:saas": "node --env-file-if-exists=.env.saas.local saas-server.cjs",
@@ -42,7 +44,7 @@
     "test:ui:flows": "node test/ui-refinements-browser.cjs",
     "posttest": "node --test test/partner-game-ui.test.cjs",
     "test:partner-game:browser": "node test/partner-game-browser.cjs",
-    "posttest:saas": "node --test --test-concurrency=1 test/partner-games.test.cjs test/saas-partner-games.test.cjs test/saas-partner-operator.test.cjs test/game-time.test.cjs test/saas-family-game.test.cjs test/game-restore.test.cjs",
+    "posttest:saas": "node --test --test-concurrency=1 test/partner-games.test.cjs test/saas-partner-games.test.cjs test/saas-partner-operator.test.cjs test/game-time.test.cjs test/saas-family-game.test.cjs test/game-restore.test.cjs test/family-game-release.test.cjs",
     "test:partner-game:operator": "node test/partner-operator-browser.cjs"
   },
   "engines": {

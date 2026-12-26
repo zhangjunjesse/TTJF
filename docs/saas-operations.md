@@ -181,7 +181,7 @@ Compose 强制库路径为 `/app/data/ttjf.sqlite`，端口默认只发布到主
 
 ## 桃溪物语家庭版
 
-[家庭游戏说明](family-games.md)列出孩子入口、家长设置、存档恢复和更新步骤。桃溪随现有 Node 服务与 SQLite 一起发布，首次启动迁移到第 10 版数据库结构。更新前请保留私有备份。压缩页面从本应用的 `/games/taoxi-grove/index.html` 提供，家庭存档和兑换走 `/api/family-game`。两条路径均要保留登录会话，代理不得使用公共缓存。家庭版不需要运营账号或单独的游戏服务。
+[家庭游戏说明](family-games.md)列出孩子入口、家长设置、存档恢复和更新步骤。桃溪随现有 Node 服务与 SQLite 一起发布，首次启动迁移到第 10 版数据库结构。更新前请保留私有备份。压缩页面从本应用的 `/games/taoxi-grove/index.html` 提供，家庭存档和兑换走 `/api/family-game`。两条路径均要保留登录会话，代理不得使用公共缓存。家庭版不需要运营账号或单独的游戏服务。制作发布包和部署后分别运行 `node tools/verify-family-game-release.cjs --tar <发布包> --report <证据文件>` 与 `node tools/verify-family-game-release.cjs --url <生产域名> --report <证据文件>`，确认包内包含与 `version.json` 匹配的两件私有产物且线上 `/runtime.js` 输出 `window.__TTJF_GROVE__=true`；检查字段和失败处理见[发布产物检查](family-games.md#发布产物检查)。
 
 ## 伙伴游戏运营
 
