@@ -75,7 +75,7 @@
 - `farm/forest-bud/` 提供晶叶龙的模型、动作和成长装扮。改动形象后运行 `npm run build:farm` 和 `node tools/render-dragon-portraits.cjs`，同步实时模型与 `assets/farm/portraits/` 的静态图。
 - `.github/workflows/assistant-redemption.yml` 在 PR 和推送到 main 时运行兑换对话、SQLite 和 Edge 场景。远端执行结果及是否被设为合并必需检查，以对应 PR 和分支规则为准。
 
-- [桃溪物语家庭版](docs/family-games.md)由天天积分的孩子端载入。运行 `npm run test:family-game` 核对时长、兑换、会话、存档和备份恢复，`npm run test:family-game:browser` 用临时家庭和真实浏览器验证孩子、家长及游戏。更新游戏时从已提交的桃溪源码运行 `npm run build:grove -- ../games/taoxi-grove`，仅提交版本清单。压缩页面和服务端存档模块属于私有发布产物，禁止提交到公开仓库。
+- [桃溪物语家庭版](docs/family-games.md)由天天积分的孩子端载入。运行 `npm run test:family-game` 核对时长、兑换、会话、存档和备份恢复，`npm run test:family-game:browser` 用临时家庭和真实浏览器验证孩子、家长及游戏。更新游戏时从已提交的桃溪源码运行 `npm run build:grove -- ../games/taoxi-grove`，仅提交版本清单。压缩页面和服务端存档模块属于私有发布产物，禁止提交到公开仓库；发布前和部署后运行 `npm run verify:family-game-release`（`--target`、`--tar` 或 `--url`）确认私有产物在包内、摘要与 `version.json` 一致且 `/runtime.js` 输出 `__TTJF_GROVE__=true`，并保留 JSON 报告。
 - `npm run test:partner-game:browser` 针对旧伙伴页。基线 `8ebd4b3` 已停用家长端伙伴切换，默认用例仍等待旧按钮，不能用于验收孩子端桃溪。
 - `npm run test:partner-game:operator` 验证运营页空目录；`PARTNER_OPERATOR_CASE=catalog` 使用临时目录验证游戏预览与发布。
 
