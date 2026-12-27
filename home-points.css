@@ -2086,3 +2086,26 @@ body .saas-main .saas-card {
     flex: 1 1 0%;
   }
 }
+
+/* Reminder actions: complete / cancel / reschedule, with a separate danger delete. */
+.reminders-screen .task-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px 10px 18px; }
+.reminders-screen .task-row-main { display: flex; align-items: stretch; min-width: 0; }
+.reminders-screen .task-open { min-height: 48px; padding: 4px 2px 0 2px; }
+.reminders-screen .task-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.reminders-screen .task-row-actions .row-action { flex: 1 1 auto; min-width: 56px; min-height: 48px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.2; white-space: nowrap; }
+.reminders-screen .task-row-actions .task-action-complete { flex: 1.2 1 auto; }
+.reminders-screen .task-row-actions .btn.danger { order: 5; margin-left: auto; }
+.reminders-screen .cancelled-tasks { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.reminders-screen .cancelled-tasks .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.reminders-screen .cancelled-tasks .section-heading h3 { font-size: 16px; color: var(--ink); }
+.reminders-screen .cancelled-tasks .section-heading small { color: var(--muted); font-size: 12px; }
+.reminders-screen .task-row.cancelled-task { background: #f7f6f2; box-shadow: none; }
+.reminders-screen .task-row.cancelled-task::before { background: #b7b2a8; }
+.reminders-screen .task-row.cancelled-task .task-copy strong { color: #5c636e; }
+.sheet .task-status { margin: 0 0 8px; color: #2a5182; font-size: 14px; font-weight: 600; }
+.sheet .task-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.sheet .task-edit-actions > .btn { flex: 1 1 calc(50% - 8px); min-width: 0; min-height: 48px; margin: 0; font-size: 14px; }
+.task-secondary-actions { display: flex; justify-content: flex-start; margin-top: 4px; }
+.task-secondary-actions .text-button { min-height: 48px; padding: 10px 6px; color: var(--action-secondary-ink); font-size: 14px; }
+
+.reminders-screen .cancelled-tasks .cancelled-list { display: grid; gap: 0; }

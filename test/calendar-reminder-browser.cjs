@@ -140,14 +140,14 @@ Q.execute(async () => {
     await click('task-edit',taskId);
   });
   await Q.check('Only confirmed cancellation hides the reminder and retains its undeleted history', async () => {
-    await click('task-delete', taskId);
+    await click('task-cancel', taskId);
     await page.waitForSelector('#parent-form [data-action="points-confirm"]', {visible:true});
-    assert.match(await page.$eval('.authorization-summary', el => el.textContent), /家长会.*2027-02-12 17:00/);
+    assert.match(await page.$eval('.authorization-summary', el => el.textContent), /取消提醒.*家长会.*2027-02-12 17:00/);
     await Q.shot(page, 'calendar-cancel-review');
     await click('parent-cancel');
     await Q.B.closeSheet(page);
     assert.equal((await persisted())[0].id, taskId); assert.ok(await page.$(Q.action('task-edit', taskId)));
-    await click('task-edit', taskId); await click('task-delete', taskId);
+    await click('task-edit', taskId); await click('task-cancel', taskId);
     await click('points-confirm');
     await Q.B.noSheet(page);
     await Q.settled(page);

@@ -162,7 +162,11 @@ test('independent SaaS audit: all 33 action types and all variants persist, enfo
     await commit('Undo task completion', { type: 'task.toggle', taskId: task.id }, true, s => assert.equal(s.tasks[0].done, false));
     await commit('Cancel task', { type: 'task.cancel', taskId: task.id }, true, s => assert.deepEqual(s.tasks[0], { ...task, cancelled: true }));
     await commit('Restore cancelled task', { type: 'task.restore', taskId: task.id }, true, s => assert.deepEqual(s.tasks[0], task));
-    await commit('Soft delete task', { type: 'task.delete', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, true));
+    await commit('Cancel task before explicit delete', { type: 'task.cancel', taskId: task.id }, true, s => assert.equal(s.tasks[0].cancelled, true));
+    await commit('Soft delete cancelled task', { type: 'task.delete', taskId: task.id }, true, s => {
+      assert.equal(s.tasks[0].deleted, true); assert.equal(s.tasks[0].cancelled, undefined);
+      assert.equal(s.tasks.length, 1); assert.equal(s.tasks[0].title, task.title);
+    });
     await commit('Restore task', { type: 'task.restore', taskId: task.id }, true, s => assert.equal(s.tasks[0].deleted, false));
     await commit('Edit task title and note', { type: 'task.save', task: { id: task.id, title: '已编辑', note: '编辑备注' } },
       true, s => assert.equal(s.tasks[0].title, '已编辑'));
@@ -234,7 +238,8 @@ test('independent SaaS audit: all 33 action types and all variants persist, enfo
     assert.equal(state.farm.houseLevel, 3);
     assert.deepEqual(M.totals(state), { earned: 605, spent: 16, available: 589 });
     assert.deepEqual([...seen].sort(), EXPECTED_TYPES);
-    assert.equal(counter, 106);
+    // 107 committed variants: the reminder sequence adds one explicit cancel→delete variant.
+    assert.equal(counter, 107);
     assert.equal(protectedSeen.size, 20);
     const receiptCount = (await f.database.query('SELECT count(*) AS n FROM saas_action_receipts WHERE family_id=$1',
       [owner.familyId])).rows[0].n;

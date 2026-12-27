@@ -1453,12 +1453,15 @@
     } else if (action.type === 'task.cancel') {
       previous = find(next.tasks, id(action.taskId, '事项标识'));
       if (!previous || previous.deleted) { fail('事项不存在或已删除'); }
+      // Cancelling only flips the status flag; every historical field stays intact.
       previous.cancelled = true;
     } else if (action.type === 'task.toggle' || action.type === 'task.delete' || action.type === 'task.restore') {
       previous = find(next.tasks, id(action.taskId, '事项标识'));
       if (!previous) { fail('事项不存在'); }
-      if (previous.cancelled && action.type !== 'task.restore') { fail('请先恢复已取消事项'); }
+      if (previous.cancelled && action.type === 'task.toggle') { fail('请先恢复已取消事项'); }
       if (action.type === 'task.restore') {
+        // Restoring clears both the cancelled and soft-deleted flags and never
+        // manufactures completion or cancellation history.
         delete previous.cancelled;
         previous.deleted = false;
       } else if (action.type === 'task.toggle') {
@@ -1477,7 +1480,11 @@
         }
         previous.ackAt = ''; previous.snoozeUntil = '';
       } else {
+        // Explicit delete is a soft delete: the record and its history stay in the
+        // family data. It is independent from cancel (never adds cancelled=true),
+        // cleared of pending acknowledgement/snooze so notifications stop.
         previous.deleted = true;
+        delete previous.cancelled;
         previous.ackAt = ''; previous.snoozeUntil = '';
       }
     } else if (action.type === 'task.ack' || action.type === 'task.snooze') {
