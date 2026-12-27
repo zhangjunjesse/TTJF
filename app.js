@@ -15,7 +15,7 @@
   function monotonic() { return window.performance && window.performance.now ? window.performance.now() : Date.now(); }
   function farmClock() { return !local && serverTime ? new Date(serverTime + Math.max(0, monotonic() - serverReceived)) : new Date(); }
   var privateConfig = readStore(PRIVATE, null), drafts = readStore(DRAFT, {}), reminderSound = '';
-  var meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' } };
+  var meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' }, release: null };
   var parentDevice = { enabled: null, loading: false, busy: false, sequence: 0 };
   var homePreferenceKey = 'ttjf-device-home-v1';
   var themeTag = document.querySelector('meta[name="theme-color"]');
@@ -207,7 +207,7 @@
     state = null; revision = 0; parentRevision = -1; connected = false; serverReached = false;
     syncBusy = false; pending = false; retryTx = null; submittedAwards = {}; setupTx = null; privateConfig = null; drafts = {}; awardPhotoDrafts = {}; reminderSound = '';
     familyDay = null; serverTime = 0; serverReceived = 0; assistantSequence++; avatarSequence++; ui = freshUI();
-    meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' } };
+    meta = { parent: { configured: null, method: null }, assistant: { mode: 'unavailable', label: 'AI 暂不可用' }, release: null };
     parentDevice = { enabled: null, loading: false, busy: false, sequence: 0 };
     var notice = document.getElementById('toast'); if (notice) { notice.textContent = ''; notice.className = 'toast'; notice.style.display = 'none'; }
     document.getElementById('app').innerHTML = ''; document.body.className = 'saas-screen';
@@ -532,6 +532,23 @@
     parentRevision = atRevision; meta.parent = { configured: parent.configured, method: parent.configured ? parent.method : null }; return true;
   }
   function refreshParentEditor() { if (ui.form && ui.form.kind === 'parentConfig' && ui.form.parentConfigured == null && meta.parent.configured != null) { ui.form.parentConfigured = meta.parent.configured; ui.form.data.method = meta.parent.method || 'pin'; render(false); } }
+  function acceptRelease(release) {
+    var next = null;
+    if (release && typeof release === 'object' && typeof release.version === 'string' && release.version.trim() &&
+        typeof release.updatedAt === 'string' && isFinite(Date.parse(release.updatedAt))) {
+      next = { version: release.version, updatedAt: release.updatedAt };
+    }
+    var changed = JSON.stringify(meta.release) !== JSON.stringify(next);
+    meta.release = next; return changed;
+  }
+  function releaseDisplay() {
+    var release = meta.release, unavailable = { version: '暂不可用', updatedAt: '暂不可用' };
+    if (!release) return unavailable;
+    try {
+      var at = M.calendarParts(release.updatedAt, 'Asia/Shanghai');
+      return { version: release.version, updatedAt: at.year + '-' + pad(at.month) + '-' + pad(at.day) + ' ' + pad(at.hour) + ':' + pad(at.minute) + '（北京时间）' };
+    } catch (e) { return unavailable; }
+  }
   function setSnapshot(result) {
     if (saas && (!SaaS || !SaaS.ready() || !SaaS.owns(result))) return false;
     if (!result || !result.state || typeof result.revision !== 'number' || result.revision < revision) return false;
@@ -539,11 +556,14 @@
     // A delayed response from the same data version must not rewind the family day or clock.
     var freshClock = result.revision > revision || !serverTime || (isFinite(sample) && sample > serverTime);
     state = result.state; revision = result.revision; acceptParent(result.parent, revision);
+    var releaseChanged = Object.prototype.hasOwnProperty.call(result, 'release') ? acceptRelease(result.release) : false;
     if (freshClock) {
       if (typeof result.familyDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.familyDay)) familyDay = result.familyDay;
       if (isFinite(sample)) { serverTime = sample; serverReceived = monotonic(); }
     }
-    connected = !local; if (connected) serverReached = true; persist(); updateConnectionStatus(); return true;
+    connected = !local; if (connected) serverReached = true; persist(); updateConnectionStatus();
+    if (releaseChanged && ui.form && ui.form.kind === 'preferences' && !ui.auth) render(false);
+    return true;
   }
   function canRefreshLedgerView() { return !ui.auth && (!ui.form || ['homeWeek', 'homeOtherCategories', 'records', 'recordDetail', 'pointCategories', 'petHub'].indexOf(ui.form.kind) >= 0); }
   function sync() {
@@ -575,7 +595,16 @@
   function loadMeta() {
     if (!scopeReady()) return;
     if (local) { meta.parent = { configured: !!privateConfig, method: privateConfig ? privateConfig.method : null }; parentRevision = revision; return; }
-    request('GET', '/api/meta', null, function (status, result) { if (status === 200) { if (result.assistant) meta.assistant = result.assistant; acceptParent(result.parent, result.revision); refreshParentEditor(); if (!ui.form && !ui.auth) render(false); } });
+    request('GET', '/api/meta', null, function (status, result) {
+      if (status === 200) {
+        if (result.assistant) meta.assistant = result.assistant;
+        acceptParent(result.parent, result.revision);
+        var releaseChanged = Object.prototype.hasOwnProperty.call(result, 'release') ? acceptRelease(result.release) : false;
+        refreshParentEditor();
+        if (releaseChanged && ui.form && ui.form.kind === 'preferences' && !ui.auth) render(false);
+        else if (!ui.form && !ui.auth) render(false);
+      }
+    });
   }
   function loadParentDevice(whenReady) {
     if (!saas || !scopeReady()) return;
@@ -2584,7 +2613,9 @@
       : menuRow('family-settings', '家庭设置', state.childName, 'settings') +
         menuRow('parent-config', '家长验证', parentNote, 'lock', { inline: true });
     var capabilities = '<details class="preferences-capabilities"' + (capabilitiesOpen ? ' open' : '') + '><summary id="preferences-capabilities-toggle" tabindex="0"><span class="menu-symbol">' + icon('info') + '</span><b>功能状态</b><span class="preferences-row-value">听写与指令</span>' + icon('chevron') + '</summary>' + facts([['听写', !speech ? '不支持' : window.isSecureContext === false ? '不可用' : recognition ? '听写中' : '未开启'], ['免触摸唤醒', '未开启'], ['指令', assistantLabel()]], 'capability-values') + '</details>';
-    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-manage-heading"><h3 id="preferences-manage-heading">规则与内容管理</h3><div class="menu-group">' + manage + '</div></section><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section><p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
+    var release = releaseDisplay();
+    var releaseSection = saas ? '<section class="preferences-section preferences-release" aria-labelledby="preferences-release-heading"><h3 id="preferences-release-heading">版本信息</h3><div class="menu-group"><dl class="release-values"><div><dt>版本号</dt><dd data-release="version">' + esc(release.version) + '</dd></div><div><dt>更新时间</dt><dd data-release="updatedAt">' + esc(release.updatedAt) + '</dd></div></dl></div></section>' : '';
+    return '<div class="preferences-panel"><section class="preferences-section" aria-labelledby="preferences-manage-heading"><h3 id="preferences-manage-heading">规则与内容管理</h3><div class="menu-group">' + manage + '</div></section><section class="preferences-section" aria-labelledby="preferences-family-heading"><h3 id="preferences-family-heading">' + (saas ? '家庭与身份' : '家庭与安全') + '</h3><div class="menu-group">' + family + '</div></section><section class="preferences-section" aria-labelledby="preferences-device-heading"><h3 id="preferences-device-heading">本机偏好</h3><div class="menu-group">' + device + '</div></section><section class="preferences-section preferences-secondary" aria-label="记录与功能"><div class="menu-group">' + menuRow('export', '导出家庭记录', 'JSON', 'download', { inline: true, chevron: false }) + capabilities + '</div></section>' + releaseSection + '<p id="sync-status" class="sync-status">' + syncLabel() + '</p>' + (saas ? menuRow('saas-logout', '退出登录', '', 'logout', { chevron: false }) : '') + '</div>';
   }
   function parentDeviceControl() {
     var busy = parentDevice.loading || parentDevice.busy, configured = meta.parent.configured === true;

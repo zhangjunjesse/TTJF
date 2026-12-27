@@ -43,6 +43,7 @@ npm start
 | `INITIAL_ACCOUNT_EMAIL` / `INITIAL_ACCOUNT_PASSWORD` | 缺失账号的首次创建配置；已有账号保持不变。显式填写邮箱而缺少密码会拒绝启动 |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | 真实邮件服务器、端口、邮箱及授权码；QQ 使用 smtp.qq.com、465 |
 | `DEV_MAIL_DIR` | 仅供测试显式选择的文件邮件目录；须 development + loopback，生产禁止；普通启动不自动设置 |
+| `TTJF_RELEASE_VERSION` / `TTJF_RELEASE_UPDATED_AT` | 可选发布元信息环境变量；同时给出时优先于 `release-info.json`，缺失或无效时设置页显示「暂不可用」 |
 
 退出应用使用 Ctrl+C；连接和当前清理任务会收尾，数据库文件保留。更新源码/依赖后再启动，应用按迁移版本升级数据库；升级前先备份。不要删除或覆盖 `data/`，也不要同时启动多个服务进程操作同一个数据库。测试自行使用临时目录，不需要手动建测试库。
 
@@ -114,6 +115,23 @@ location / {
 启用加分照片时，请同步更新反向代理的上传路径限制。每张 JPEG 压缩后最多 768 KiB，经过 Base64 编码的上传请求最多 1028 KiB。已入账照片随 SQLite 备份，也可随单家庭 JSON 备份迁移。单家庭 JSON 超过 64 MiB 时使用整库备份。
 
 `GET /api/health` 检查数据库可用性，只返回健康状态。生产启动成功不等于 SMTP 已实际投递或 HTTPS 代理已验收；注册、邀请、找回应在授权测试账号完成外部验收。
+
+## 版本信息与发布元信息
+
+家长端「管理与设置」的「版本信息」只读区显示当前运行版本的版本号与更新时间。服务启动时读取发布元信息，并由 `GET /api/state`、`GET /api/meta` 的 `release` 字段返回（只含 `version` 与 `updatedAt`）；页面按北京时间显示完整日期、时分并标注「北京时间」。元信息缺失或无效时显示「暂不可用」，其余设置不受影响。
+
+元信息按以下任一方式提供，优先级从高到低：
+
+1. 环境变量 `TTJF_RELEASE_VERSION` 与 `TTJF_RELEASE_UPDATED_AT`（两者都需填写；时间使用带时区的 ISO 8601 格式）。
+2. 服务目录（`rootDir`，默认 `saas-server.cjs` 所在目录）下的 `release-info.json`。
+
+直接部署时在组装每个发布目录（stage）阶段生成该文件并纳入 `files.sha256`，启动服务后不再改动；回滚到旧发布目录时旧目录内的文件随之生效，自动显示该版本自己的值：
+
+```sh
+node tools/write-release-info.cjs --output /opt/ttjf/incoming/<release>/stage/release-info.json --commit <合并后的完整发布提交号>
+```
+
+`tools/write-release-info.cjs` 默认生成 `{"version":"<package.json version>+<发布提交前12位>","updatedAt":"<生成时刻 UTC ISO>"}`；可用 `--updated-at` 固定时间、`--version` 覆盖版本标识。必须在阶段目录生成并把 `release-info.json` 列入 `files.sha256`，不要提交到 Git；服务运行时不会执行 git。部署后以普通家长账号打开「管理与设置」，核对页面与发布目录 `release-info.json` 的 `version`、`updatedAt` 一致。Compose 部署可通过两个环境变量注入，不要把带旧值的 `release-info.json` 打进镜像。更换发布元信息后需重启服务；页面刷新、重登或五秒轮询会读取新值。
 
 ## 家长助手语音识别
 

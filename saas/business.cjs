@@ -11,9 +11,12 @@ const CHILD_ACTIONS = new Set([
   'redemption.request', 'redemption.cancel'
 ]);
 
-function createBusiness({ store, auth, now, assistant }) {
+function createBusiness({ store, auth, now, assistant, release = null }) {
   const at = () => new Date(now());
   const publicParent = family => ({ configured: family.parent.configured, method: family.parent.method });
+  // Only the safe version identifier and build time are exposed; any other
+  // field in a release metadata file never leaves the release reader.
+  const publicRelease = release && release.version && release.updatedAt ? { version: release.version, updatedAt: release.updatedAt } : null;
   function roleOf(who) {
     const role = who && who.session && who.session.device_role;
     return role === 'parent' || role === 'child' ? role : null;
@@ -26,7 +29,7 @@ function createBusiness({ store, auth, now, assistant }) {
   }
   function snapshot(family, who) {
     const sampled = at();
-    return { revision: family.revision, state: family.state, parent: publicParent(family), deviceRole: roleOf(who), serverNow: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai') };
+    return { revision: family.revision, state: family.state, parent: publicParent(family), deviceRole: roleOf(who), serverNow: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai'), release: publicRelease ? { ...publicRelease } : null };
   }
   function result(body, status = 200) { return { status, body }; }
   function error(status, code, message, extra) { return result({ error: message, code, ...extra }, status); }
@@ -76,7 +79,7 @@ function createBusiness({ store, auth, now, assistant }) {
       const status = assistant.status();
       if (!status || !['local', 'connected', 'unavailable'].includes(status.mode) || typeof status.label !== 'string') { return error(503, 'ASSISTANT_UNAVAILABLE', '助手暂不可用'); }
       const sampled = at();
-      return result({ revision: family.revision, parent: publicParent(family), deviceRole: roleOf(who), assistant: { mode: status.mode, label: status.label, ...(status.formOnly === true ? {formOnly:true} : {}) }, now: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai') });
+      return result({ revision: family.revision, parent: publicParent(family), deviceRole: roleOf(who), assistant: { mode: status.mode, label: status.label, ...(status.formOnly === true ? {formOnly:true} : {}) }, now: sampled.toISOString(), familyDay: M.dateKey(sampled, 'Asia/Shanghai'), release: publicRelease ? { ...publicRelease } : null });
     });
   }
   async function action(ctx, body) {

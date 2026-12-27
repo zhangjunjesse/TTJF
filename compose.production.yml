@@ -16,6 +16,8 @@ services:
       SAAS_PORT: "4180"
       SQLITE_FILE: /app/data/ttjf.sqlite
       SAAS_TRUSTED_PROXIES: ${SAAS_PROXY_ADDRESS:-172.30.80.1}
+      TTJF_RELEASE_VERSION: ${TTJF_RELEASE_VERSION:-}
+      TTJF_RELEASE_UPDATED_AT: ${TTJF_RELEASE_UPDATED_AT:-}
     ports:
       - "127.0.0.1:${SAAS_PUBLISHED_PORT:-4180}:4180"
     networks:
