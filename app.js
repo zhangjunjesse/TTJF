@@ -696,7 +696,7 @@
   function isTaskAction(action) { return action.type === 'task.cancel' || action.type === 'task.delete' || action.type === 'task.restore'; }
   function taskReviewCopy(action) {
     var target = find(state.tasks, action.taskId);
-    var title = target ? target.title : '提醒';
+    var title = esc(target ? target.title : '提醒');
     if (action.type === 'task.delete') {
       return { title: '确认删除提醒',
         prompt: '删除「' + title + '」后，该提醒将从提醒列表、日历、提前提醒与系统通知中移除；历史记录仍保留，不会物理删除；积分账本不受影响。取消只改状态并可在「已取消」中恢复，删除后不可撤销。',
@@ -898,12 +898,12 @@
         (tx.action.type === 'reward.redeem' && tx.assistantDraft) ||
         tx.action.type === 'pointItem.delete' || tx.action.type === 'reward.delete' || isTaskRemoval(tx.action);
       if (!needsConfirm) { submitTransaction(tx); return; }
-      rememberSheetFocus();
+      clearToast(); rememberSheetFocus();
       ui.auth = { tx: tx, recoveryAward: !!recoveringAward, rebasedAwardTime: rebasedAwardTime, phase: 'confirm', busy: false, challengeId: null, method: 'pin', question: '', expiresAt: null, autoPin: null };
       render(false);
       return;
     }
-    rememberSheetFocus();
+    clearToast(); rememberSheetFocus();
     ui.auth = { tx: tx, recoveryAward: !!recoveringAward, rebasedAwardTime: rebasedAwardTime, phase: tx.action.type === 'points.add' || canSkipParent(tx.action) ? 'confirm' : meta.parent.configured === false ? 'setup' : 'loading', busy: false, challengeId: null, method: 'pin', question: '', expiresAt: null, autoPin: null };
     if (tx.uncertain && (tx.grant || tx.deviceAttempt)) { submitTransaction(tx); return; }
     if (awardReview === 'confirmed' && !recoveringAward && !tx.uncertain) { authorizeConfirmedAction(ui.auth); return; }

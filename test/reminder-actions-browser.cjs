@@ -453,6 +453,87 @@ Q.execute(async () => {
     assert.deepEqual((await stored()).state, beforeReject.state);
   });
 
+  await Q.check('Confirmation prompts render HTML-special reminder titles as literal text', async () => {
+    const specialTitle = '复查 <b>数学</b> & "英语" \'语文\'';
+    await commit({type: 'task.save', task: {type: 'task', title: specialTitle, date: '2026-12-20', time: '22:00', note: '特殊字符标题', remindDays: 0}});
+    let state = (await stored()).state;
+    const specialId = state.tasks.find(task => task.title === specialTitle).id;
+    await openReminders();
+    await showDate('today');
+    await page.waitForSelector('.reminder-list .task-row[data-task-id="' + specialId + '"]', {visible: true});
+    const assertLiteralPrompt = async (expectedTitle, expectedPrompt, opener) => {
+      await opener();
+      await waitAuth('confirm');
+      const info = await page.evaluate(() => {
+        const prompt = document.getElementById('parent-dialog-prompt');
+        return { title: document.getElementById('sheet-title').textContent, promptText: prompt.textContent,
+          promptChildren: prompt.children.length, injectedMarkup: !!prompt.querySelector('b') };
+      });
+      assert.equal(info.title, expectedTitle);
+      assert.equal(info.promptText, expectedPrompt);
+      assert.equal(info.promptChildren, 0, 'special title text must not inject elements into the confirmation prompt');
+      assert.equal(info.injectedMarkup, false, 'title markup must render literally, not as a <b> element');
+    };
+    const cancelPrompt = '取消「' + specialTitle + '」只会把它标记为已取消，记录与历史完整保留；之后可在提醒页「已取消」中撤销恢复。取消不影响积分账本。';
+    const deletePrompt = '删除「' + specialTitle + '」后，该提醒将从提醒列表、日历、提前提醒与系统通知中移除；历史记录仍保留，不会物理删除；积分账本不受影响。取消只改状态并可在「已取消」中恢复，删除后不可撤销。';
+    const before = await stored();
+    await assertLiteralPrompt('确认取消提醒', cancelPrompt, () => click(a('task-cancel', specialId)));
+    await closeAuth();
+    assert.deepEqual(await stored(), before, 'abandoning the special-title cancel confirmation writes nothing');
+    await assertLiteralPrompt('确认删除提醒', deletePrompt, () => click(a('task-delete', specialId)));
+    await closeAuth();
+    assert.deepEqual(await stored(), before, 'abandoning the special-title delete confirmation writes nothing');
+    // Cancel for real and restore through the cancelled group; the stored title stays verbatim.
+    await click(a('task-cancel', specialId));
+    await waitAuth('confirm');
+    await click(parentSubmit);
+    await page.waitForFunction(() => !window.FamilyDemo.getUI().auth && !window.FamilyDemo.getUI().pending, {timeout: 8000});
+    await Q.settled(page);
+    await page.waitForSelector('.cancelled-tasks .task-row[data-task-id="' + specialId + '"]', {visible: true});
+    assert.equal((await stored()).state.tasks.find(task => task.id === specialId).title, specialTitle);
+    await click(a('task-restore', specialId));
+    await page.waitForFunction(id => { const task = window.FamilyDemo.getState().tasks.find(row => row.id === id); return task && !task.cancelled && !task.deleted; }, {timeout: 8000}, specialId);
+    await Q.settled(page);
+    state = (await stored()).state;
+    assert.equal(state.tasks.find(task => task.id === specialId).title, specialTitle);
+    assert.equal(ledger(state), initialLedger);
+  });
+
+  await Q.check('A confirmation opened while a recent action toast is still visible clears the toast and does not obscure its title', async () => {
+    await openReminders();
+    await showDate('tomorrow');
+    // Cancel one task and confirm; the success toast remains visible for several seconds.
+    await rowAction('tomorrow', ids.future, 'task-cancel');
+    await waitAuth('confirm');
+    await click(parentSubmit);
+    await page.waitForFunction(() => !window.FamilyDemo.getUI().auth && !window.FamilyDemo.getUI().pending, {timeout: 8000});
+    await Q.settled(page);
+    const toastVisibleBefore = await page.evaluate(() => {
+      const toast = document.getElementById('toast');
+      return !!toast && getComputedStyle(toast).display !== 'none' && toast.className.indexOf('visible') >= 0;
+    });
+    assert.equal(toastVisibleBefore, true, 'the cancel success toast is visible before opening the next confirmation');
+    const afterCancel = await stored();
+    // Immediately open the delete confirmation for a different active task on the same day.
+    await revealRow(ids.early);
+    await click(a('task-delete', ids.early));
+    await waitAuth('confirm');
+    const geometry = await page.evaluate(() => {
+      const title = document.getElementById('sheet-title'), toast = document.getElementById('toast');
+      const tr = title.getBoundingClientRect();
+      const toastVisible = !!toast && getComputedStyle(toast).display !== 'none' && toast.className.indexOf('visible') >= 0;
+      const rr = toastVisible ? toast.getBoundingClientRect() : null;
+      const obscured = !!rr && !(rr.right <= tr.left || rr.left >= tr.right || rr.bottom <= tr.top || rr.top >= tr.bottom);
+      return { title: title.textContent, toastVisible, obscured };
+    });
+    assert.equal(geometry.title, '确认删除提醒');
+    assert.equal(geometry.toastVisible, false, 'stale action toast is cleared before the confirmation layer opens');
+    assert.equal(geometry.obscured, false, 'confirmation title must not be covered by a toast');
+    await closeAuth();
+    assert.deepEqual(await stored(), afterCancel, 'abandoning the delete confirmation still writes nothing');
+    assert.equal(ledger((await stored()).state), initialLedger);
+  });
+
   await Q.check('All operation buttons, cancelled group and confirmation layer fit 320 / 768 / 1280 viewports without overlap or obscuring', async () => {
     // Create one cancelled reminder and one long active reminder so both groups are measurable at every viewport.
     await commit({type: 'task.save', task: {type: 'task', title: '一个很长很长的提醒标题用来检查窄屏换行不会挤掉操作按钮', date: '2026-12-20', time: '21:00', note: '很长的备注内容也要正常换行显示，不能遮挡操作区', remindDays: 0}});
