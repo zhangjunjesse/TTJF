@@ -261,12 +261,13 @@ async function run() {
     await Q.check('Reminder create/edit/copy/tomorrow/delete follows protected save and preserves points', async () => {
       await reminders(); await click(page, a('task-new')); await form({ title: '合成带水杯', date: nowDate(), time: '', note: '门口核对' }); await authorize('create reminder');
       taskId = (await state()).tasks.find(row => row.title === '合成带水杯').id;
-      await click(page, a('task-edit', taskId)); await form({ title: '合成带水杯和雨伞' }); await click(page, a('task-tomorrow', taskId)); await authorize('move reminder tomorrow');
+      await click(page, a('task-edit', taskId)); await form({ title: '合成带水杯和雨伞' }); await authorize('save reminder edit');
+      await click(page, a('task-reschedule', taskId)); await click(page, a('task-tomorrow', taskId)); await authorize('move reminder tomorrow');
       assert.equal((await state()).tasks.find(row => row.id === taskId).date, day(1));
       await click(page, a('day', '1')); await click(page, a('task-edit', taskId)); await click(page, a('task-copy', taskId));
       await form({ title: '合成复制提醒' }); await authorize('copy reminder'); copyId = (await state()).tasks.find(row => row.title === '合成复制提醒').id; assert.notEqual(copyId, taskId);
       await Q.home(page); await B.navigate(page, 'reminders'); await click(page, a('day', '1'));
-      await click(page, a('task-edit', copyId)); await authorize('cancel reminder', a('task-delete', copyId));
+      await click(page, a('task-edit', copyId)); await authorize('cancel reminder', a('task-cancel', copyId));
       const cancelledCopy = (await state()).tasks.find(row => row.id === copyId);
       assert.deepEqual([cancelledCopy.cancelled, cancelledCopy.deleted], [true, false]);
       assert.deepEqual(await totals(page), { earned: 0, spent: 0, available: 0 });
@@ -303,9 +304,9 @@ async function run() {
       await click(page, a('day', '0'));
       assert.ok(await page.$('[data-region="advance-events"] ' + a('task-edit', near))); assert.equal(await page.$('[data-region="advance-events"] ' + a('task-edit', far)), null);
       await Q.audit(page, 'phone-advance-reminders'); await click(page, a('reminder-mode', 'events')); assert.ok(await page.$(a('task-edit', far)));
-      await click(page, a('task-edit', near)); await click(page, a('task-tomorrow', near)); await authorize('move important event tomorrow');
+      await click(page, a('task-reschedule', near)); await click(page, a('task-tomorrow', near)); await authorize('move important event tomorrow');
       const moved = (await state()).tasks.find(row => row.id === near); assert.equal(moved.date, day(1)); assert.equal(moved.type, 'event'); assert.equal(moved.remindDays, 3); assert.equal(moved.note, '合成活动备注');
-      await click(page, a('task-edit', near)); await authorize('cancel important event', a('task-delete', near));
+      await click(page, a('task-edit', near)); await authorize('cancel important event', a('task-cancel', near));
       const cancelledEvent = (await state()).tasks.find(row => row.id === near);
       assert.deepEqual([cancelledEvent.cancelled, cancelledEvent.deleted], [true, false]);
     });

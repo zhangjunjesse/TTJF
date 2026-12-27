@@ -69,6 +69,55 @@ test('a legacy delete of a cancelled reminder stays hidden without blocking fami
   }
 });
 
+test('explicit delete is an independent soft state: it keeps history, clears pending notification state, and can follow cancel', () => {
+  let state = Model.createEmptyFamily({childName: '删除测试'}, NOW);
+  state = action(state, 'task.save', {task: {title: '家长会', type: 'event', date: '2026-11-15', time: '09:00', note: '带资料', remindDays: 2}});
+  const taskId = state.tasks[0].id;
+  state = action(state, 'task.ack', {taskId});
+  const completed = action(state, 'task.toggle', {taskId});
+  const beforeLedger = {points: completed.points, redemptions: completed.redemptions, petPurchases: completed.petPurchases};
+  const history = completed.tasks[0];
+  // Deleting a cancelled reminder is allowed and never adds a new cancelled flag.
+  const cancelled = action(completed, 'task.cancel', {taskId});
+  const removed = action(cancelled, 'task.delete', {taskId});
+  assert.equal(removed.tasks.length, 1);
+  assert.equal(removed.tasks[0].deleted, true);
+  assert.equal(removed.tasks[0].cancelled, undefined);
+  assert.equal(removed.tasks[0].ackAt, '');
+  assert.equal(removed.tasks[0].snoozeUntil, '');
+  for (const key of ['id', 'type', 'title', 'date', 'time', 'note', 'done', 'completionStatus', 'completedAt', 'createdAt', 'remindDays']) {
+    assert.deepEqual(removed.tasks[0][key], history[key], key + ' history is preserved');
+  }
+  assert.deepEqual(Model.reminderDay(removed.tasks, '2026-11-15').scheduled, []);
+  assert.deepEqual(Model.reminderDay(removed.tasks, '2026-11-14').preparation, []);
+  for (const type of ['task.toggle', 'task.cancel', 'task.save']) {
+    assert.throws(() => action(removed, type, {taskId, task: {id: taskId}}), /删除/);
+  }
+  // Restoring a compatibility-deleted record keeps completion facts and the ledger.
+  const restored = action(removed, 'task.restore', {taskId});
+  assert.equal(restored.tasks[0].deleted, false);
+  assert.equal(restored.tasks[0].cancelled, undefined);
+  assert.equal(restored.tasks[0].done, true);
+  assert.equal(restored.tasks[0].completionStatus, 'completed_early');
+  assert.equal(restored.tasks[0].completedAt, history.completedAt);
+  assert.equal(restored.tasks[0].ackAt, '');
+  assert.deepEqual({points: restored.points, redemptions: restored.redemptions, petPurchases: restored.petPurchases}, beforeLedger);
+  assert.deepEqual(Model.totals(restored), Model.totals(completed));
+});
+
+test('cancel keeps every historical field and undo returns the exact pre-cancel record without ledger changes', () => {
+  let state = seed();
+  const taskId = state.tasks[0].id, original = state.tasks[0], ledger = Model.totals(state);
+  const cancelled = action(state, 'task.cancel', {taskId});
+  assert.deepEqual(cancelled.tasks, state.tasks.map(row => row.id === taskId ? {...row, cancelled: true} : row));
+  assert.equal(cancelled.tasks.length, state.tasks.length);
+  assert.deepEqual(Model.totals(cancelled), ledger);
+  const restored = action(cancelled, 'task.restore', {taskId});
+  assert.deepEqual(restored.tasks, state.tasks);
+  assert.equal(restored.tasks[0].title, original.title);
+  assert.deepEqual(Model.totals(restored), ledger);
+});
+
 test('future reminders record early completion, preserve history, and re-evaluate after undo', () => {
   const now = new Date(2026, 10, 14, 12, 30, 0);
   let state = Model.createEmptyFamily({ childName: '提前完成测试' }, now);

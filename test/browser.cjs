@@ -587,7 +587,7 @@ async function runSuite() {
         assert.equal((await state(page)).tasks.find(item => item.id === taskId).title, '明天带水杯和雨伞');
         await click(page, '.completed-list summary');
         await click(page, action('task-edit', taskId));
-        await click(page, action('task-delete', taskId));
+        await click(page, action('task-cancel', taskId));
         await verify(page); await noSheet(page);
         const cancelledTask = (await state(page)).tasks.find(item => item.id === taskId);
         assert.deepEqual([cancelledTask.cancelled, cancelledTask.deleted], [true, false]);

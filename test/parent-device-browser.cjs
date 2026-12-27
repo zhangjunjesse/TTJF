@@ -252,7 +252,7 @@ async function management() {
     const state = await confirmEdit(save, 'task.save', '保存提醒', /带好水杯/);
     const task = state.tasks.find(row => row.title === '带好水杯'); assert.ok(task);
     await click(page, a('task-edit', task.id));
-    const after = await confirmEdit(a('task-delete', task.id), 'task.cancel', '取消提醒', /带好水杯/);
+    const after = await confirmEdit(a('task-cancel', task.id), 'task.cancel', '确认取消提醒', /带好水杯/);
     const cancelledTask = after.tasks.find(row => row.id === task.id);
     assert.deepEqual([cancelledTask.cancelled, cancelledTask.deleted], [true, false]);
   });

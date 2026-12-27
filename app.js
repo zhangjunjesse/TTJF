@@ -670,6 +670,8 @@
       [/场景.*未解锁/, '场景未解锁'], [/申请.*已|已经确认的兑换/, '申请已处理'], [/申请.*不存在/, '申请不存在'], [/礼品.*不存在|奖励.*不存在/, '礼品不存在'], [/奖励已停用/, '礼品已停用'],
       [/加分项.*不存在|常用项.*不存在/, '常用项不存在'], [/加分项已停用/, '常用项已停用'], [/已有常用项不能/, '常用项已选定'], [/新常用项标识/, '常用项已更新'], [/道具不存在/, '道具不存在'],
       [/家庭日期已变/, '家庭日期已变，请核对提醒后再完成。'],
+      [/请先恢复已取消事项|已取消事项/, '请先恢复已取消事项'],
+      [/请先恢复已删除事项/, '请先恢复已删除事项'],
       [/事项不存在|已删除事项/, '提醒不存在'], [/已完成事项/, '提醒已完成'], [/过去日期/, '日期早于今天'], [/加分时间只能/, '记录时间 · 今天至此刻'],
       [/本机.*PIN|浏览器.*PIN/, '本机PIN不可用'], [/PIN.*一致/, 'PIN不一致'], [/PIN|家长密码/, 'PIN格式无效'], [/头像|图片/, '头像无效'], [/日期/, '日期无效'], [/时间/, '时间无效'], [/数量/, '数量 · 1–10件'],
       [/指令|助手|模型/, '指令服务不可用'], [/不支持的操作|未识别此操作/, '操作不支持']
@@ -691,6 +693,25 @@
   function showError(message) { var el = document.getElementById(ui.auth ? 'parent-error' : 'form-error'); if (el) { el.textContent = message; el.hidden = false; } else toast(message); }
   function isPublic(action) { return ['task.toggle', 'task.ack', 'task.snooze', 'redemption.request', 'redemption.cancel', 'pet.configure', 'pet.care', 'pet.scene', 'farm.start', 'farm.plant', 'farm.harvest', 'farm.exchange', 'farm.place', 'farm.animalCare'].indexOf(action.type) >= 0; }
   function isTaskRemoval(action) { return action.type === 'task.cancel' || action.type === 'task.delete'; }
+  function isTaskAction(action) { return action.type === 'task.cancel' || action.type === 'task.delete' || action.type === 'task.restore'; }
+  function taskReviewCopy(action) {
+    var target = find(state.tasks, action.taskId);
+    var title = target ? target.title : '提醒';
+    if (action.type === 'task.delete') {
+      return { title: '确认删除提醒',
+        prompt: '删除「' + title + '」后，该提醒将从提醒列表、日历、提前提醒与系统通知中移除；历史记录仍保留，不会物理删除；积分账本不受影响。取消只改状态并可在「已取消」中恢复，删除后不可撤销。',
+        submit: '确认删除' };
+    }
+    if (action.type === 'task.restore') {
+      if (target && target.cancelled && !target.deleted) {
+        return { title: '确认撤销取消', prompt: '恢复「' + title + '」后将回到取消前的状态，不新增积分或完成记录。', submit: '确认撤销取消' };
+      }
+      return { title: '确认恢复提醒', prompt: '恢复「' + title + '」后将按删除前状态呈现，不新增积分、完成或取消记录。', submit: '确认恢复提醒' };
+    }
+    return { title: '确认取消提醒',
+      prompt: '取消「' + title + '」只会把它标记为已取消，记录与历史完整保留；之后可在提醒页「已取消」中撤销恢复。取消不影响积分账本。',
+      submit: '确认取消提醒' };
+  }
   function isGiftDebit(action) { return action.type === 'reward.redeem' || action.type === 'redemption.approve'; }
   function taskHasEdits(form) {
     var original = form.originalTask, draft = form.data;
@@ -722,7 +743,7 @@
   }
   function staleTaskEditor() {
     var form = ui.form;
-    if (!form || form.kind !== 'task' || !form.data.id) return false;
+    if (!form || (form.kind !== 'task' && form.kind !== 'taskReschedule') || !form.data.id) return false;
     var current = find(state.tasks, form.data.id), original = form.originalTask;
     return !M.isActiveTask(current) || !original || Object.keys(original).some(function (key) {
       return original[key] !== current[key];
@@ -828,6 +849,10 @@
       if (taskHasEdits(ui.form)) { clearToast(); showError('请先保存修改，再更改完成状态。'); return; }
       if (!ui.form.originalTask.done) action.expectedFamilyDay = today();
       if (refreshTaskEditor()) { showError('家庭日期已变，请核对提醒后再完成。'); return; }
+    }
+    if (ui.form && ui.form.kind === 'task' && ui.form.data.id === action.taskId &&
+        (action.type === 'task.cancel' || action.type === 'task.delete' || action.type === 'task.restore') && taskHasEdits(ui.form)) {
+      clearToast(); showError('请先保存修改，再更改提醒状态。'); return;
     }
     if (reconcileSubmittedAwards()) return;
     var recoveringAward = submittedAwardDraft(action), binding = !recoveringAward && ui.form && ui.form.assistantDraft;
@@ -1120,10 +1145,15 @@
       }
     }
     if (redeemed && ui.form && ui.form.kind === 'rewards') markGiftRedeemed(ui.form, redeemed.rewardId);
-    var calendarWrite = tx.action.type === 'task.save' || isTaskRemoval(tx.action);
+    var calendarWrite = tx.action.type === 'task.save' || isTaskRemoval(tx.action) || tx.action.type === 'task.restore';
     if (calendarWrite) {
       var savedTask = tx.action.type === 'task.save' ? tx.action.task : find(state.tasks, tx.action.taskId);
-      if (savedTask) { discardOpenAwardPhotos(); ui.form = null; ui.stack = []; selectReminderDate(savedTask.date); }
+      if (savedTask) {
+        discardOpenAwardPhotos(); ui.form = null; ui.stack = [];
+        var jumpDate = savedTask.date;
+        if (tx.action.type !== 'task.save' && jumpDate < today()) jumpDate = today();
+        selectReminderDate(jumpDate);
+      }
     }
     var message = tx.message || '已保存';
     if (tx.action.type === 'points.categorizeBatch' && !tx.message) { message = '已批量整理分类'; }
@@ -1193,6 +1223,10 @@
     if (kind === 'task' && f.data.id) {
       var task = find(state.tasks, f.data.id);
       if (task) f.originalTask = clone(task);
+    }
+    if (kind === 'taskReschedule' && f.data.id) {
+      var rescheduleTask = find(state.tasks, f.data.id);
+      if (rescheduleTask) f.originalTask = clone(rescheduleTask);
     }
     if (kind === 'points') f.ledgerAward = ui.view === 'points' && ui.homeMode === 'points';
     if (kind === 'parentConfig') f.parentConfigured = meta.parent.configured;
@@ -1916,7 +1950,10 @@
       return facts(rows);
     } else {
       target = find(state.tasks, command.taskId);
-      rows = [[command.type === 'task.restore' ? '恢复提醒' : '取消提醒', target && target.title]];
+      var reviewTaskLabel = command.type === 'task.restore'
+        ? (target && target.cancelled && !target.deleted ? '撤销取消' : '恢复提醒')
+        : command.type === 'task.delete' ? '删除提醒' : '取消提醒';
+      rows = [[reviewTaskLabel, target && target.title]];
       if (target) rows.push(['原安排', target.date + ' · ' + (target.time || '仅加入当天清单')]);
     }
     return target ? facts(rows) : empty('记录已更新，请返回助手重新核对');
@@ -2222,13 +2259,43 @@
     var at = M.calendarParts(task.completedAt, calendarZone());
     return status + ' · ' + at.year + '年' + at.month + '月' + at.day + '日 ' + at.time;
   }
+  function taskStatusKey(task) {
+    if (task.cancelled && !task.deleted) return 'cancelled';
+    if (task.deleted) return 'deleted';
+    if (!task.done) return 'pending';
+    return task.completionStatus === 'completed_early' ? 'completed_early' : 'completed';
+  }
+  function taskStatusLabel(task) {
+    return { pending: '待完成', completed: '已完成', completed_early: '提前完成', cancelled: '已取消', deleted: '已删除' }[taskStatusKey(task)] || '待完成';
+  }
+  function taskToggleLabelFor(task) {
+    if (task.done) return task.completionStatus === 'completed_early' ? '撤销提前完成' : '撤销完成';
+    return '完成';
+  }
   function taskRow(t) {
     var status = t.done ? taskCompletionText(t) : t.snoozeUntil && new Date(t.snoozeUntil).getTime() > appClock().getTime() ? '稍后至 ' + niceTime(t.snoozeUntil).split(' ')[1] : t.ackAt ? '已知道' : '';
     if (!t.done && t.type === 'task' && t.date < today()) status = '原定' + niceDate(t.date) + (status ? ' · ' + status : ' · 尚未完成');
     var schedule = (t.done ? '原定 ' + niceDate(t.date) + ' ' : '') + (t.time || '当天');
     var openAction = isChildRole() ? 'task-detail' : 'task-edit', openTitle = (isChildRole() ? '查看提醒：' : '编辑提醒：') + t.title;
     var rowClass = (t.done ? 'is-done ' : '') + (t.completionStatus === 'completed_early' ? 'is-early ' : '') + (t.date < today() && !t.done ? 'is-overdue' : '');
-    return '<div class="task-row ' + rowClass + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '">' + button('task-toggle', icon('check'), 'task-complete ' + (t.done ? 'done' : ''), t.id, (t.done ? '撤销完成：' : '完成：') + t.title).replace('<button ', '<button aria-pressed="' + !!t.done + '" ') + button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(schedule) + '</b>' + (!t.done && t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle) + '</div>';
+    var toggleLabel = taskToggleLabelFor(t);
+    var actions = isChildRole() ? '' : '<div class="task-row-actions" role="group" aria-label="提醒操作：' + esc(t.title) + '">' +
+      button('task-toggle', toggleLabel, 'btn row-action task-action-complete ' + (t.done ? 'outline' : 'primary'), t.id, toggleLabel + '：' + t.title) +
+      button('task-cancel', '取消', 'btn outline row-action', t.id, '取消：' + t.title) +
+      button('task-reschedule', '改期', 'btn outline row-action', t.id, '改期：' + t.title) +
+      button('task-delete', '删除', 'btn danger row-action', t.id, '删除：' + t.title) +
+      '</div>';
+    var open = button(openAction, '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(schedule) + '</b>' + (!t.done && t.type === 'event' ? '<small>' + niceDate(t.date) + '</small>' : '') + (status ? '<small>' + esc(status) + '</small>' : '') + '</span>' + (t.note ? '<span class="task-note">' + esc(t.note) + '</span>' : '') + '</span>' + icon('chevron'), 'task-open', t.id, openTitle);
+    return '<div class="task-row ' + rowClass + '" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '"><div class="task-row-main">' + open + '</div>' + actions + '</div>';
+  }
+  function cancelledTaskRow(t) {
+    var schedule = '原定 ' + niceDate(t.date) + ' ' + (t.time || '当天');
+    var openTitle = '查看已取消提醒：' + t.title;
+    return '<div class="task-row cancelled-task" data-task-id="' + esc(t.id) + '" data-task-type="' + esc(t.type || 'task') + '" data-cancelled="true"><div class="task-row-main">' +
+      button('task-detail', '<span class="task-copy"><strong>' + esc(t.title) + '</strong><span class="task-time"><b>' + esc(schedule) + '</b><small>已取消</small></span></span>' + icon('chevron'), 'task-open', t.id, openTitle) +
+      '</div><div class="task-row-actions" role="group" aria-label="已取消提醒操作：' + esc(t.title) + '">' +
+      button('task-restore', '恢复', 'btn primary row-action', t.id, '恢复：' + t.title) +
+      button('task-delete', '删除', 'btn danger row-action', t.id, '删除：' + t.title) + '</div></div>';
   }
   function selectedReminderDate() { return ui.reminderDate || today(); }
   function selectReminderDate(date) {
@@ -2333,10 +2400,16 @@
     var toolbar = '<div class="reminder-toolbar"><div class="day-tabs">' + (events ? '<span class="events-label">重要事件</span>' :
       ['今天', '明天', '后天'].map(function (label, i) { return button('day', label, 'day-tab' + (date === day(i) ? ' active' : ''), String(i)); }).join('')) +
       '</div><div class="reminder-toolbar-actions">' + toggleCal + button('reminder-mode', events ? '回到日程' : '重要事件', 'text-button', events ? 'near' : 'events') + '</div></div>';
+    var cancelled = state.tasks.filter(function (t) { return t.cancelled && !t.deleted && (!events || t.type === 'event'); })
+      .sort(function (a, b) { return (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')); });
+    var cancelledSection = cancelled.length && !isChildRole()
+      ? '<section class="cancelled-tasks" data-region="cancelled-tasks"><div class="section-heading"><h3>已取消</h3><small>' + cancelled.length + ' 项</small></div><div class="cancelled-list">' + cancelled.map(cancelledTaskRow).join('') + '</div></section>'
+      : '';
     var agendaContent = '<div class="reminder-list">' + active.map(taskRow).join('') + (!active.length && !done.length && !overdue.length ? empty(events ? '暂无待处理的重要事件' : '这一天没有安排') : '') + '</div>' +
       (overdue.length ? '<section data-region="overdue-tasks"><h3 class="calendar-agenda-heading">之前未完成</h3><div class="reminder-list">' + overdue.map(taskRow).join('') + '</div></section>' : '') +
       (done.length ? '<details class="completed-list"><summary>已完成 ' + done.length + ' 项</summary>' + done.map(taskRow).join('') + '</details>' : '') +
-      (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '');
+      (!events && dayItems.preparation.length ? '<section class="advance-events" data-region="advance-events"><div class="section-heading"><h3>提前准备</h3><small>重要事件</small></div>' + dayItems.preparation.map(taskRow).join('') + '</section>' : '') +
+      cancelledSection;
     var selected = events ? {} : dayInfo(date);
     var agendaCol = '<div class="reminders-agenda-col"><h3 class="calendar-agenda-heading"><time datetime="' + date + '">' + niceDate(date) + '</time>的安排</h3>' +
       (selected.detail ? '<p class="calendar-note calendar-detail">' + selected.detail + '</p>' : '') + agendaContent + '</div>';
@@ -3292,8 +3365,24 @@
     } else if (f.kind === 'task') {
       title = d.id ? '编辑提醒' : '新增提醒'; submit = '保存提醒';
       var taskCompletionLabel = d.id && taskToggleLabel(f);
-      body = d.id && d.done ? '<p class="task-completion">' + esc(taskCompletionText(d)) + '</p>' : '';
-      body += '<div class="form-type-toggle">' + button('form-task-type', '普通待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field(d.done ? '原定日期' : '日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions">' + button('task-toggle', taskCompletionLabel, 'btn ' + (d.done ? 'outline' : 'primary'), d.id) + button('task-tomorrow', '改到明天', 'btn outline', d.id) + button('task-copy', '复制提醒', 'btn outline', d.id) + button('task-delete', '取消提醒', 'btn danger', d.id) + '</div>' : '');
+      body = d.id ? '<p class="task-status" data-task-status="' + (d.done ? (d.completionStatus === 'completed_early' ? 'completed_early' : 'completed') : 'pending') + '">状态：' + (d.done ? (d.completionStatus === 'completed_early' ? '提前完成' : '已完成') : '待完成') + '</p>' + (d.done ? '<p class="task-completion">' + esc(taskCompletionText(d)) + '</p>' : '') : '';
+      body += '<div class="form-type-toggle">' + button('form-task-type', '普通待办', 'day-tab ' + (d.type !== 'event' ? 'active' : ''), 'task') + button('form-task-type', '重要事件', 'day-tab ' + (d.type === 'event' ? 'active' : ''), 'event') + '</div><input type="hidden" name="type" value="' + esc(d.type || 'task') + '">' + field('事项', 'title', d.title || '', 'required maxlength="120"') + (d.type !== 'event' ? '<div class="date-shortcuts">' + ['今天', '明天', '后天'].map(function (label, i) { return button('form-day', label, 'day-tab ' + (d.date === day(i) ? 'active' : ''), String(i)); }).join('') + '</div>' : '') + '<div class="field-pair">' + field(d.done ? '原定日期' : '日期', 'date', d.date || today(), 'required' + (!d.id ? ' min="' + today() + '"' : ''), 'date') + field('时间（选填）', 'time', d.time || '', '', 'time') + '</div>' + (d.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '') + area('备注（选填）', 'note', d.note || '', 'maxlength="2000"') + (d.id ? '<div class="task-edit-actions" role="group" aria-label="提醒操作">' + button('task-toggle', taskCompletionLabel, 'btn ' + (d.done ? 'outline' : 'primary'), d.id, taskCompletionLabel + '：' + d.title) + button('task-cancel', '取消提醒', 'btn outline', d.id, '取消：' + d.title) + button('task-reschedule', '改期', 'btn outline', d.id, '改期：' + d.title) + button('task-delete', '删除提醒', 'btn danger', d.id, '删除：' + d.title) + '</div><div class="task-secondary-actions">' + button('task-copy', '复制提醒', 'text-button', d.id, '复制提醒：' + d.title) + '</div>' : '');
+    } else if (f.kind === 'taskReschedule') {
+      title = '改期提醒'; submit = '保存改期';
+      var rsTask = find(state.tasks, d.id);
+      if (!rsTask || !M.isActiveTask(rsTask)) { body = empty('这条提醒已更新，请返回重新打开'); submit = ''; }
+      else {
+        var rsMin = rsTask.date >= today() ? today() : rsTask.date;
+        var rsQuick = '<div class="date-shortcuts">' +
+          button('form-day', '今天', 'day-tab ' + (d.date === day(0) ? 'active' : ''), '0') +
+          button('task-tomorrow', '改到明天', 'day-tab ' + (d.date === day(1) ? 'active' : ''), rsTask.id, '改到明天') +
+          (rsTask.type === 'event' ? '' : button('form-day', '后天', 'day-tab ' + (d.date === day(2) ? 'active' : ''), '2')) +
+          '</div>';
+        body = facts([['提醒', rsTask.title], ['原定时间', niceDate(rsTask.date) + ' ' + (rsTask.time || '全天')]]) +
+          '<input type="hidden" name="type" value="' + esc(rsTask.type) + '">' + rsQuick +
+          '<div class="field-pair">' + field('日期', 'date', d.date || rsTask.date, 'required min="' + rsMin + '"', 'date') + field('时间（选填）', 'time', d.time !== undefined ? d.time : rsTask.time || '', '', 'time') + '</div>' +
+          (rsTask.type === 'event' ? field('提前天数', 'remindDays', d.remindDays || 0, 'min="0" max="365" step="1" inputmode="numeric"', 'number') : '');
+      }
     } else if (f.kind === 'reward') {
       title = d.id ? '编辑礼品' : '添加礼品'; submit = '保存礼品';
       body = field('礼品名称', 'name', d.name || '', 'required maxlength="120"') + field('所需积分', 'points', d.points || '', 'required min="1" step="1" inputmode="numeric"', 'number') + '<div class="field-pair">' + select('兑换日期', 'category', d.category || 'daily', [['daily', '每天'], ['weekend', '周末'], ['outing', '月底']]) + select('状态', 'enabled', d.enabled === false || d.enabled === 'false' ? 'false' : 'true', [['true', '启用'], ['false', '停用']]) + '</div>';
@@ -3386,12 +3475,14 @@
       title = td && td.type === 'event' ? '重要事件' : '提醒详情';
       if (!td || td.deleted) body = empty('这条提醒已不存在');
       else {
-        var tdStatus = td.done ? (td.completionStatus === 'completed_early' ? '提前完成' : '已完成') : td.snoozeUntil && new Date(td.snoozeUntil).getTime() > appClock().getTime() ? '稍后提醒' : td.ackAt ? '已知道' : '待完成';
+        var tdCancelled = !!td.cancelled;
+        var tdStatus = tdCancelled ? '已取消' : td.done ? (td.completionStatus === 'completed_early' ? '提前完成' : '已完成') : td.snoozeUntil && new Date(td.snoozeUntil).getTime() > appClock().getTime() ? '稍后提醒' : td.ackAt ? '已知道' : '待完成';
         var tdRows = [['事项', td.title], ['状态', tdStatus], ['原定日期', niceDate(td.date)], ['时间', td.time || '当天']];
         if (td.done && td.completedAt) tdRows.push(['完成时间', niceTime(td.completedAt)]);
         if (td.type === 'event' && td.remindDays > 0) tdRows.push(['提前提醒', td.remindDays + ' 天']);
-        body = facts(tdRows) + (td.note ? '<section class="points-record-detail-note"><h4>备注</h4><p>' + esc(td.note) + '</p></section>' : '');
-        footer = button('task-toggle', td.done ? '撤销完成' : '标记完成', 'btn ' + (td.done ? 'outline' : 'primary') + ' full', td.id);
+        body = '<p class="task-status" data-task-status="' + taskStatusKey(td) + '">状态：' + tdStatus + '</p>' + facts(tdRows) + (td.note ? '<section class="points-record-detail-note"><h4>备注</h4><p>' + esc(td.note) + '</p></section>' : '');
+        if (tdCancelled) footer = button('task-restore', '撤销取消', 'btn primary', td.id, '恢复：' + td.title) + button('task-delete', '删除提醒', 'btn danger', td.id, '删除：' + td.title);
+        else footer = button('task-toggle', td.done ? (td.completionStatus === 'completed_early' ? '撤销提前完成' : '撤销完成') : (isChildRole() ? '标记完成' : '完成'), 'btn ' + (td.done ? 'outline' : 'primary') + ' full', td.id, (td.done ? (td.completionStatus === 'completed_early' ? '撤销提前完成：' : '撤销完成：') : '完成：') + td.title);
       }
     } else if (f.kind === 'switchParent') {
       title = '切换到家长模式'; submit = '验证并切换';
@@ -3400,7 +3491,7 @@
       title = '指令'; sub = assistantLabel(); submit = ui.assistantBusy ? '整理中' : '发送';
       body = '<div class="voice-box">' + button('listen', icon('mic') + (recognition ? '停止听写' : '听写'), 'btn voice-start') + '<p id="voice-status">' + (recognition ? '听写中' : '') + '</p></div>' + area('指令内容', 'speech', d.speech || '', 'required maxlength="1000"') + (d.answer ? '<div class="assistant-answer" role="status">' + esc(d.answer) + '</div>' : '');
     }
-    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'editPoint', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'batchCategorize', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
+    var isEditor = ['points', 'pointRequest', 'reviewPointRequest', 'editPoint', 'switchParent', 'petBuy', 'request', 'approve', 'task', 'taskReschedule', 'taskAction', 'reward', 'pointItem', 'pointCategory', 'deleteCategory', 'awardCategory', 'batchCategorize', 'deleteRecord', 'homeRange', 'point-list', 'profile', 'petConfig', 'familySettings', 'parentConfig', 'parentDevice', 'assistantReview', 'voice'].indexOf(f.kind) >= 0;
     if (!chat && ['points', 'pointItem', 'point-list'].indexOf(f.kind) >= 0 && !isHomeAwardPicking(f)) actions = button('ai-toggle', icon('spark'), 'icon-button' + (f.aiOpen ? ' active' : ''), '', '指令填写').replace('<button ', '<button aria-expanded="' + !!f.aiOpen + '" ') + actions;
     if (submit) {
       var submitBusy = pending || (f.kind === 'voice' && ui.assistantBusy) || (f.kind === 'profile' && f.avatarBusy) || (['parentConfig', 'parentDevice'].indexOf(f.kind) >= 0 && parentDevice.busy);
@@ -3473,8 +3564,15 @@
       rows.push(['日期', action.task.date], ['时间', action.task.time || '全天']);
       if (action.task.note) rows.push(['备注', action.task.note]);
     }
-    else if (isTaskRemoval(action)) { target = find(state.tasks, action.taskId); rows = [['取消提醒', target ? target.title : '已更新']]; if (target) rows.push(['原定时间', target.date + ' ' + (target.time || '全天')]); }
-    else if (action.type === 'task.restore') { target = find(state.tasks, action.taskId); rows = [['恢复提醒', target ? target.title : '已更新']]; }
+    else if (isTaskAction(action)) {
+      target = find(state.tasks, action.taskId);
+      var taskSummaryLabel = action.type === 'task.delete' ? '删除提醒' : action.type === 'task.restore' ? (target && target.cancelled && !target.deleted ? '撤销取消' : '恢复提醒') : '取消提醒';
+      rows = [[taskSummaryLabel, target ? target.title : '已更新']];
+      if (target) rows.push(['原定时间', target.date + ' ' + (target.time || '全天')]);
+      if (action.type === 'task.cancel') rows.push(['历史记录', '保留，不删除'], ['积分账本', '不受影响']);
+      if (action.type === 'task.delete') rows.push(['清理范围', '提醒列表、日历、提前提醒与通知'], ['历史记录', '保留，不物理删除'], ['积分账本', '不受影响']);
+      if (action.type === 'task.restore') rows.push(['恢复状态', target && target.cancelled && !target.deleted ? '回到取消前状态' : '按删除前状态呈现']);
+    }
     else if (action.type === 'profile.update') rows = [['孩子', action.childName], ['头像', action.childAvatar ? '照片' : '文字']];
     else if (action.type === 'parent.configure') rows = [['验证方式', action.method === 'math' ? '算术题' : 'PIN']];
     else rows = [['孩子', action.childName || state.childName], ['月底兑换天数', action.settings ? action.settings.monthEndDays : state.settings.monthEndDays]];
@@ -3506,10 +3604,11 @@
     if (action.type === 'redemption.approve' || action.type === 'reward.redeem') {
       return { title: '确认兑换', subtitle: '核对礼品与扣分', prompt: '请核对礼品和本次扣分。', submit: skipParent ? '确认兑换' : '去家长验证' };
     }
+    if (isTaskAction(action)) { var taskCopy = taskReviewCopy(action); return { title: taskCopy.title, subtitle: '', prompt: taskCopy.prompt, submit: taskCopy.submit }; }
     var label = { 'reward.save': '保存礼品', 'reward.delete': '删除礼品', 'pointItem.save': '保存常用行为', 'pointItem.delete': '删除常用行为',
       'points.update': '修改加分记录', 'points.delete': '删除加分记录', 'redemption.delete': '删除兑换记录',
       'points.request': '提交加分申请', 'points.approve': '通过加分申请', 'points.reject': '拒绝加分申请',
-      'task.save': '保存提醒', 'task.cancel': '取消提醒', 'task.delete': '取消提醒', 'task.restore': '恢复提醒', 'pet.buy': '购买道具' }[action.type];
+      'task.save': '保存提醒', 'task.cancel': '取消提醒', 'task.delete': '删除提醒', 'task.restore': '撤销取消/恢复提醒', 'pet.buy': '购买道具' }[action.type];
     return { title: label || '确认本次操作', subtitle: '', prompt: '请核对下方内容。', submit: '确认' + (label || '') };
   }
   function parentContent() {
@@ -3518,6 +3617,7 @@
     var deletingRecord = a.tx.action.type === 'points.delete' || a.tx.action.type === 'redemption.delete', ledgerAward = isLedgerAward(a);
     var editingAwardCategory = confirming && !a.recoveryAward && !a.tx.homeAwardConfirm && a.tx.action.type === 'points.add' && a.tx.form && a.tx.form.kind === 'points';
     var review = confirming || a.tx.deviceAttempt ? parentReviewCopy(a) : null, prompt = '';
+    var taskReview = isTaskAction(a.tx.action) ? taskReviewCopy(a.tx.action) : null;
     if (confirming) prompt = review.prompt;
     else if (setup) prompt = '请家长设置 6 位 PIN，保护每一次加分和兑换。';
     else if (a.phase === 'verify') prompt = a.method === 'math' ? '请家长完成算术验证后继续。' : '请家长输入 PIN，验证后完成本次操作。';
@@ -3532,6 +3632,7 @@
         ? (a.tx.action.restorePoints ? '删除后将移除这条加分记录并扣回相应积分。' : '删除后将移除这条加分记录，总积分与剩余积分保持不变。')
         : (a.tx.action.restorePoints ? '删除后将移除这条兑换记录并退回相应积分。' : '删除后将移除这条兑换记录，已花积分与剩余积分保持不变。'));
     }
+    if (taskReview) prompt = (setup ? '请先设置家长 PIN。' : '') + taskReview.prompt;
     var ledgerReview = ledgerAward || a.tx.ledgerRedemption, summaryContent;
     if (ledgerAward) summaryContent = ledgerAwardSummary(a.tx.action, editingAwardCategory);
     else if (a.tx.ledgerRedemption) {
@@ -3559,13 +3660,19 @@
     }
     var parentBusy = !!(a.busy || pending), reviewBlocked = confirming && !a.recoveryAward && (!awardPhotosReady(a.tx.form) || (!a.tx.homeAwardConfirm && awardCategoryProblem(a.tx.form))), dangerous = deletingItem || deletingReward || deletingRecord || isTaskRemoval(a.tx.action);
     if (dangerous) {
-      var verb = deletingItem || deletingReward || deletingRecord ? '删除' : '取消';
+      var verb = deletingItem || deletingReward || deletingRecord || a.tx.action.type === 'task.delete' ? '删除' : '取消';
       if (a.phase === 'verify') submit = '验证并' + verb;
       else if (a.phase === 'setup') submit = '设置并' + verb;
       else if (a.phase === 'saving') submit = verb + '中';
       else if (a.phase === 'retry') submit = '重试' + verb;
     }
-    var title = deletingItem ? '确认删除常用行为' : deletingReward ? '确认删除礼品' : deletingRecord ? (a.tx.action.type === 'points.delete' ? '确认删除加分记录' : '确认删除兑换记录') : review ? review.title : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
+    if (a.tx.action.type === 'task.restore') {
+      if (a.phase === 'verify') submit = '验证并恢复';
+      else if (a.phase === 'setup') submit = '设置并恢复';
+      else if (a.phase === 'saving') submit = '恢复中';
+      else if (a.phase === 'retry') submit = '重试恢复';
+    }
+    var title = deletingItem ? '确认删除常用行为' : deletingReward ? '确认删除礼品' : deletingRecord ? (a.tx.action.type === 'points.delete' ? '确认删除加分记录' : '确认删除兑换记录') : taskReview ? taskReview.title : review ? review.title : setup ? '设置家长PIN' : a.tx.action.type === 'parent.configure' ? '修改家长PIN' : '家长验证';
     var subtitle = ledgerReview || isCategoryAction(a.tx.action.type) ? '' : review ? review.subtitle : local ? '本机' : '共享';
     return sheet(title, subtitle, '<form id="parent-form" class="sheet-form" novalidate><p id="parent-error" class="form-error" role="alert" hidden></p><div class="sheet-body">' + body + '</div><div class="sheet-footer">' + button('parent-cancel', a.tx.homeAwardConfirm ? '返回' : '返回修改', 'btn outline') + '<button type="submit"' + (confirming ? ' data-action="points-confirm"' : '') + ' class="btn ' + (dangerous ? 'danger-primary' : 'primary') + '" aria-busy="' + parentBusy + '"' + (parentBusy || reviewBlocked ? ' disabled' : '') + '>' + esc(submit) + '</button></div></form>', true);
   }
@@ -3731,6 +3838,11 @@
     if (f.kind === 'approve') { var req = find(state.requests, f.data.requestId), reward = req && find(state.rewards, req.rewardId); if (!M.sameRequestedGift(req, reward) || req.status !== 'pending') throw new Error('申请已更新'); return { type: 'redemption.approve', requestId: req.id, expectedPoints: reward.points * (req.quantity || 1), note: (v.note || '').trim() }; }
     if (f.kind === 'taskAction') return { type: f.data.type, taskId: f.data.taskId, minutes: f.data.type === 'task.snooze' ? 10 : undefined };
     if (f.kind === 'task') return { type: 'task.save', task: { id: f.data.id, type: v.type, title: v.title.trim(), date: v.date, time: v.time, note: (v.note || '').trim(), remindDays: Number(v.remindDays || 0) } };
+    if (f.kind === 'taskReschedule') {
+      var rsTarget = find(state.tasks, f.data.id);
+      if (!rsTarget || !M.isActiveTask(rsTarget)) throw new Error('事项不存在');
+      return { type: 'task.save', task: { id: rsTarget.id, type: rsTarget.type, title: rsTarget.title, date: v.date, time: v.time, note: rsTarget.note || '', remindDays: rsTarget.type === 'event' ? Number(v.remindDays || 0) : 0 } };
+    }
     if (f.kind === 'reward') return { type: 'reward.save', reward: { id: f.data.id, name: v.name.trim(), points: Number(v.points), category: v.category, enabled: v.enabled === 'true', icon: { daily: 'pencil', weekend: 'burger', outing: 'mountain' }[v.category] } };
     if (f.kind === 'pointItem') {
       if (f.data.id && !find(state.pointItems, f.data.id)) throw new Error('常用项不存在');
@@ -3837,7 +3949,7 @@
       else familyGame.open(action);
       return;
     }
-    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-edit', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-delete', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
+    if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-edit', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-cancel', 'task-delete', 'task-reschedule', 'task-restore', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
     if (AwardPhotos && action.indexOf('award-photo-') === 0) {
       if (pending) return;
       if (action === 'award-photo-history' && !ui.auth) {
@@ -4066,11 +4178,19 @@
     else if (action === 'reminder-mode') { ui.reminderMode = id; render(false); }
     else if (action === 'task-new') openForm('task', { type: ui.reminderMode === 'events' ? 'event' : 'task', date: selectedReminderDate(), time: '', note: '' }, true);
     else if (action === 'task-edit') { task = find(state.tasks, id); if (M.isActiveTask(task)) openForm('task', task); }
-    else if (action === 'task-detail') { task = find(state.tasks, id); if (M.isActiveTask(task)) openForm('taskDetail', { taskId: task.id }); }
+    else if (action === 'task-detail') { task = find(state.tasks, id); if (task && !task.deleted) openForm('taskDetail', { taskId: task.id }); }
     else if (action === 'task-toggle') { task = find(state.tasks, id); beginAction({ type: 'task.toggle', taskId: id }, task && task.done ? '已撤销完成' : '提醒已完成'); }
+    else if (action === 'task-cancel') { task = find(state.tasks, id); if (task && M.isActiveTask(task)) beginAction({ type: 'task.cancel', taskId: id }, '提醒已取消。'); }
+    else if (action === 'task-delete') { task = find(state.tasks, id); if (task && !task.deleted) beginAction({ type: 'task.delete', taskId: id }, '提醒已删除。'); }
+    else if (action === 'task-restore') { task = find(state.tasks, id); if (task && (task.cancelled || task.deleted)) beginAction({ type: 'task.restore', taskId: id }, '已恢复提醒。'); }
+    else if (action === 'task-reschedule') {
+      task = find(state.tasks, id);
+      if (!task || !M.isActiveTask(task)) return;
+      if (ui.form && ui.form.kind === 'task' && ui.form.data.id === task.id && taskHasEdits(ui.form)) { clearToast(); showError('请先保存修改，再改期。'); return; }
+      openForm('taskReschedule', clone(task));
+    }
     else if (action === 'task-ack') beginAction({ type: 'task.ack', taskId: id }, '已收到');
     else if (action === 'task-snooze') beginAction({ type: 'task.snooze', taskId: id, minutes: 10 }, '已延后10分钟');
-    else if (action === 'task-delete') beginAction({ type: 'task.cancel', taskId: id }, '提醒已取消。');
     else if (action === 'task-tomorrow') { rememberDraft(); task = clone(ui.form.data); task.date = day(1); ui.form.data = task; render(false); toast('日期 · 明天'); }
     else if (action === 'task-copy') { rememberDraft(); copy = clone(ui.form.data); delete copy.id; copy.date = day(1); copy.done = false; openForm('task', copy); }
     else if (action === 'form-task-type') { rememberDraft(); ui.form.data.type = id; render(false); }
@@ -4317,6 +4437,7 @@
           ? (oldCatRow.archived ? '已启用分类「' + action.category.name + '」'
             : (oldCatRow.name !== action.category.name ? '已改名为「' + action.category.name + '」' : '已更新「' + action.category.name + '」的备注'))
           : '已新建「' + action.category.name + '」')
+        : action.type === 'task.save' && ui.form && ui.form.kind === 'taskReschedule' ? '已改期。'
         : '已保存。';
       beginAction(action, message, confirmed ? 'confirmed' : null);
     } catch (e) { showError(errorText(e)); }

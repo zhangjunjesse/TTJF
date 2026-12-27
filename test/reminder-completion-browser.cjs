@@ -54,10 +54,14 @@ Q.execute(async () => {
     piano = (await stored()).state.tasks[0].id;
     await open(today, piano);
     assert.equal(await text(toggle), '标记完成');
-    await click(a('task-tomorrow'));
     await B.fillForm(page, {title: '改期练琴'});
     await checkDraft();
     await Q.shot(page, 'draft-retained');
+    await click(Q.save);
+    await Q.settled(page);
+    await B.navigate(page, 'reminders');
+    await click(a('task-reschedule', piano));
+    await click(a('task-tomorrow', piano));
     await click(Q.save);
     await Q.settled(page);
     await open(tomorrow, piano);

@@ -664,7 +664,7 @@ test('v14 SaaS calendar, reminders, points timestamps and midnight follow Shangh
     const state = h.api.get().state; state.tasks = [{ id: 'due', type: 'task', title: '上海到点', date: '2026-11-16', time: '15:59', remindDays: 0, deleted: false, done: false, note: '', createdAt: NOW.toISOString() }, { id: 'later', type: 'task', title: '上海未到点', date: '2026-11-16', time: '16:01', remindDays: 0, deleted: false, done: false, note: '', createdAt: NOW.toISOString() }];
     assert.deepEqual(Array.from(h.api.due(), t => t.id), ['due']);
     const action = h.api.makeAction({ kind: 'points' }, { name: '校准时间', points: '5', reason: '', recordTime: '16:00' }); assert.equal(action.at, '2026-11-16T08:00:00.000Z');
-    h.api.open('task', { id: 'due', type: 'event', title: '重要事件', date: '2026-11-16', time: '18:00', remindDays: 7 }); h.click('task-tomorrow', 'due', true);
+    h.api.open('task', { id: 'due', type: 'event', title: '重要事件', date: '2026-11-16', time: '18:00', remindDays: 7 }); h.click('task-reschedule', 'due', true); h.click('task-tomorrow', 'due', true);
     assert.equal(h.api.get().ui.form.data.type, 'event'); assert.equal(h.api.get().ui.form.data.remindDays, 7); assert.equal(h.api.get().ui.form.data.date, '2026-11-17');
     h.advance(8 * 3600 * 1000); assert.equal(h.api.today(), '2026-11-17'); assert.equal(h.api.clock(), '00:00'); assert.equal(h.api.playStatus().familyDay, '2026-11-17');
   } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
