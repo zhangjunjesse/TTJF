@@ -189,3 +189,13 @@ test('the family game package ships the pinned frame and its server engine only'
     assert.equal(isPathIgnoredByDockerignore(file, rules), true, file);
   }
 });
+
+test('release metadata module ships in the Docker context while generated release-info.json stays out', () => {
+  const rules = parseDockerignoreRules(read('.dockerignore'));
+  const docker = read('Dockerfile.saas');
+  assert.match(docker, /COPY --chown=node:node saas \.\/saas/);
+  assert.equal(isPathIgnoredByDockerignore('saas/release-info.cjs', rules), false);
+  assert.equal(isPathIgnoredByDockerignore('release-info.json', rules), true, 'a generated release file must not be baked into the image');
+  for (const variable of ['TTJF_RELEASE_VERSION', 'TTJF_RELEASE_UPDATED_AT']) assert.match(read('compose.production.yml'), new RegExp(variable));
+  assert.match(read('.gitignore'), /^\/release-info\.json$/m);
+});

@@ -44,3 +44,6 @@ __pycache__/
 # Built from the private game repository during release assembly.
 /games/taoxi-grove/index.html.gz
 /saas/taoxi-grove.cjs
+
+# Generated per release directory by tools/write-release-info.cjs.
+/release-info.json

@@ -12,6 +12,7 @@ const { createAuth } = require('./saas/auth.cjs');
 const { createFamilies } = require('./saas/families.cjs');
 const { games: familyCatalog, createFamilyGames } = require('./saas/family-games.cjs');
 const { createBusiness } = require('./saas/business.cjs');
+const { resolveReleaseInfo } = require('./saas/release-info.cjs');
 const { MAX_UPLOAD_JSON_BYTES } = require('./saas/award-photos.cjs');
 const { createLifecycle } = require('./saas/lifecycle.cjs');
 const { createClientAddress } = require('./saas/network.cjs');
@@ -127,7 +128,8 @@ async function createSaasServer(options = {}) {
   const auth = createAuth({ store, mail, now, publicOrigin, cookieName, secureCookie: new URL(publicOrigin).protocol === 'https:', reportError });
   const families = createFamilies({ store, auth, mail, now, publicOrigin });
   const familyGames = createFamilyGames({ store, auth, now });
-  const business = createBusiness({ store, auth, now, assistant });
+  const releaseInfo = resolveReleaseInfo({ explicit: options.releaseInfo, env: options.env || process.env, rootDir, releaseInfoPath: options.releaseInfoPath });
+  const business = createBusiness({ store, auth, now, assistant, release: releaseInfo });
   const lifecycle = createLifecycle({ store, auth, now });
   let partnerGames;
   try {
