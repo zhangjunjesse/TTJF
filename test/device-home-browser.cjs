@@ -804,8 +804,10 @@ async function sync() {
     assert.deepEqual(originalCategories, [['habits', '5 分'], ['study', '3 分']]);
     await click(page, a('home-week')); await page.waitForSelector(week);
     const baseline = await readSummary();
-    assert.deepEqual(baseline.stats, [8, 2, 2]);
+    assert.deepEqual(baseline.stats, [8, 2, 2, 4]);
     assert.deepEqual(baseline.days.slice(0, 2).map(day => [day.date, day.open]), [['11月20日', true], ['11月19日', false]]);
+    await click(page, a('week-cat-sort', 'count'));
+    await click(page, a('week-cat-zeros'));
     await click(page, week + ' ' + a('week-tab', 'daily'));
     await click(page, daySummary(1)); await click(page, daySummary(2));
     await page.setViewport({ width: 390, height: 480 });
@@ -837,7 +839,9 @@ async function sync() {
       assert.ok(responses.some(row => row.status === 200 && row.familyId === familyId && row.revision === saved.revision && row.hasRemoteAward),
         'the real browser poll receives the committed award and its exact family revision');
       assert.equal(afterPosition.form, 'homeWeek', 'the same summary stays open without closing or reopening');
-      assert.deepEqual(after.stats, [15, 3, 2], 'the open summary displays the new earned points, award count and active days');
+      assert.ok(await page.$('[data-action="week-cat-sort"][data-id="count"][aria-checked="true"]'));
+      assert.ok(await page.$('[data-action="week-cat-zeros"][aria-checked="true"]'));
+      assert.deepEqual(after.stats, [15, 3, 2, 5], 'the open summary displays the new earned points, award count and active days');
       assert.deepEqual(after.days.slice(0, 2).map(day => [day.date, day.count, day.points]),
         [['11月20日', 2, 12], ['11月19日', 1, 3]], 'the open summary updates its actual per-day totals');
       assert.deepEqual(after.days[0].records.find(row => row.name === '合成远端轮询加分'),

@@ -866,9 +866,9 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .points-week-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .points-summary-range { color: #5c636e; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .points-week-filter { display: flex; align-items: center; min-width: 0; max-width: 55%; color: #5c636e; font-size: 13px; }
-.points-week-filter select { min-width: 0; max-width: 100%; min-height: 36px; height: 36px; padding: 0 10px; border: 1px solid #d2dde9; border-radius: 999px; color: #1e242e; background: #ffffff; font: inherit; font-size: 16px; font-weight: 550; }
+.points-week-filter select { min-width: 0; max-width: 100%; min-height: 48px; height: 48px; padding: 0 10px; border: 1px solid #d2dde9; border-radius: 999px; color: #1e242e; background: #ffffff; font: inherit; font-size: 16px; font-weight: 550; }
 .week-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin: 0 0 14px; padding: 3px; border: 0; border-radius: 14px; background: #f1efe8; box-shadow: none; }
-.week-tabs .day-tab { min-width: 0; min-height: 44px; padding: 8px 4px; border: 0; border-radius: 11px; color: var(--ledger-muted, #5c636e); background: transparent; box-shadow: none; font-size: 14px; font-weight: 500; line-height: 20px; }
+.week-tabs .day-tab { min-width: 0; min-height: 48px; padding: 8px 4px; border: 0; border-radius: 11px; color: var(--ledger-muted, #5c636e); background: transparent; box-shadow: none; font-size: 14px; font-weight: 500; line-height: 20px; }
 .week-tabs .day-tab.active { color: #2a5182; background: #ffffff; box-shadow: 0 1px 3px rgba(30, 36, 46, .08); font-weight: 650; }
 .week-tab-panel[hidden] { display: none; }
 .trend-focus { padding-block: 14px; }
@@ -876,12 +876,18 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .trend-focus p { margin: 4px 0; color: var(--trend-muted); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .trend-focus p strong { margin-right: 10px; color: var(--trend-ink); font-size: 22px; line-height: 29px; overflow-wrap: anywhere; }
 .trend-focus .points-trend-chart { margin-bottom: 0; }
-.points-summary-stats { display: grid; grid-template-columns: minmax(0, 1.25fr) repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 20px; }
+.points-summary-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 20px; }
 .points-summary-stats > div { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 87px; padding: 11px 8px; border: 1px solid #e6e3dc; border-radius: 14px; background: #f7f6f2; text-align: center; }
 .points-summary-stats strong { color: #1e242e; font-size: 24px; line-height: 30px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.points-summary-stats strong.points-small-amount { font-size: 12px; line-height: 18px; }
+.points-summary-stats strong.points-small-amount small { display: block; }
 .points-summary-stats strong small { color: #5c636e; font-size: 13px; font-weight: 500; }
 .points-summary-stats span, .points-summary-stats > div > small { color: #5c636e; font-size: 11.5px; line-height: 17px; overflow-wrap: anywhere; }
 .points-summary-stats .stat-prev { align-items: center; }
+.points-summary-stats .stat-prev span { max-width: 100%; }
+@media (min-width: 700px) {
+  .points-summary-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .points-summary-stats .stat-delta { padding: 1px 6px; font-size: 10.5px; margin-right: 0; }
 .points-summary-section { margin-top: 18px; }
 .week-tab-panel > .points-summary-section:first-child { margin-top: 4px; }
@@ -891,11 +897,34 @@ body[data-world-route="authorization"].sheet-open:has(.ledger-award-dialog) .app
 .points-category-insight strong { margin: 0; }
 .insight-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; color: #2a5182; background: #ffffff; font-size: 11px; font-weight: 650; line-height: 16px; font-style: normal; }
 .insight-tag.is-muted { color: #7c5629; background: #f8f3ea; margin-right: 6px; }
-.points-category-change { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 6px 4px; border: 0; color: #2e578b; background: transparent; text-align: left; font: inherit; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; cursor: pointer; }
+.points-category-change { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 6px 4px; border: 0; color: #2e578b; background: transparent; text-align: left; font: inherit; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; cursor: pointer; }
 .points-category-change > .icon { flex: none; }
 .points-category-table { width: 100%; table-layout: fixed; border-collapse: collapse; color: #1e242e; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .points-category-table th, .points-category-table td { text-align: right; vertical-align: middle; padding: 8px 3px; border-bottom: 1px solid #e6e3dc; overflow-wrap: anywhere; }
-.points-category-table th:first-child { width: 30%; text-align: left; }
+.points-category-table th:first-child { width: 21%; text-align: left; }
+.points-category-table th:nth-child(3) { width: 23%; }
+.week-category-link { width: 100%; min-height: 48px; padding: 0; border: 0; background: transparent; color: #2a5182; text-align: left; font: inherit; overflow-wrap: anywhere; }
+.week-category-link .icon { width: 12px; height: 12px; margin: 0; }
+.week-category-controls, .cat-overview { display: flex; justify-content: space-between; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin: 10px 0 6px; }
+.cat-metric-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 12px; background: #edf2f8; }
+.cat-metric-btn, .week-zeros { padding: 0 10px; min-width: 48px; min-height: 48px; border-radius: 10px; border: 0; background: transparent; color: #405875; font-size: 13px; font-weight: 550; }
+.cat-metric-btn[aria-checked="true"] { color: #22436c; font-weight: 700; background: white; box-shadow: 0 1px 3px rgba(29, 55, 88, .16); }
+.week-category-link, .cat-metric-btn, .week-zeros { cursor: pointer; }
+.week-zeros { display: flex; gap: 6px; align-items: center; padding: 0 3px; }
+.week-zeros::before { content: ''; width: 30px; height: 18px; border-radius: 12px; background: radial-gradient(circle at 9px, white 6px, transparent 7px) #787e87; }
+.week-zeros[aria-checked="true"]::before { background: radial-gradient(circle at 21px, white 6px, transparent 7px) #2e578b; }
+@media (max-width: 699px) {
+  .points-category-table, .points-category-table tbody, .points-category-table caption { display: block; }
+  .points-category-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .points-category-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid #e6e3dc; padding-bottom: 8px; }
+  .points-category-table tbody th:first-child { grid-column: 1 / -1; width: auto; padding: 0; border: 0; }
+  .points-category-table tbody td { text-align: left; padding: 3px 0; border: 0; }
+  .points-category-table tbody td::before { display: block; color: #5c636e; font-size: 12px; }
+  .points-category-table tbody td:nth-child(2)::before { content: '本期积分 · 占比'; }
+  .points-category-table tbody td:nth-child(3)::before { content: '次数 · 活跃天数'; }
+  .points-category-table tbody td:nth-child(4)::before { content: '上期'; }
+  .points-category-table tbody td:nth-child(5)::before { content: '环比'; }
+}
 .points-category-table thead th, .points-category-table small, .points-category-table caption { color: #5c636e; font-weight: 500; font-size: 12px; }
 .points-category-table small { display: block; }
 .points-category-table caption { caption-side: bottom; padding-top: 8px; text-align: left; }
@@ -1853,8 +1882,11 @@ body .saas-main .saas-card {
   .cat-period-btn:not(.is-active):hover { color: #1e242e; }
 }
 .cat-summary-bar {
-  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px;
-  margin: 14px 0 0;
+  display: flex; flex-direction: column; min-width: 0;
+}
+.cat-kpi-strip {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px;
+  font-size: 12px; font-variant-numeric: tabular-nums; color: #5c636e; overflow-wrap: anywhere;
 }
 .cat-total {
   color: #1e242e; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -.03em; font-variant-numeric: tabular-nums;
@@ -1864,7 +1896,7 @@ body .saas-main .saas-card {
 .cat-range-slot { min-width: 0; max-width: 100%; }
 .cat-range-text { color: #5c636e; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .cat-range-btn {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 32px; padding: 4px 10px;
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 48px; padding: 4px 10px;
   border: 1px solid #d2dde9; border-radius: 999px; background: #edf2f8; color: #2a5182;
   font: inherit; font-size: 12px; font-weight: 600; line-height: 16px; cursor: pointer; font-variant-numeric: tabular-nums;
 }
@@ -1879,13 +1911,10 @@ body .saas-main .saas-card {
   display: flex; flex-direction: column; justify-content: flex-end; min-height: 204px; margin: 14px 0 0;
 }
 .cat-bar-chart {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); align-items: end; gap: 6px; width: 100%;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 8px 2px; width: 100%;
 }
-.cat-bar-chart[data-bar-count="1"] { grid-template-columns: minmax(0, 76px); justify-content: center; }
-.cat-bar-chart[data-bar-count="2"] { grid-template-columns: repeat(2, minmax(0, 76px)); justify-content: center; gap: 20px; }
-.cat-bar-chart[data-bar-count="3"] { grid-template-columns: repeat(3, minmax(0, 76px)); justify-content: center; gap: 16px; }
 .cat-bar-col {
-  display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 48px;
+  display: flex; flex: 1 0 var(--bar-min); max-width: max(76px, var(--bar-min)); flex-direction: column; align-items: center; min-width: 48px; min-height: 48px;
   padding: 4px 2px 6px; border: 0; border-radius: 10px; background: transparent;
   color: #1e242e; font: inherit; text-align: center; cursor: pointer;
 }
@@ -1918,11 +1947,12 @@ body .saas-main .saas-card {
 }
 .cat-bar-meta { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; min-width: 0; margin-top: 7px; }
 .cat-bar-name {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  display: block;
   min-height: 30px; max-width: 100%; color: #1e242e; font-size: 12px; font-weight: 550; line-height: 15px;
   word-break: keep-all; overflow-wrap: anywhere;
 }
 .cat-bar-count { color: #5c636e; font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cat-bar-share { color: #2a5182; font: 600 12px/16px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 .cat-bar-empty {
   display: grid; place-content: center; justify-items: center; gap: 4px;
   min-height: 184px; padding: 16px 12px; border: 1px dashed #e0ddd5; border-radius: 14px; background: #faf9f5; text-align: center;
@@ -1959,7 +1989,7 @@ body .saas-main .saas-card {
 }
 .other-cat-list li + li { border-top: 1px solid #efede7; }
 .other-cat-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 72px auto 12px; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 16% minmax(0, 42%) 12px; align-items: center; gap: 10px;
   width: 100%; min-height: 52px; padding: 10px 14px; border: 0; background: transparent;
   color: #1e242e; text-align: left; font: inherit; cursor: pointer;
 }
@@ -1969,9 +1999,9 @@ body .saas-main .saas-card {
 .other-cat-name { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .other-cat-track { display: block; height: 7px; border-radius: 999px; background: #efede7; overflow: hidden; }
 .other-cat-track i { display: block; height: 100%; border-radius: 999px; background: #2e578b; }
-.other-cat-val { white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+.other-cat-val { overflow-wrap: anywhere; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
 .other-cat-val b { color: #1e242e; font-weight: 700; }
-.other-cat-val small { color: #5c636e; }
+.other-cat-val small { display: block; color: #5c636e; }
 .other-cat-row > .icon { width: 12px; height: 12px; margin: 0; color: #78808a; }
 .category-list-lead {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -2017,6 +2047,10 @@ body .saas-main .saas-card {
 .category-delete-trigger .icon { width: 16px; height: 16px; margin: 0; }
 
 /* Level 2 keeps the donut in the seven-day summary sheet. */
+.points-week-detail .trend-share-top { flex-wrap: wrap; gap: 2px 6px; }
+.points-week-detail .trend-share-top b { max-width: 100%; overflow-wrap: anywhere; }
+.points-week-detail .trend-share-name > span { white-space: normal; overflow-wrap: anywhere; }
+.points-week-detail .trend-donut-center strong { font-size: 12px; }
 .points-week-detail .trend-mix { margin: 10px 0 14px; padding: 14px; border: 1px solid #ebe8e1; border-radius: 16px; background: #f7f6f2; }
 
 /* Tier 3 · same shell, rows separated only by hairlines. */
@@ -2044,7 +2078,8 @@ body .saas-main .saas-card {
   .points-home .trend-week-stats small { font-size: 10.5px; line-height: 15px; }
   .points-home .trend-week-stats .stat-delta { display: inline-block; margin-bottom: 1px; }
   .cat-period-btn { font-size: 12px; padding-inline: 2px; }
-  .cat-bar-chart { gap: 3px; }
+  .cat-bar-chart { gap: 6px 2px; }
+  .cat-bar-chart[data-bar-count="6"] .cat-bar-col { flex-basis: max(30%, var(--bar-min)); }
   .cat-bar-fill { width: min(26px, 78%); }
   .cat-bar-val { font-size: 12px; }
   .cat-bar-col.is-compact .cat-bar-val { font-size: 10.5px; }
@@ -2061,7 +2096,7 @@ body .saas-main .saas-card {
 }
 @media (forced-colors: active) {
   .cat-period-seg, .other-cat-list, .category-uncat-card, .cat-bar-empty { border: 1px solid CanvasText; }
-  .cat-period-btn.is-active { border: 2px solid Highlight; }
+  .cat-period-btn.is-active, .cat-metric-btn[aria-checked="true"], .week-zeros[aria-checked="true"] { border: 2px solid Highlight; }
   .cat-bar-fill, .other-cat-track i { background: Highlight; forced-color-adjust: none; }
 }
 @media (min-width: 960px) and (min-aspect-ratio: 11/10) {

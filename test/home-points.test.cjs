@@ -98,7 +98,7 @@ test('weekly categories compare recorded encouragement with the preceding seven 
   const html = Home.summaryBody({summary:Home.analyze({state,now,zone})});
   assert.match(html, /<span class="insight-tag">增长最多<\/span><strong>学习<\/strong><span>5 分 · 1 次（较上个 7 天 \+3 分）<\/span>/);
   assert.match(html, /11月8日至11月14日/);
-  assert.match(html, /<th scope="row">未分类<\/th>/);
+  assert.match(html, /<th scope="row"><button [^>]*data-action="home-category" data-id="">未分类<\/button><\/th>/);
   assert.match(html, /data-action="point-categories"/);
   const blank = Home.summaryBody({summary:Home.analyze({state:empty(),now,zone})});
   assert.match(blank, /这两周暂无加分记录/);
@@ -387,7 +387,12 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.doesNotMatch(chart, />家务<|>生活习惯</);
   const weekSummaryHtml = Home.summaryBody({ state, summary });
   assert.match(weekSummaryHtml, /学习[\s\S]*9 分[\s\S]*3 次/);
-  assert.match(weekSummaryHtml, /<th scope="row">家务<\/th>/);
+  assert.match(weekSummaryHtml, /<th scope="row"><button [^>]*data-action="home-category" data-id="chores">家务<\/button><\/th>/);
+  assert.match(weekSummaryHtml, /亲子运动（已归档）/);
+  assert.match(weekSummaryHtml, /3 次 · 2 天<small>次均 3 分/);
+  assert.match(weekSummaryHtml, /9 分<\/b><small>69%/);
+  assert.doesNotMatch(weekSummaryHtml, /生活习惯|% 增长|能力/);
+  assert.match(Home.summaryBody({ state, summary, includeZeros: true }), /生活习惯/);
   assert.equal(JSON.stringify(state), before);
 
   const filtered = Home.summaryBody({ state, summary, categoryId: 'study' });
@@ -519,7 +524,8 @@ test('home renders inline photo icon badges without photo text and modularizes s
   const summary = Home.analyze({ state, now, zone });
   const homeHtml = Home.render({ summary });
   assert.doesNotMatch(homeHtml, /张照片<\/span>/);
-  assert.doesNotMatch(homeHtml, /\d+\/7 天/);
+  assert.match(homeHtml, /class="cat-kpi-strip"><span>活跃 1\/7 天<\/span><span>次均 5 分<\/span>/);
+  assert.doesNotMatch(homeHtml.replace('活跃 1/7 天', ''), /\d+\/7 天/);
   assert.match(homeHtml, /class="points-record-photo-badge"[^>]*aria-label="2 张照片"/);
   const overviewHtml = Home.summaryBody({ state, summary });
   assert.match(overviewHtml, /data-week-tab="overview"/);
@@ -589,6 +595,8 @@ test('home category bar chart hides zero-point categories, rolls >6 categories i
   const chartHtml = Home.categoryTrend({ state, summary: sum7 });
   assert.match(chartHtml, /1\.2万<\/b><small>分<\/small>/);
   assert.match(chartHtml, /学习，12000 分，1 次/);
+  assert.match(chartHtml, /cat-bar-share">&lt;1%/);
+  assert.match(Home.categoryTrend({summary: frequent}), /健康，9 分，2 次，次数占比 22%/);
   assert.match(chartHtml, /data-action="home-other-categories"/);
   assert.match(chartHtml, /其他<br>2 类/);
   assert.doesNotMatch(chartHtml, />家务<|>阅读</);

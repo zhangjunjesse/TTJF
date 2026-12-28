@@ -284,7 +284,7 @@ async function verifyHomePresentation(session) {
   assert.ok(accessible.profile.name.includes(report.fixture.childName), 'Profile accessible name identifies the child');
   assert.match(accessible.profile.name, /头像|资料/, 'Profile accessible name explains its purpose');
   assert.match(accessible.recentLink.name, /记录/, 'Recent-record arrow has a meaningful accessible name');
-  assert.match(accessible.weekLink.name, /小结/, 'Weekly arrow has a meaningful accessible name');
+  assert.match(accessible.weekLink.name, /查看近\s*7\s*天分类加分报表/, 'Weekly arrow has a meaningful accessible name');
   assert.match(accessible.awardLink.name, /加分/, 'Award button has an accessible name');
   assert.deepEqual(accessible.heading, { role: 'heading', name: '成长积分册', ignored: false, level: 1 }, 'Home title keeps its level-one screen-reader heading semantics');
   assert.equal(p.titleCount, 1, 'Points home has one semantic page title');
@@ -297,7 +297,7 @@ async function verifyHomePresentation(session) {
   assert.notEqual(p.intro.display, 'none'); assert.equal(p.intro.visibility, 'visible');
   assert.equal(p.recentLink.action, 'records'); assert.equal(p.weekLink.action, 'home-week'); assert.equal(p.awardLink.action, 'add-points');
   assert.ok(p.awardLink.height >= 44 && p.awardLink.width >= 44, 'The primary award action has a touch-sized target');
-  assert.ok(p.weekLink.text.includes('小结'), 'The trend links to its full summary');
+  assert.ok(p.weekLink.text.includes('分类报表'), 'The trend links to its full summary');
   report.headerWalletGap = report.initial.regions.wallet.y - report.initial.regions.header.bottom;
   report.checks.push('All widths keep child name and camera without upload captions, a visually hidden accessible h1, a named award action and an accessible weekly summary');
   if (width <= 699) {
@@ -503,7 +503,7 @@ async function scenario() {
   assert.deepEqual(env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method)), [], 'No API mutation during capture or cancelled profile');
   assert.deepEqual(Q.report.pageErrors, [], 'No uncaught browser errors');
   report.checks.push('Synthetic ' + familyPreset + ' ledger ' + expected.total + ' earned / ' + expected.spent + ' spent / ' + expected.available + ' available; today ' + expected.today + ' points / ' + expected.count + ' awards; ' + expected.history + ' historical award rows',
-    'No horizontal overflow', 'Seven chart labels each stay on one line', 'Capture, scroll and cancelled profile preserve database and make no mutations', 'No browser page errors');
+    'No horizontal overflow', 'Category labels fit within two lines', 'Capture, scroll and cancelled profile preserve database and make no mutations', 'No browser page errors');
   if (acceptance === 'final') report.checks.push('Primary actions and view switch reachable initially with 48px targets');
   else report.checks.push('Baseline capture leaves final presentation and initial-target acceptance gates unrun');
   report.finalSourceHashes = sourceHashes();
