@@ -364,6 +364,15 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.deepEqual(rows.get('exercise').dailyPoints, [0, 0, 0, 0, 0, 0, 3]);
   assert.deepEqual(rows.get('').dailyPoints, [0, 0, 0, 1, 0, 0, 0]);
   assert.equal(rows.get('study').previousPoints, 10);
+  assert.equal(rows.get('study').activeDays, 2);
+  assert.equal(rows.get('study').avgPoints, 3);
+  assert.equal(rows.get('study').pointsDelta, -1);
+  assert.equal(rows.get('study').countDelta, 2);
+  assert.equal(rows.get('exercise').archived, true);
+  assert.equal(rows.get('chores').avgPoints, null);
+  assert.equal(summary.activeDays, 4);
+  assert.equal(summary.avgPoints, 2.6);
+  assert.deepEqual(summary.zeroCategories.map(c => c.name), ['生活习惯']);
   for (const row of rows.values()) assert.equal(row.dailyPoints.reduce((total, n) => total + n, 0), row.points);
   assert.deepEqual(summary.days.map((_, i) => [...rows.values()].reduce((total, row) => total + row.dailyPoints[i], 0)),
     summary.days.map(day => day.points));
@@ -565,6 +574,16 @@ test('home category bar chart hides zero-point categories, rolls >6 categories i
   assert.deepEqual(sum7.chartBars.map(b => b.name), ['学习', '运动', '生活习惯', '音乐', '编程', '其他 2 类', '未分类']);
   assert.equal(sum7.chartBars[5].points, 20);
   assert.equal(sum7.chartBars[5].count, 2);
+  assert.equal(sum7.chartBars[5].pointsShare, 20 / 12140 * 100);
+  assert.equal(sum7.chartBars[5].countShare, 25);
+  const frequent = Home.analyze({ state: { ...state, points: state.points.concat([
+    { ...point('more', now, 1, '锻炼'), categoryId: byName('健康') }
+  ]) }, now, zone, metric: 'count' });
+  assert.deepEqual(frequent.chartBars.map(b => b.name), ['健康', '学习', '运动', '生活习惯', '音乐', '其他 2 类', '未分类']);
+  assert.equal(frequent.chartBars[0].countShare, 2 / 9 * 100);
+  assert.equal(frequent.chartBars[0].activeDays, 1);
+  assert.equal(frequent.chartBars[5].points, 32);
+  assert.deepEqual(frequent.otherCategories.map(c => c.name), ['编程', '社交']);
   assert.deepEqual(sum7.otherCategories.map(c => c.name), ['社交', '健康']);
 
   const chartHtml = Home.categoryTrend({ state, summary: sum7 });

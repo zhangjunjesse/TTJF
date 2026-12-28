@@ -118,7 +118,7 @@
   function resolvePeriod(options, today, zone) {
     options = options || {};
     var period = options.period || '7', from, to = today, label, previousLabel;
-    if (period === 'custom' && isDateKey(options.from, zone) && isDateKey(options.to, zone) && options.from <= options.to && options.to <= today) {
+    if (period === 'custom' && options.from >= '2000-01-01' && isDateKey(options.from, zone) && isDateKey(options.to, zone) && options.from <= options.to && options.to <= today) {
       from = options.from; to = options.to; label = '这段时间'; previousLabel = '上个同周期';
     } else if (period === '30') {
       from = M.addDays(today, -29, zone); label = '近 30 天'; previousLabel = '上个 30 天';
@@ -136,6 +136,22 @@
       dateLabel: dateLabel(key), shortDate: shortDate(key), points: 0, count: 0, records: [] };
   }
 
+  function average(points, count) { return count ? Math.round(points / count * 10) / 10 : null; }
+  function share(part, total) { return total ? part / total * 100 : 0; }
+  function shareText(percent) { return percent > 0 && percent < 1 ? '<1%' : Math.round(percent) + '%'; }
+  function compareCategories(metric) {
+    return function (a, b) {
+      return b[metric] - a[metric] || b.points - a.points || b.count - a.count || a.order - b.order;
+    };
+  }
+  function categoryMetrics(row, earned, count) {
+    row.avgPoints = average(row.points, row.count);
+    row.pointsShare = share(row.points, earned);
+    row.countShare = share(row.count, count);
+    row.pointsDelta = row.points - row.previousPoints;
+    row.countDelta = row.count - row.previousCount;
+    return row;
+  }
   function analyze(options) {
     options = options || {};
     var state = options.state, zone = options.zone, now = options.now === undefined ? new Date() : options.now;
@@ -169,6 +185,7 @@
       if (timestamp < startAt || timestamp >= endAt) return;
       record.day = M.dateKey(record.at, zone);
       var category = categories.get(record.categoryId) || categories.get('');
+      record.categoryId = category ? category.categoryId : '';
       record.categoryName = category ? category.name : '未分类';
       if (record.day < report.from) {
         previous.earned += record.points; previous.count += 1;
@@ -202,43 +219,41 @@
     });
     previous.activeDays = previousDates.size;
 
-    var catalogOrder = Object.create(null);
-    M.pointCategories(state).forEach(function (cat, idx) { catalogOrder[cat.id] = idx; });
-    var scored = [], uncatRow = null;
+    var metric = options.metric === 'count' ? 'count' : 'points';
+    var zeroCategories = [], catalog = M.pointCategories(state);
+    catalog.forEach(function (cat, index) {
+      var row = categories.get(cat.id);
+      if (row) {
+        row.order = index;
+        row.archived = cat.archived;
+      } else if (!cat.archived) {
+        zeroCategories.push(categoryMetrics({ categoryId: cat.id, name: cat.name, order: index,
+          points: 0, count: 0, activeDays: 0, previousPoints: 0, previousCount: 0 }, earned, count));
+      }
+    });
+    var uncatRow = categories.get('');
+    if (uncatRow) uncatRow.order = catalog.length;
     report.rows.forEach(function (row) {
-      if (!row.points || row.points <= 0) return;
-      if (row.categoryId === '') uncatRow = row;
-      else scored.push(row);
+      row.activeDays = row.dailyPoints.filter(function (points) { return points > 0; }).length;
+      categoryMetrics(row, earned, count);
     });
-    scored.sort(function (a, b) {
-      var oa = catalogOrder[a.categoryId] === undefined ? 9999 : catalogOrder[a.categoryId];
-      var ob = catalogOrder[b.categoryId] === undefined ? 9999 : catalogOrder[b.categoryId];
-      return b.points - a.points || b.count - a.count || oa - ob;
-    });
-    var top = scored.length > 6 ? scored.slice(0, 5) : scored.slice();
+    var scored = report.rows.filter(function (row) { return row.categoryId && row.count; }).sort(compareCategories(metric));
+    var chartBars = scored.length > 6 ? scored.slice(0, 5) : scored.slice();
     var rest = scored.length > 6 ? scored.slice(5) : [];
-    var chartBars = top.map(function (row) {
-      return { categoryId: row.categoryId, name: row.name, points: row.points, count: row.count };
-    });
     if (rest.length) {
-      chartBars.push({
-        categoryId: '__other__',
-        name: '其他 ' + rest.length + ' 类',
-        restCount: rest.length,
-        points: rest.reduce(function (sum, row) { return sum + row.points; }, 0),
-        count: rest.reduce(function (sum, row) { return sum + row.count; }, 0),
-        other: true
-      });
+      var restPoints = awardedPoints(rest);
+      var restCount = rest.reduce(function (sum, row) { return sum + row.count; }, 0);
+      chartBars.push({ categoryId: '__other__', name: '其他 ' + rest.length + ' 类', other: true, restCount: rest.length,
+        points: restPoints, count: restCount, pointsShare: share(restPoints, earned), countShare: share(restCount, count) });
     }
-    if (uncatRow) {
-      chartBars.push({ categoryId: '', name: '未分类', points: uncatRow.points, count: uncatRow.count, uncat: true });
-    }
+    if (uncatRow && uncatRow.count) { uncatRow.uncat = true; chartBars.push(uncatRow); }
 
     return { today: today, zone: zone, period: periodInfo.period, periodLabel: periodInfo.label,
       previousLabel: periodInfo.previousLabel, periodDays: periodInfo.days,
       from: periodInfo.from, to: periodInfo.to, rangeLabel: periodInfo.rangeLabel,
       totals: totals, earned: earned, count: count, activeDays: activeDays, todayEarned: todayEarned, todayCount: todayCount,
-      categoryReport: report, previous: previous, chartBars: chartBars, otherCategories: rest,
+      avgPoints: average(earned, count), pointsDelta: earned - previous.earned, countDelta: count - previous.count,
+      metric: metric, zeroCategories: zeroCategories, categoryReport: report, previous: previous, chartBars: chartBars, otherCategories: rest,
       days: days, behaviors: groupBehaviors(records, state.pointItems), recent: ledger.slice(0, 3).map(function (row) {
         var parts = M.calendarParts(row.at, zone);
         row.day = parts.date;
