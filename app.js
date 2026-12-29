@@ -37,7 +37,7 @@
     var compact = window.innerWidth < 700 || window.innerHeight < 520;
     return savedHomeMode() || (compact ? 'points' : 'companion');
   }
-  function freshUI() { return { view: 'points', childTab: 'home', homePeriod: '7', homeCustomRange: null, reminderDate: '', reminderMode: 'near', reminderCalendarOpen: true, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
+  function freshUI() { return { view: 'points', childTab: 'home', homePeriod: '7', homeCatMetric: 'points', homeCustomRange: null, reminderDate: '', reminderMode: 'near', reminderCalendarOpen: true, trendExpanded: false, filter: 'all', history: 'points', form: null, stack: [], auth: null, sound: false, display: false, assistantBusy: false, petReaction: 'idle', petMessage: '', homeFeedback: '', careBusy: false, petTab: 'bag', petTouches: 0 }; }
   var ui = freshUI();
   function currentRole() { return saas && SaaS && SaaS.deviceRole ? SaaS.deviceRole() : 'parent'; }
   function isChildRole() { return saas && currentRole() === 'child'; }
@@ -2025,8 +2025,8 @@
     var from = period === 'custom' && ui.homeCustomRange ? ui.homeCustomRange.from : '';
     var to = period === 'custom' && ui.homeCustomRange ? ui.homeCustomRange.to : '';
     if (ui.summaryState !== state || ui.summaryDate !== date || ui.summaryRevision !== revision ||
-        ui.summaryPeriod !== period || ui.summaryFrom !== from || ui.summaryTo !== to) {
-      ui.summary = window.FamilyHomePoints.analyze({ state: state, today: date, zone: calendarZone(), period: period, from: from, to: to });
+        ui.summary.metric !== ui.homeCatMetric || ui.summaryPeriod !== period || ui.summaryFrom !== from || ui.summaryTo !== to) {
+      ui.summary = window.FamilyHomePoints.analyze({ state: state, today: date, zone: calendarZone(), period: period, from: from, to: to, metric: ui.homeCatMetric });
       ui.summaryState = state; ui.summaryDate = date; ui.summaryRevision = revision;
       ui.summaryPeriod = period; ui.summaryFrom = from; ui.summaryTo = to;
     }
@@ -3196,7 +3196,7 @@
     var chooseGift = f.kind === 'request' && !f.assistantDraft && !isChildRole(), alreadyRequested = false;
     if (f.kind === 'behaviorPicker') return behaviorPickerContent();
     if (f.kind === 'homeInbox') { title = homeInboxTitle(); f.openedRevision = revision; ui.inboxKey = homeInboxKey(); body = '<div id="home-inbox-body">' + homeInboxBody() + '</div>'; }
-    else if (f.kind === 'homeWeek') { var s = homeSummary(); title = s.period === '7' ? '近七日积分' : (s.periodLabel || '分类') + '积分小结'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: s, categoryId: d.categoryId, behaviorKey: d.behaviorKey, weekTab: d.weekTab || 'overview', icon: icon, button: button }); }
+    else if (f.kind === 'homeWeek') { var s = homeSummary(); title = s.period === '7' ? '近七日分类报表' : s.periodLabel + '分类报表'; body = window.FamilyHomePoints.summaryBody({ state: state, summary: s, categoryId: d.categoryId, behaviorKey: d.behaviorKey, weekTab: d.weekTab || 'overview', sort: d.sort, includeZeros: d.includeZeros, icon: icon, button: button }); }
     else if (f.kind === 'homeOtherCategories') { var otherSum = homeSummary(); title = '其他 ' + (otherSum.otherCategories || []).length + ' 类'; body = window.FamilyHomePoints.otherCategoriesBody({ state: state, summary: otherSum, icon: icon, button: button }); footer = button('form-close', '好的', 'btn outline full'); }
     else if (f.kind === 'homeRange') { var rangeFrom = d.from || homeSummary().from, rangeTo = d.to || today(), rangeOk = checkHomeRange(rangeFrom, rangeTo, today()).ok; title = '选择时间'; body = homeRangeBody(f); footer = button('form-close', '取消', 'btn outline'); submit = '查看'; submitBlocked = !rangeOk; }
     else if (f.kind === 'records') { title = d.source === 'rewards' ? '兑换记录' : '积分记录'; body = recordsBody(); }
@@ -3949,6 +3949,7 @@
       else familyGame.open(action);
       return;
     }
+    if (isChildRole() && ['home-week', 'home-period', 'home-range-edit', 'home-cat-metric', 'home-other-categories', 'home-category', 'home-all-categories', 'home-behavior', 'week-cat-sort', 'week-cat-zeros', 'week-tab'].indexOf(action) >= 0) return;
     if (isChildRole() && ['saas-account', 'profile-edit', 'avatar-choose', 'avatar-remove', 'add-points', 'points-new', 'book-preset', 'choose-point', 'all-behaviors', 'edit-award-category', 'point-categories', 'point-category-new', 'point-category-edit', 'point-category-delete', 'point-list', 'reward-list', 'gift-redeem-now', 'redemption-approve', 'reward-new', 'reward-edit', 'reward-delete', 'record-edit', 'record-delete', 'point-item-new', 'point-item-edit', 'point-item-delete', 'task-new', 'task-edit', 'task-cancel', 'task-delete', 'task-reschedule', 'task-restore', 'task-tomorrow', 'task-copy', 'task-detail', 'task-toggle', 'task-ack', 'task-snooze', 'family-settings', 'parent-config', 'parent-device-toggle', 'point-request-review', 'point-request-reject', 'export', 'ai-toggle', 'ai-fill', 'listen-context', 'voice', 'switch-to-child', 'assistant-open'].indexOf(action) >= 0) return;
     if (AwardPhotos && action.indexOf('award-photo-') === 0) {
       if (pending) return;
@@ -4009,6 +4010,10 @@
       catch (e) { toast('浏览器无法更改本机首页'); return; }
       render(false); toast(saas ? '下次打开积分首页' : '下次打开时按窗口大小选择首页');
     }
+    else if (action === 'home-cat-metric' && (id === 'count' || id === 'points')) {
+      ui.homeCatMetric = id;
+      render(false);
+    }
     else if (action === 'home-period') {
       if (id === 'custom') openForm('homeRange', { from: ui.homeCustomRange ? ui.homeCustomRange.from : homeSummary().from, to: ui.homeCustomRange ? ui.homeCustomRange.to : today() });
       else if (['7', '30', 'month'].indexOf(id) >= 0 && ui.homePeriod !== id) { ui.homePeriod = id; render(false); }
@@ -4025,6 +4030,14 @@
       if (action === 'home-behavior') weekScope.behaviorKey = id;
       openForm('homeWeek', weekScope);
       ui.recordHomeReturn = true;
+    }
+    else if (action === 'week-cat-sort' && ui.form && ui.form.kind === 'homeWeek' && ['points', 'count', 'pointsDelta'].indexOf(id) >= 0) {
+      ui.form.data.sort = id;
+      render(false);
+    }
+    else if (action === 'week-cat-zeros' && ui.form && ui.form.kind === 'homeWeek') {
+      ui.form.data.includeZeros = !ui.form.data.includeZeros;
+      render(false);
     }
     else if (action === 'week-tab' && ui.form && ui.form.kind === 'homeWeek' && ['overview', 'behaviors', 'daily'].indexOf(id) >= 0) {
       ui.form.data.weekTab = id;

@@ -98,7 +98,7 @@ test('weekly categories compare recorded encouragement with the preceding seven 
   const html = Home.summaryBody({summary:Home.analyze({state,now,zone})});
   assert.match(html, /<span class="insight-tag">增长最多<\/span><strong>学习<\/strong><span>5 分 · 1 次（较上个 7 天 \+3 分）<\/span>/);
   assert.match(html, /11月8日至11月14日/);
-  assert.match(html, /<th scope="row">未分类<\/th>/);
+  assert.match(html, /<th scope="row"><button [^>]*data-action="home-category" data-id="">未分类<\/button><\/th>/);
   assert.match(html, /data-action="point-categories"/);
   const blank = Home.summaryBody({summary:Home.analyze({state:empty(),now,zone})});
   assert.match(blank, /这两周暂无加分记录/);
@@ -364,6 +364,15 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.deepEqual(rows.get('exercise').dailyPoints, [0, 0, 0, 0, 0, 0, 3]);
   assert.deepEqual(rows.get('').dailyPoints, [0, 0, 0, 1, 0, 0, 0]);
   assert.equal(rows.get('study').previousPoints, 10);
+  assert.equal(rows.get('study').activeDays, 2);
+  assert.equal(rows.get('study').avgPoints, 3);
+  assert.equal(rows.get('study').pointsDelta, -1);
+  assert.equal(rows.get('study').countDelta, 2);
+  assert.equal(rows.get('exercise').archived, true);
+  assert.equal(rows.get('chores').avgPoints, null);
+  assert.equal(summary.activeDays, 4);
+  assert.equal(summary.avgPoints, 2.6);
+  assert.deepEqual(summary.zeroCategories.map(c => c.name), ['生活习惯']);
   for (const row of rows.values()) assert.equal(row.dailyPoints.reduce((total, n) => total + n, 0), row.points);
   assert.deepEqual(summary.days.map((_, i) => [...rows.values()].reduce((total, row) => total + row.dailyPoints[i], 0)),
     summary.days.map(day => day.points));
@@ -378,7 +387,12 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.doesNotMatch(chart, />家务<|>生活习惯</);
   const weekSummaryHtml = Home.summaryBody({ state, summary });
   assert.match(weekSummaryHtml, /学习[\s\S]*9 分[\s\S]*3 次/);
-  assert.match(weekSummaryHtml, /<th scope="row">家务<\/th>/);
+  assert.match(weekSummaryHtml, /<th scope="row"><button [^>]*data-action="home-category" data-id="chores">家务<\/button><\/th>/);
+  assert.match(weekSummaryHtml, /亲子运动（已归档）/);
+  assert.match(weekSummaryHtml, /3 次 · 2 天<small>次均 3 分/);
+  assert.match(weekSummaryHtml, /9 分<\/b><small>69%/);
+  assert.doesNotMatch(weekSummaryHtml, /生活习惯|% 增长|能力/);
+  assert.match(Home.summaryBody({ state, summary, includeZeros: true }), /生活习惯/);
   assert.equal(JSON.stringify(state), before);
 
   const filtered = Home.summaryBody({ state, summary, categoryId: 'study' });
@@ -394,6 +408,17 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.match(previousOnly, /近 7 天记了 0 次/);
   assert.match(previousOnly, /记录了 5 分，1 次/);
   assert.doesNotMatch(previousOnly, /<polyline|周六打球|周日阅读/);
+});
+
+test('category dates follow the Shanghai reporting day, including a single past day', () => {
+  const state = empty();
+  state.points = [{ ...point('reading', '2026-11-20T15:59:59Z', 3), categoryId: 'study' }];
+  const detail = to => Home.summaryBody({ state, now, zone, period: 'custom', from: '2026-11-20', to, categoryId: 'study' });
+  const single = detail('2026-11-20');
+  assert.doesNotMatch(single, /NaN|Infinity|viewBox="0 0 0 /);
+  assert.match(single, /datetime="2026-11-20"[^>]*>11\.20<\/time>/);
+  assert.match(single, /每日分类获分。学习。11月20日 3 分/);
+  assert.match(detail('2026-11-21'), /datetime="2026-11-21"[^>]*>今天<\/time>/);
 });
 
 test('an open category keeps its scope after another device reclassifies the last award', () => {
@@ -510,7 +535,8 @@ test('home renders inline photo icon badges without photo text and modularizes s
   const summary = Home.analyze({ state, now, zone });
   const homeHtml = Home.render({ summary });
   assert.doesNotMatch(homeHtml, /张照片<\/span>/);
-  assert.doesNotMatch(homeHtml, /\d+\/7 天/);
+  assert.match(homeHtml, /class="cat-kpi-strip"><span>活跃 1\/7 天<\/span><span>次均 5 分<\/span>/);
+  assert.doesNotMatch(homeHtml.replace('活跃 1/7 天', ''), /\d+\/7 天/);
   assert.match(homeHtml, /class="points-record-photo-badge"[^>]*aria-label="2 张照片"/);
   const overviewHtml = Home.summaryBody({ state, summary });
   assert.match(overviewHtml, /data-week-tab="overview"/);
@@ -565,11 +591,23 @@ test('home category bar chart hides zero-point categories, rolls >6 categories i
   assert.deepEqual(sum7.chartBars.map(b => b.name), ['学习', '运动', '生活习惯', '音乐', '编程', '其他 2 类', '未分类']);
   assert.equal(sum7.chartBars[5].points, 20);
   assert.equal(sum7.chartBars[5].count, 2);
+  assert.equal(sum7.chartBars[5].pointsShare, 20 / 12140 * 100);
+  assert.equal(sum7.chartBars[5].countShare, 25);
+  const frequent = Home.analyze({ state: { ...state, points: state.points.concat([
+    { ...point('more', now, 1, '锻炼'), categoryId: byName('健康') }
+  ]) }, now, zone, metric: 'count' });
+  assert.deepEqual(frequent.chartBars.map(b => b.name), ['健康', '学习', '运动', '生活习惯', '音乐', '其他 2 类', '未分类']);
+  assert.equal(frequent.chartBars[0].countShare, 2 / 9 * 100);
+  assert.equal(frequent.chartBars[0].activeDays, 1);
+  assert.equal(frequent.chartBars[5].points, 32);
+  assert.deepEqual(frequent.otherCategories.map(c => c.name), ['编程', '社交']);
   assert.deepEqual(sum7.otherCategories.map(c => c.name), ['社交', '健康']);
 
   const chartHtml = Home.categoryTrend({ state, summary: sum7 });
   assert.match(chartHtml, /1\.2万<\/b><small>分<\/small>/);
   assert.match(chartHtml, /学习，12000 分，1 次/);
+  assert.match(chartHtml, /cat-bar-share">&lt;1%/);
+  assert.match(Home.categoryTrend({summary: frequent}), /健康，9 分，2 次，次数占比 22%/);
   assert.match(chartHtml, /data-action="home-other-categories"/);
   assert.match(chartHtml, /其他<br>2 类/);
   assert.doesNotMatch(chartHtml, />家务<|>阅读</);

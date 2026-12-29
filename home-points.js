@@ -118,7 +118,7 @@
   function resolvePeriod(options, today, zone) {
     options = options || {};
     var period = options.period || '7', from, to = today, label, previousLabel;
-    if (period === 'custom' && isDateKey(options.from, zone) && isDateKey(options.to, zone) && options.from <= options.to && options.to <= today) {
+    if (period === 'custom' && options.from >= '2000-01-01' && isDateKey(options.from, zone) && isDateKey(options.to, zone) && options.from <= options.to && options.to <= today) {
       from = options.from; to = options.to; label = '这段时间'; previousLabel = '上个同周期';
     } else if (period === '30') {
       from = M.addDays(today, -29, zone); label = '近 30 天'; previousLabel = '上个 30 天';
@@ -136,6 +136,22 @@
       dateLabel: dateLabel(key), shortDate: shortDate(key), points: 0, count: 0, records: [] };
   }
 
+  function average(points, count) { return count ? Math.round(points / count * 10) / 10 : null; }
+  function share(part, total) { return total ? part / total * 100 : 0; }
+  function shareText(percent) { return percent > 0 && percent < 1 ? '<1%' : Math.round(percent) + '%'; }
+  function compareCategories(metric) {
+    return function (a, b) {
+      return b[metric] - a[metric] || b.points - a.points || b.count - a.count || a.order - b.order;
+    };
+  }
+  function categoryMetrics(row, earned, count) {
+    row.avgPoints = average(row.points, row.count);
+    row.pointsShare = share(row.points, earned);
+    row.countShare = share(row.count, count);
+    row.pointsDelta = row.points - row.previousPoints;
+    row.countDelta = row.count - row.previousCount;
+    return row;
+  }
   function analyze(options) {
     options = options || {};
     var state = options.state, zone = options.zone, now = options.now === undefined ? new Date() : options.now;
@@ -169,6 +185,7 @@
       if (timestamp < startAt || timestamp >= endAt) return;
       record.day = M.dateKey(record.at, zone);
       var category = categories.get(record.categoryId) || categories.get('');
+      record.categoryId = category ? category.categoryId : '';
       record.categoryName = category ? category.name : '未分类';
       if (record.day < report.from) {
         previous.earned += record.points; previous.count += 1;
@@ -202,43 +219,41 @@
     });
     previous.activeDays = previousDates.size;
 
-    var catalogOrder = Object.create(null);
-    M.pointCategories(state).forEach(function (cat, idx) { catalogOrder[cat.id] = idx; });
-    var scored = [], uncatRow = null;
+    var metric = options.metric === 'count' ? 'count' : 'points';
+    var zeroCategories = [], catalog = M.pointCategories(state);
+    catalog.forEach(function (cat, index) {
+      var row = categories.get(cat.id);
+      if (row) {
+        row.order = index;
+        row.archived = cat.archived;
+      } else if (!cat.archived) {
+        zeroCategories.push(categoryMetrics({ categoryId: cat.id, name: cat.name, order: index,
+          points: 0, count: 0, activeDays: 0, previousPoints: 0, previousCount: 0 }, earned, count));
+      }
+    });
+    var uncatRow = categories.get('');
+    if (uncatRow) uncatRow.order = catalog.length;
     report.rows.forEach(function (row) {
-      if (!row.points || row.points <= 0) return;
-      if (row.categoryId === '') uncatRow = row;
-      else scored.push(row);
+      row.activeDays = row.dailyPoints.filter(function (points) { return points > 0; }).length;
+      categoryMetrics(row, earned, count);
     });
-    scored.sort(function (a, b) {
-      var oa = catalogOrder[a.categoryId] === undefined ? 9999 : catalogOrder[a.categoryId];
-      var ob = catalogOrder[b.categoryId] === undefined ? 9999 : catalogOrder[b.categoryId];
-      return b.points - a.points || b.count - a.count || oa - ob;
-    });
-    var top = scored.length > 6 ? scored.slice(0, 5) : scored.slice();
+    var scored = report.rows.filter(function (row) { return row.categoryId && row.count; }).sort(compareCategories(metric));
+    var chartBars = scored.length > 6 ? scored.slice(0, 5) : scored.slice();
     var rest = scored.length > 6 ? scored.slice(5) : [];
-    var chartBars = top.map(function (row) {
-      return { categoryId: row.categoryId, name: row.name, points: row.points, count: row.count };
-    });
     if (rest.length) {
-      chartBars.push({
-        categoryId: '__other__',
-        name: '其他 ' + rest.length + ' 类',
-        restCount: rest.length,
-        points: rest.reduce(function (sum, row) { return sum + row.points; }, 0),
-        count: rest.reduce(function (sum, row) { return sum + row.count; }, 0),
-        other: true
-      });
+      var restPoints = awardedPoints(rest);
+      var restCount = rest.reduce(function (sum, row) { return sum + row.count; }, 0);
+      chartBars.push({ categoryId: '__other__', name: '其他 ' + rest.length + ' 类', other: true, restCount: rest.length,
+        points: restPoints, count: restCount, pointsShare: share(restPoints, earned), countShare: share(restCount, count) });
     }
-    if (uncatRow) {
-      chartBars.push({ categoryId: '', name: '未分类', points: uncatRow.points, count: uncatRow.count, uncat: true });
-    }
+    if (uncatRow && uncatRow.count) { uncatRow.uncat = true; chartBars.push(uncatRow); }
 
     return { today: today, zone: zone, period: periodInfo.period, periodLabel: periodInfo.label,
       previousLabel: periodInfo.previousLabel, periodDays: periodInfo.days,
       from: periodInfo.from, to: periodInfo.to, rangeLabel: periodInfo.rangeLabel,
       totals: totals, earned: earned, count: count, activeDays: activeDays, todayEarned: todayEarned, todayCount: todayCount,
-      categoryReport: report, previous: previous, chartBars: chartBars, otherCategories: rest,
+      avgPoints: average(earned, count), pointsDelta: earned - previous.earned, countDelta: count - previous.count,
+      metric: metric, zeroCategories: zeroCategories, categoryReport: report, previous: previous, chartBars: chartBars, otherCategories: rest,
       days: days, behaviors: groupBehaviors(records, state.pointItems), recent: ledger.slice(0, 3).map(function (row) {
         var parts = M.calendarParts(row.at, zone);
         row.day = parts.date;
@@ -300,17 +315,20 @@
     '<path d="M0 -3.6 L3.6 0 0 3.6 -3.6 0Z"/>',
     '<rect x="-2.7" y="-2.7" width="5.4" height="5.4"/>'
   ];
-  function lineChart(days, rows) {
+  function lineChart(summary, rows) {
+    var days = summary.days;
     var maximum = Math.max.apply(null, rows.map(function (row) { return Math.max.apply(null, row.dailyPoints); }));
     if (!maximum) return '';
     var ceiling = chartCeiling(maximum), intervals = days.length - 1;
     var lines = rows.map(function (row, series) {
       var values = row.dailyPoints.map(function (n) { return Number(((1 - n / ceiling) * 100).toFixed(3)); });
-      var points = values.map(function (y, index) { return index + ',' + y; }).join(' ');
       var markers = values.map(function (y, index) {
         if (!row.dailyPoints[index]) return '';
-        return '<svg x="' + (index / intervals * 100) + '%" y="' + y + '%" width="1" height="1" overflow="visible">' + trendMarkers[series] + '</svg>';
+        var x = intervals ? index / intervals * 100 : 50;
+        return '<svg x="' + x + '%" y="' + y + '%" width="1" height="1" overflow="visible">' + trendMarkers[series] + '</svg>';
       }).join('');
+      if (!intervals) return '<g class="trend-series-' + series + '">' + markers + '</g>';
+      var points = values.map(function (y, index) { return index + ',' + y; }).join(' ');
       var areaPoints = '0,100 ' + points + ' ' + intervals + ',100';
       var gradId = 'trend-area-grad-' + (++chartSeq);
       var area = series === 0 ? '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2e578b" stop-opacity=".13"/><stop offset="100%" stop-color="#2e578b" stop-opacity="0"/></linearGradient></defs><polygon class="trend-area" points="' + areaPoints + '" fill="url(#' + gradId + ')"/>' : '';
@@ -320,8 +338,9 @@
     var readings = rows.map(function (row) {
       return row.name + '。' + row.dailyPoints.map(function (n, i) { return days[i].dateLabel + ' ' + n + ' 分'; }).join('，');
     }).join('。');
-    var dates = days.map(function (day, index) {
-      return '<time datetime="' + esc(day.key) + '">' + (index === intervals ? '今天' : esc(day.shortDate)) + '</time>';
+    var dates = days.map(function (day) {
+      var label = day.key === summary.today ? '今天' : day.shortDate;
+      return '<span><time datetime="' + esc(day.key) + '">' + esc(label) + '</time></span>';
     }).join('');
     return '<figure class="points-trend-chart"><div class="trend-y" aria-hidden="true"><span>' + axisNumber(ceiling) + '分</span><span>' + axisNumber(ceiling / 2) + '</span><span>0</span></div>' +
       '<svg class="trend-plot" role="img" aria-label="' + esc('每日分类获分。' + readings) + '">' +
@@ -352,15 +371,17 @@
       ['加分次数', summary.count, summary.previous.count, '次'],
       ['加分天数', summary.activeDays, summary.previous.activeDays, '天']
     ];
+    var previousAverage = average(summary.previous.earned, summary.previous.count);
     var rangeHint = summary.categoryReport ? formatRangeLabel(summary.categoryReport.previousFrom, summary.categoryReport.previousTo) : '';
     var caption = rangeHint ? '<p class="trend-compare-caption">对比' + esc(previousLabel) + '（' + esc(rangeHint) + '）</p>' : '';
     return caption + '<div class="' + (compact ? 'trend-week-stats' : 'points-summary-stats') + '" role="group" aria-label="' + esc(periodLabel + '和' + previousLabel + '的加分记录') + '">' +
       fields.map(function (field) {
         var valueClass = String(field[1]).length > 8 ? ' class="points-small-amount"' : '';
-        return '<div><span>' + field[0] + '</span><strong' + valueClass + '>' + field[1] + '<small> ' + field[3] +
+        return '<div><span>' + field[0] + (field[3] === '天' ? ' · 共 ' + summary.periodDays + ' 天' : '') + '</span><strong' + valueClass + '>' + field[1] + '<small> ' + field[3] +
           '</small></strong><small class="stat-prev"><span>' + esc(previousLabel) + ' ' + field[2] + ' ' + field[3] + '</span><em class="stat-delta ' + periodDeltaClass(field[1], field[2]) + '">' +
-          periodDeltaText(field[1], field[2], '') + '</em></small></div>';
-      }).join('') + '</div>';
+          periodDeltaText(field[1], field[2], field[3]) + '</em></small></div>';
+      }).join('') + '<div><span>次均加分</span><strong' + (String(summary.avgPoints).length > 8 ? ' class="points-small-amount"' : '') + '>' + (summary.avgPoints == null ? '—' : summary.avgPoints + '<small> 分/次</small>') +
+      '</strong><small class="stat-prev">上期 ' + (previousAverage == null ? '—' : previousAverage + ' 分/次') + '</small></div></div>';
   }
   function behaviorContext(group) {
     return group.source + (group.variedNames ? ' · 含不同记录名称' : '') + (group.description ? ' · ' + group.description : '');
@@ -381,7 +402,7 @@
   }
   function ratioSegments(summary, rows, shown) {
     var segments = shown.map(function (row, idx) {
-      return { name: row.name, points: row.points, series: idx };
+      return { name: categoryLabel(row), points: row.points, series: idx };
     }).filter(function (item) { return item.points > 0; });
     var shownSum = segments.reduce(function (acc, item) { return acc + item.points; }, 0);
     if (rows.length > shown.length && summary.earned > shownSum) {
@@ -417,7 +438,7 @@
     }).join('');
     var label = summary.periodLabel || '近 7 天';
     return '<div class="trend-mix"><div class="trend-donut" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="donut-track" cx="50" cy="50" r="38"/>' + arcs +
-      '</svg><span class="trend-donut-center"><strong>+' + summary.earned + '</strong><small>' + esc(summary.period === '7' ? '近7天' : label) + '</small></span></div><ul class="trend-share-list" aria-label="' + esc(label) + '分类占比">' + bars + '</ul></div>';
+      '</svg><span class="trend-donut-center"><strong>+' + compactBarPoints(summary.earned) + '</strong><small>' + esc(summary.period === '7' ? '近7天' : label) + '</small></span></div><ul class="trend-share-list" aria-label="' + esc(label) + '分类占比">' + bars + '</ul></div>';
   }
   function compactBarPoints(n) {
     if (n >= 1e12) return Number((n / 1e12).toFixed(1)) + '万亿';
@@ -425,16 +446,23 @@
     if (n >= 1e4) return Number((n / 1e4).toFixed(1)) + '万';
     return String(n);
   }
+  function categoryLabel(row) { return row.name + (row.archived ? '（已归档）' : ''); }
+  function categorySwitch(options, action, label, selected, choices) {
+    return '<div class="cat-metric-seg" role="radiogroup" aria-label="' + label + '">' + choices.map(function (choice) {
+      return button(options, action, choice[1], 'cat-metric-btn', choice[0])
+        .replace('<button ', '<button role="radio" aria-checked="' + (selected === choice[0]) + '" ');
+    }).join('') + '</div>';
+  }
+  var metrics = [['points', '按积分'], ['count', '按次数']];
   function breakBarName(name) {
-    var str = String(name || '');
-    if (str.length <= 2) return esc(str);
-    var mid = Math.ceil(str.length / 2);
-    return esc(str.slice(0, mid)) + '<wbr>' + esc(str.slice(mid));
+    var chars = Array.from(name), mid = Math.ceil(chars.length / 2);
+    if (chars.length <= 2) return esc(name);
+    return esc(chars.slice(0, mid).join('')) + '<wbr>' + esc(chars.slice(mid).join(''));
   }
   function categoryTrend(options) {
     var summary = summaryFor(options), bars = summary.chartBars || [], period = summary.period || '7';
     var heading = '<header class="trend-heading"><h2>分类加分</h2>' +
-      button(options, 'home-week', '小结' + draw(options, 'chevron'), 'trend-more', '', '查看' + (summary.periodLabel || '近 7 天') + '积分分类小结') + '</header>';
+      button(options, 'home-week', '分类报表' + draw(options, 'chevron'), 'trend-more', '', '查看' + summary.periodLabel + '分类加分报表') + '</header>';
     var periodDefs = [['7', '近7天'], ['30', '近30天'], ['month', '本月'], ['custom', '自定义']];
     var seg = '<div class="cat-period-seg" role="radiogroup" aria-label="统计时间">' + periodDefs.map(function (item) {
       var active = period === item[0];
@@ -447,23 +475,35 @@
       ? button(options, 'home-range-edit', '<span>' + esc(summary.rangeLabel) + '</span>' + editGlyph, 'cat-range-btn', '', '修改时间，当前 ' + summary.rangeLabel)
       : '<span class="cat-range-text">' + esc(summary.rangeLabel) + '</span>';
     var brief = '<div class="cat-summary-bar"><strong class="cat-total' + (String(summary.earned).length > 7 ? ' cat-total-long' : '') + '">+' + summary.earned + '<small>分 · ' + summary.count + ' 次</small></strong><div class="cat-range-slot">' + rangeControl + '</div></div>';
-    var plot;
+    var metric = summary.metric, byCount = metric === 'count', unit = byCount ? '次' : '分';
+    var switcher = categorySwitch(options, 'home-cat-metric', '统计维度', metric, metrics);
+    var plot, kpis = '';
     if (bars.length) {
-      var max = Math.max.apply(null, bars.map(function (bar) { return bar.points; }).concat([1]));
+      var current = byCount ? summary.count : summary.earned, prior = byCount ? summary.previous.count : summary.previous.earned;
+      var delta = prior ? '较上期 ' + periodDeltaText(current, prior, unit) : '上期 0 ' + unit;
+      kpis = '<div class="cat-kpi-strip"><span>活跃 ' + summary.activeDays + '/' + summary.periodDays + ' 天</span><span>次均 ' + summary.avgPoints +
+        ' 分</span><span class="cat-delta-pill stat-delta ' + periodDeltaClass(current, prior) + '">' + delta + '</span></div>';
+      var max = Math.max.apply(null, bars.map(function (bar) { return bar[metric]; }));
       var columns = bars.map(function (bar) {
-        var height = Math.max(8, Math.round(bar.points / max * 112));
-        var shownVal = compactBarPoints(bar.points);
+        var height = Math.max(8, Math.round(bar[metric] / max * 112));
+        var shownVal = byCount ? String(bar.count) : compactBarPoints(bar.points);
+        var secondary = byCount ? compactBarPoints(bar.points) + '分' : bar.count + '次';
+        var percent = shareText(bar[metric + 'Share']);
         var cls = 'cat-bar-col' + (bar.other ? ' is-other' : '') + (bar.uncat ? ' is-uncat' : '') + (shownVal.length >= 3 ? ' is-compact' : '');
         var actionName = bar.other ? 'home-other-categories' : 'home-category';
-        var actionId = bar.other ? '' : bar.categoryId;
-        var label = bar.name + '，' + bar.points + ' 分，' + bar.count + ' 次' + (bar.other ? '，展开查看' : '，查看明细');
-        var nameHtml = bar.other ? '其他<br>' + bar.restCount + ' 类' : breakBarName(bar.name);
-        var content = '<span class="cat-bar-stage"><span class="cat-bar-val"><b>' + esc(shownVal) + '</b><small>分</small></span>' +
+        var label = bar.name + '，' + bar.points + ' 分，' + bar.count + ' 次，' + (byCount ? '次数' : '积分') + '占比 ' + percent +
+          (bar.archived ? '，已归档' : '') + (bar.other ? '，展开查看' : '，查看明细');
+        var name = categoryLabel(bar), nameHtml = bar.other ? '其他<br>' + bar.restCount + ' 类' : breakBarName(name);
+        var content = '<span class="cat-bar-stage"><span class="cat-bar-val"><b>' + shownVal + '</b><small>' + unit + '</small></span>' +
           '<span class="cat-bar-fill" aria-hidden="true" style="height:' + height + 'px"></span></span>' +
-          '<span class="cat-bar-meta"><span class="cat-bar-name">' + nameHtml + '</span><small class="cat-bar-count">' + bar.count + '次</small></span>';
-        return button(options, actionName, content, cls, actionId, label);
+          '<span class="cat-bar-meta"><span class="cat-bar-name">' + nameHtml + '</span><small class="cat-bar-count">' + secondary +
+          '</small><small class="cat-bar-share">' + esc(percent) + '</small></span>';
+        var minWidth = Math.max(48, Math.ceil(name.length / 2) * 12 + 6, (shownVal.length + 1) * 11, secondary.length * 11);
+        return button(options, actionName, content, cls, bar.other ? '' : bar.categoryId, label)
+          .replace('<button ', '<button style="--bar-min:' + minWidth + 'px" ');
       }).join('');
-      plot = '<div class="cat-bar-plot"><div class="cat-bar-chart" data-bar-count="' + bars.length + '" role="group" aria-label="各分类加分，从多到少">' + columns + '</div></div>';
+      plot = '<div class="cat-bar-plot"><div class="cat-bar-chart" data-bar-count="' + bars.length + '" role="group" aria-label="' +
+        (byCount ? '各分类加分次数' : '各分类加分') + '，从多到少">' + columns + '</div></div>';
     } else {
       var prev = summary.previous, emptyTitle = period === '7' ? '这 7 天还没有加分记录' : (summary.periodLabel || '这段时间') + '还没有加分记录';
       var emptyHint = prev && prev.count
@@ -471,21 +511,21 @@
         : '记下一笔加分，就能看到各分类的对比。';
       plot = '<div class="cat-bar-plot"><div class="cat-bar-empty"><strong>' + esc(emptyTitle) + '</strong><p>' + esc(emptyHint) + '</p></div></div>';
     }
-    return '<section class="points-trend" aria-label="分类加分">' + heading + seg + brief + plot + '</section>';
+    return '<section class="points-trend" aria-label="分类加分">' + heading + seg + '<div class="cat-overview">' + brief + switcher + '</div>' + kpis + plot + '</section>';
   }
   function otherCategoriesBody(options) {
     var summary = summaryFor(options), rows = summary.otherCategories || [];
     var sub = '<p class="other-cat-sub">' + esc(summary.periodLabel || '近 7 天') + ' · ' + esc(summary.rangeLabel) + '</p>';
     if (!rows.length) return '<div class="other-cat-wrap">' + sub + '<p class="points-summary-empty">没有其他分类加分</p></div>';
-    var max = Math.max.apply(null, rows.map(function (row) { return row.points; }).concat([1]));
+    var metric = summary.metric;
     var items = rows.map(function (row) {
-      var width = Math.max(4, Math.round(row.points / max * 100));
-      var content = '<span class="other-cat-name">' + esc(row.name) + '</span>' +
+      var width = row[metric + 'Share'];
+      var content = '<span class="other-cat-name">' + esc(categoryLabel(row)) + '</span>' +
         '<span class="other-cat-track" aria-hidden="true"><i style="width:' + width + '%"></i></span>' +
-        '<span class="other-cat-val"><b>' + row.points + '</b><small> 分 · ' + row.count + ' 次</small></span>' +
+        '<span class="other-cat-val"><b>' + row.points + '</b><small> 分 · ' + row.count + ' 次</small><small>' + (metric === 'count' ? '次数' : '积分') + '占比 ' + esc(shareText(width)) + '</small></span>' +
         draw(options, 'chevron');
       return '<li>' + button(options, 'home-category', content, 'other-cat-row', row.categoryId,
-        row.name + '，' + row.points + ' 分，' + row.count + ' 次，查看明细') + '</li>';
+        categoryLabel(row) + '，' + row.points + ' 分，' + row.count + ' 次，占比 ' + shareText(width) + '，查看明细') + '</li>';
     }).join('');
     return '<div class="other-cat-wrap">' + sub + '<ul class="other-cat-list">' + items + '</ul></div>';
   }
@@ -699,7 +739,12 @@
     var rows = report.rows, periodLabel = summary && summary.periodLabel || '近 7 天', previousLabel = summary && summary.previousLabel || '上个 7 天';
     var heading = '<div class="points-section-heading"><h3>分类对比</h3>' +
       button(options, 'point-categories', '管理分类' + draw(options, 'chevron'), 'text-button points-section-link', '', '管理积分分类') + '</div>';
-    if (!rows.length) return '<section class="points-summary-section points-categories">' + heading +
+    var sort = options.sort || 'points';
+    var controls = '<div class="week-category-controls">' + categorySwitch(options, 'week-cat-sort', '分类排序', sort, metrics.concat([['pointsDelta', '按环比']])) +
+      button(options, 'week-cat-zeros', '含 0 分分类', 'week-zeros').replace('<button ', '<button role="switch" aria-checked="' + !!options.includeZeros + '" ') + '</div>';
+    var sorted = rows.slice().sort(compareCategories(sort));
+    if (options.includeZeros) sorted = sorted.concat(summary.zeroCategories);
+    if (!sorted.length) return '<section class="points-summary-section points-categories">' + heading + controls +
       '<p class="points-summary-empty">' + (summary && summary.period !== '7' ? '这段时间暂无加分记录' : '这两周暂无加分记录') + '</p></section>';
     var mix = '';
     if (summary && summary.count) {
@@ -713,7 +758,7 @@
     var takeaway = '';
     if (leading) {
       var comparison = leading.previousCount ? '较' + previousLabel + ' +' + (leading.points - leading.previousPoints) + ' 分' : previousLabel + ' 0 分';
-      takeaway = '<p class="points-category-insight"><span class="insight-tag">增长最多</span><strong>' + esc(leading.name) + '</strong><span>' + leading.points +
+      takeaway = '<p class="points-category-insight"><span class="insight-tag">增长最多</span><strong>' + esc(categoryLabel(leading)) + '</strong><span>' + leading.points +
         ' 分 · ' + leading.count + ' 次（' + comparison + '）</span></p>';
     }
     var fewer = rows.reduce(function (best, row) {
@@ -722,17 +767,20 @@
     }, null);
     if (fewer) {
       var note = previousLabel + '记了 ' + fewer.previousCount + ' 次，' + periodLabel + '记了 ' + fewer.count + ' 次';
-      takeaway += button(options, 'home-category', '<span><em class="insight-tag is-muted">频次减少</em><strong>' + esc(fewer.name) + '</strong> ' + fewer.previousCount + ' 次 → ' + fewer.count + ' 次</span>' + draw(options, 'chevron'),
-        'points-category-change', fewer.categoryId, fewer.name + '，' + note + '，查看加分明细');
+      takeaway += button(options, 'home-category', '<span><em class="insight-tag is-muted">频次减少</em><strong>' + esc(categoryLabel(fewer)) + '</strong> ' + fewer.previousCount + ' 次 → ' + fewer.count + ' 次</span>' + draw(options, 'chevron'),
+        'points-category-change', fewer.categoryId, categoryLabel(fewer) + '，' + note + '，查看加分明细').replace('<button ', '<button id="week-frequency-drop" ');
     }
-    var body = rows.map(function (row) {
-      return '<tr><th scope="row">' + esc(row.name) + '</th><td><b>' + row.points + ' 分</b><small>' + row.count +
-        ' 次</small></td><td>' + row.previousPoints + ' 分<small>' + row.previousCount + ' 次</small></td><td>' +
-        changeLabel(row) + '</td></tr>';
+    var body = sorted.map(function (row) {
+      var link = button(options, 'home-category', esc(categoryLabel(row)) + draw(options, 'chevron'), 'week-category-link', row.categoryId);
+      var pointsChange = row.count && !row.previousCount ? '上期 0 分' : changeLabel(row);
+      return '<tr><th scope="row">' + link + '</th><td><b>' + row.points + ' 分</b><small>' + esc(shareText(row.pointsShare)) +
+        '</small></td><td>' + row.count + ' 次 · ' + row.activeDays + ' 天<small>次均 ' + (row.avgPoints == null ? '—' : row.avgPoints + ' 分') +
+        '</small></td><td>' + row.previousPoints + ' 分<small>' + row.previousCount + ' 次</small></td><td>' + pointsChange +
+        '<small>' + periodDeltaText(row.count, row.previousCount, '次') + '</small></td></tr>';
     }).join('');
-    return '<section class="points-summary-section points-categories" aria-label="分类对比">' + heading + mix + takeaway +
+    return '<section class="points-summary-section points-categories" aria-label="分类对比">' + heading + mix + takeaway + controls +
       '<table class="points-category-table"><caption>' + esc(previousLabel) + '：' + esc(dateLabel(report.previousFrom) + '至' + dateLabel(report.previousTo)) +
-      '</caption><thead><tr><th scope="col">分类</th><th scope="col">' + esc(periodLabel) + '</th><th scope="col">' + esc(previousLabel) + '</th><th scope="col">环比</th></tr></thead><tbody>' +
+      '</caption><thead><tr><th scope="col">分类</th><th scope="col">本期积分</th><th scope="col">频次与次均</th><th scope="col">上期</th><th scope="col">环比</th></tr></thead><tbody>' +
       body + '</tbody></table></section>';
   }
   function weekRecord(options, record, zone, includeCategory, includeDate) {
@@ -798,7 +846,7 @@
     if (selected && rows.indexOf(selected) === -1) rows = rows.concat([selected]);
     if (!rows.length && !behavior) return '';
     var choices = rows.map(function (row) {
-      return '<option value="category:' + esc(row.categoryId) + '"' + (row === selected ? ' selected' : '') + '>' + esc(row.name) + '</option>';
+      return '<option value="category:' + esc(row.categoryId) + '"' + (row === selected ? ' selected' : '') + '>' + esc(categoryLabel(row)) + '</option>';
     }).join('');
     if (behavior) choices += '<option value="behavior:' + esc(behavior.key) + '" selected>行为 · ' + esc(behavior.name) + '</option>';
     return '<label class="points-week-filter" for="home-week-filter"><span class="sr-only">查看记录</span><select id="home-week-filter" aria-label="按分类或行为筛选"><option value="">全部分类</option>' + choices + '</select></label>';
@@ -810,12 +858,12 @@
       function (row) { return row.categoryId === category.categoryId; };
     var prior = summary.previous.records.filter(matches);
     var savedCat = !behavior && category && options.state && category.categoryId ? M.pointCategories(options.state).find(function (row) { return row.id === category.categoryId; }) : null;
-    var detail = '<section class="trend-focus" aria-label="' + esc(selected.name) + (behavior ? '行为明细' : '分类明细') + '"><h3>' + esc(selected.name) + '</h3>' +
+    var detail = '<section class="trend-focus" aria-label="' + esc(categoryLabel(selected)) + (behavior ? '行为明细' : '分类明细') + '"><h3>' + esc(categoryLabel(selected)) + '</h3>' +
       (savedCat && savedCat.note ? '<p class="trend-category-note">' + esc(savedCat.note) + '</p>' : '') +
       (behavior ? '<p>' + esc(behaviorContext(behavior)) + '</p>' : '') + '<p><strong>' + selected.points + ' 分</strong><span>' + esc(periodLabel) + '记了 ' +
       selected.count + ' 次' + (behavior ? '，共 ' + behavior.days.length + ' 天' : '') + '</span></p><p class="trend-previous">' + esc(previousLabel) + '（' +
       esc(formatRangeLabel(report.previousFrom, report.previousTo)) + '）记录了 ' + awardedPoints(prior) + ' 分，' + prior.length + ' 次。</p>' +
-      (category && (summary.periodDays || 7) <= 14 ? lineChart(summary.days, [category]) : '') + '</section>';
+      (category && (summary.periodDays || 7) <= 14 ? lineChart(summary, [category]) : '') + '</section>';
     detail += dailyDetail(options, summary, matches, !!behavior);
     if (prior.length) {
       var records = prior.map(function (row) { return weekRecord(options, row, summary.zone, !!behavior, true); }).join('');

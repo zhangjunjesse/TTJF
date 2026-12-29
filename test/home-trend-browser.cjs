@@ -13,7 +13,8 @@ Q.execute(async function () {
   const env = await Q.initialize(); env.clock(Date.parse(instant));
   const page = await env.newPage({ width: 390, height: 844, controlledClock: true });
   page.setDefaultTimeout(6000); Q.active(page);
-  await Q.registerAndVerify(page, 'trend-' + Q.RUN + '@example.test');
+  const email = 'trend-' + Q.RUN + '@example.test';
+  await Q.registerAndVerify(page, email);
   const family = await Q.createFamily(page, '趋势核对家庭', '小禾');
   const stored = async () => (await env.database.query('SELECT revision,state FROM saas_families WHERE id=$1', [family])).rows[0];
   const load = async () => {
@@ -144,12 +145,14 @@ Q.execute(async function () {
     for (const { bounds } of result.actions) assert.ok(bounds.height >= 44 && bounds.y >= 0 && bounds.bottom <= height);
     for (let i = 0; i < result.cols.length; i++) {
       const col = result.cols[i];
-      assert.ok(col.bounds.height >= 48, 'Bar column touch target >= 48px');
+      assert.ok(col.bounds.height >= 48 && col.bounds.width >= 48, 'Bar touch target >= 48px on both axes');
       assert.ok(col.valText.endsWith('分'), 'Bar score carries explicit 分 unit');
       assert.ok(col.countText.endsWith('次'), 'Bar count carries explicit 次 unit');
       assert.equal(col.nameOverflow, false, 'Bar name fits horizontally without clipping');
       assert.ok(col.bounds.x >= result.card.x && col.bounds.right <= result.card.right);
-      if (i > 0) assert.ok(col.bounds.x >= result.cols[i - 1].bounds.right - 1, 'Bar columns do not horizontally overlap');
+      for (const { bounds } of result.cols.slice(0, i)) {
+        assert.ok(col.bounds.x >= bounds.right - 1 || col.bounds.y >= bounds.bottom - 1, 'Bar hit areas never overlap, including wrapped rows');
+      }
     }
     return result;
   }
@@ -224,8 +227,63 @@ Q.execute(async function () {
     assert.equal(await page.$eval('.cat-total', n => n.textContent), '+45分 · 15 次');
   });
 
+  await Q.check('Category drill-down keeps dated chart ticks legible and aligned with the daily ledger', async () => {
+    evidence.axes = [];
+    for (const [first, last] of [[17, 29], [24, 24], [24, 30], [17, 30]]) {
+      await click(page, action('home-period', 'custom'));
+      await page.waitForSelector('#home-range-from');
+      for (const [edge, day] of [['from', first], ['to', last]]) {
+        await page.$eval('#home-range-' + edge, (input, value) => {
+          input.value = value;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }, '2026-11-' + day);
+      }
+      await click(page, '.sheet-save');
+      await page.waitForSelector('.sheet', { hidden: true });
+      await click(page, action('home-week'));
+      await click(page, '.week-category-link[data-id="study"]');
+      await page.waitForSelector('.trend-plot');
+      const days = last - first + 1;
+      assert.equal(await page.$$eval('.points-summary-days .points-day-summary', ns => ns.length), days);
+      for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1280, 800]]) {
+        await page.setViewport({ width, height });
+        const axis = await page.$eval('.points-trend-chart', chart => {
+          const plot = chart.querySelector('.trend-plot').getBoundingClientRect();
+          const ticks = [...chart.querySelectorAll('time')].filter(el => el.getClientRects().length).map(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const { left, right } = range.getBoundingClientRect();
+            return { date: el.dateTime, text: el.textContent, left, right };
+          });
+          const dot = chart.querySelector('circle').getBoundingClientRect();
+          return { ticks, start: plot.left, span: plot.width, dotX: dot.left + dot.width / 2 };
+        });
+        evidence.axes.push({ first, last, width, ...axis });
+        const { ticks, start, span, dotX } = axis;
+        assert.equal(ticks[0].date, '2026-11-' + first);
+        assert.equal(ticks.at(-1).date, '2026-11-' + last);
+        if (days === 1) assert.ok(Math.abs(dotX - start - span / 2) < 1, 'single award is centered');
+        for (const [i, tick] of ticks.entries()) {
+          const day = Number(tick.date.slice(-2));
+          if (i) assert.ok(tick.left > ticks[i - 1].right, `overlap at ${width}px on ${tick.date}`);
+          assert.equal(tick.text, tick.date === date ? '今天' : '11.' + day);
+          const position = days === 1 ? 0.5 : (day - first) / (days - 1);
+          assert.ok(Math.abs((tick.left + tick.right) / 2 - start - span * position) < 1, tick.date);
+        }
+        if (width === 390 || width === 320) await shot(`study-${days}d-${width}`);
+      }
+      await click(page, action('form-close'));
+      await page.waitForSelector('.points-category-table');
+      await click(page, action('form-close'));
+      await page.waitForSelector('.sheet', { hidden: true });
+      await page.setViewport({ width: 390, height: 844 });
+    }
+    await click(page, action('home-period', '7'));
+  });
+
   await Q.check('The same chart and touch targets fit 320px and tablet viewports cleanly', async () => {
     await layout(320, 568); await shot('family-320');
+    await layout(390, 665); await layout(768, 1024); await layout(1280, 800);
     await layout(980, 760); await shot('tablet-ledger-980');
     await layout(390, 844);
   });
@@ -299,6 +357,39 @@ Q.execute(async function () {
     await page.waitForSelector('.sheet', { hidden: true });
   });
 
+  await Q.check('Metric, comparison, zero and drill-down controls are read-only and survive navigation', async () => {
+    const saved = await stored(), marker = env.calls.length;
+    const wallet = () => page.$eval('.points-today', n => n.innerText);
+    const today = await wallet();
+    assert.match(await page.$eval('.cat-kpi-strip', n => n.innerText), /活跃 7\/7 天[\s\S]*次均 3 分[\s\S]*较上期 \+5 分/);
+    await click(page, action('home-cat-metric', 'count'));
+    assert.equal(await wallet(), today);
+    assert.equal((await visibleBars())[0].val, '5次');
+    assert.equal(await page.$eval('.cat-bar-share', n => n.innerText), '33%');
+    assert.match(await page.$eval('.cat-delta-pill', n => n.innerText), /较上期 \+8 次/);
+    await shot('count-390');
+    await click(page, action('home-cat-metric', 'points'));
+    await click(page, action('home-week'));
+    assert.equal(await page.$eval('#sheet-title', n => n.textContent), '近七日分类报表');
+    assert.deepEqual(await page.$$eval('.points-summary-stats strong', ns => ns.map(n => n.textContent)), ['45 分', '15 次', '7 天', '3 分/次']);
+    await shot('report-390');
+    await click(page, action('week-cat-sort', 'pointsDelta'));
+    const ids = () => page.$$eval('.week-category-link', ns => ns.map(n => n.dataset.id));
+    assert.deepEqual(await ids(), ['study', 'habits', 'category-music', '', 'exercise', 'chores']);
+    await click(page, action('week-cat-sort', 'count'));
+    await click(page, action('week-cat-zeros'));
+    const link = '.week-category-link[data-id="chores"]';
+    await click(page, link);
+    await page.waitForSelector('[data-week-filter="category:chores"]');
+    await click(page, action('form-close'));
+    assert.equal(await page.evaluate(sel => document.activeElement.matches(sel), link), true);
+    assert.equal(await page.$eval('[data-action="week-cat-zeros"]', el => el.getAttribute('aria-checked')), 'true');
+    assert.ok(await page.$('[data-action="week-cat-sort"][data-id="count"][aria-checked="true"]'));
+    await click(page, action('form-close'));
+    assert.deepEqual(env.calls.slice(marker).filter(call => !['GET', 'HEAD'].includes(call.method)), []);
+    assert.deepEqual(await stored(), saved);
+  });
+
   await Q.check('Many categories roll into 其他 N 类 sheet and huge numbers stay readable at 320px', async () => {
     const longBehavior = '读完 "小河" & 复述 ' + '一起读完一本书再给家人讲一遍'.repeat(6);
     for (let i = 0; i < 25; i++) {
@@ -315,6 +406,16 @@ Q.execute(async function () {
     assert.match(result.cols[5].nameText || (await visibleBars())[5].name, /其他/);
     assert.equal(result.cols[6].id, '');
     await shot('many-320');
+    await click(page, action('home-week'));
+    for (const [width, height] of [[320,568],[390,665],[390,844],[768,1024],[980,760],[1280,800]]) {
+      await page.setViewport({width, height});
+      assert.deepEqual(await page.$$eval('.sheet-body, .points-week-detail, .points-category-table, .week-category-link, .points-summary-stats', nodes =>
+        nodes.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
+      assert.ok(await page.$eval('#home-week-filter', el => parseFloat(getComputedStyle(el).fontSize) >= 16));
+      await shot('report-large-' + width + '-' + height);
+    }
+    await page.setViewport({width:320, height:568});
+    await click(page, action('form-close'));
 
     await click(page, action('home-other-categories'));
     await page.waitForSelector('.sheet[data-form-kind="homeOtherCategories"]', { visible: true });
@@ -330,6 +431,33 @@ Q.execute(async function () {
     await page.waitForSelector('.sheet[data-form-kind="homeOtherCategories"]', { visible: true });
     await click(page, '.sheet[data-form-kind="homeOtherCategories"] .sheet-close-btn');
     await page.waitForSelector('.sheet', { hidden: true });
+    assert.deepEqual((await stored()).state, state);
+    assert.deepEqual(Q.report.pageErrors, []);
+  });
+
+  await Q.check('A frequent category outranks a large award by count and archived awards remain visible after sign-in', async () => {
+    apply({id:'empty-cat', type:'pointCategory.save', category:{name:'绘画'}});
+    apply({id:'old-empty', type:'pointCategory.save', category:{name:'旧项目', archived:true}});
+    apply({id:'old-music', type:'pointCategory.save', category:{id:'category-music', archived:true}});
+    await seed();
+    await click(page, action('home-cat-metric','count'));
+    assert.equal((await visibleBars())[0].id, 'study');
+    assert.equal((await visibleBars())[6].id, '');
+    await click(page, action('home-week'));
+    const table = () => page.$eval('.points-category-table', n => n.textContent);
+    assert.doesNotMatch(await table(), /绘画|旧项目/);
+    assert.match(await table(), /音乐练习（已归档）/);
+    await click(page, action('week-cat-zeros'));
+    assert.match(await table(), /绘画0 分0%0 次 · 0 天次均 —/);
+    assert.doesNotMatch(await table(), /旧项目/);
+    await click(page, action('week-cat-zeros'));
+    const expected = await table();
+    await click(page, action('form-close'));
+    await Q.logout(page); await Q.login(page, email, Q.PASSWORD, family);
+    await page.waitForSelector('.points-trend');
+    assert.equal((await visibleBars())[0].id, 'category-extra-0');
+    await click(page, action('home-week'));
+    assert.equal(await table(), expected);
     assert.deepEqual((await stored()).state, state);
     assert.deepEqual(Q.report.pageErrors, []);
   });
