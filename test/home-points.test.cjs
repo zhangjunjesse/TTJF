@@ -410,6 +410,17 @@ test('the category lines and comparisons use saved awards, including archived an
   assert.doesNotMatch(previousOnly, /<polyline|周六打球|周日阅读/);
 });
 
+test('category dates follow the Shanghai reporting day, including a single past day', () => {
+  const state = empty();
+  state.points = [{ ...point('reading', '2026-11-20T15:59:59Z', 3), categoryId: 'study' }];
+  const detail = to => Home.summaryBody({ state, now, zone, period: 'custom', from: '2026-11-20', to, categoryId: 'study' });
+  const single = detail('2026-11-20');
+  assert.doesNotMatch(single, /NaN|Infinity|viewBox="0 0 0 /);
+  assert.match(single, /datetime="2026-11-20"[^>]*>11\.20<\/time>/);
+  assert.match(single, /每日分类获分。学习。11月20日 3 分/);
+  assert.match(detail('2026-11-21'), /datetime="2026-11-21"[^>]*>今天<\/time>/);
+});
+
 test('an open category keeps its scope after another device reclassifies the last award', () => {
   const state = empty();
   state.points = [{ ...point('last', now, 3, '收拾书桌'), categoryId: 'chores' }];

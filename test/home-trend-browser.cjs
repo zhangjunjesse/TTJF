@@ -227,6 +227,60 @@ Q.execute(async function () {
     assert.equal(await page.$eval('.cat-total', n => n.textContent), '+45分 · 15 次');
   });
 
+  await Q.check('Category drill-down keeps dated chart ticks legible and aligned with the daily ledger', async () => {
+    evidence.axes = [];
+    for (const [first, last] of [[17, 29], [24, 24], [24, 30], [17, 30]]) {
+      await click(page, action('home-period', 'custom'));
+      await page.waitForSelector('#home-range-from');
+      for (const [edge, day] of [['from', first], ['to', last]]) {
+        await page.$eval('#home-range-' + edge, (input, value) => {
+          input.value = value;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }, '2026-11-' + day);
+      }
+      await click(page, '.sheet-save');
+      await page.waitForSelector('.sheet', { hidden: true });
+      await click(page, action('home-week'));
+      await click(page, '.week-category-link[data-id="study"]');
+      await page.waitForSelector('.trend-plot');
+      const days = last - first + 1;
+      assert.equal(await page.$$eval('.points-summary-days .points-day-summary', ns => ns.length), days);
+      for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1280, 800]]) {
+        await page.setViewport({ width, height });
+        const axis = await page.$eval('.points-trend-chart', chart => {
+          const plot = chart.querySelector('.trend-plot').getBoundingClientRect();
+          const ticks = [...chart.querySelectorAll('time')].filter(el => el.getClientRects().length).map(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const { left, right } = range.getBoundingClientRect();
+            return { date: el.dateTime, text: el.textContent, left, right };
+          });
+          const dot = chart.querySelector('circle').getBoundingClientRect();
+          return { ticks, start: plot.left, span: plot.width, dotX: dot.left + dot.width / 2 };
+        });
+        evidence.axes.push({ first, last, width, ...axis });
+        const { ticks, start, span, dotX } = axis;
+        assert.equal(ticks[0].date, '2026-11-' + first);
+        assert.equal(ticks.at(-1).date, '2026-11-' + last);
+        if (days === 1) assert.ok(Math.abs(dotX - start - span / 2) < 1, 'single award is centered');
+        for (const [i, tick] of ticks.entries()) {
+          const day = Number(tick.date.slice(-2));
+          if (i) assert.ok(tick.left > ticks[i - 1].right, `overlap at ${width}px on ${tick.date}`);
+          assert.equal(tick.text, tick.date === date ? '今天' : '11.' + day);
+          const position = days === 1 ? 0.5 : (day - first) / (days - 1);
+          assert.ok(Math.abs((tick.left + tick.right) / 2 - start - span * position) < 1, tick.date);
+        }
+        if (width === 390 || width === 320) await shot(`study-${days}d-${width}`);
+      }
+      await click(page, action('form-close'));
+      await page.waitForSelector('.points-category-table');
+      await click(page, action('form-close'));
+      await page.waitForSelector('.sheet', { hidden: true });
+      await page.setViewport({ width: 390, height: 844 });
+    }
+    await click(page, action('home-period', '7'));
+  });
+
   await Q.check('The same chart and touch targets fit 320px and tablet viewports cleanly', async () => {
     await layout(320, 568); await shot('family-320');
     await layout(390, 665); await layout(768, 1024); await layout(1280, 800);
