@@ -315,17 +315,20 @@
     '<path d="M0 -3.6 L3.6 0 0 3.6 -3.6 0Z"/>',
     '<rect x="-2.7" y="-2.7" width="5.4" height="5.4"/>'
   ];
-  function lineChart(days, rows) {
+  function lineChart(summary, rows) {
+    var days = summary.days;
     var maximum = Math.max.apply(null, rows.map(function (row) { return Math.max.apply(null, row.dailyPoints); }));
     if (!maximum) return '';
     var ceiling = chartCeiling(maximum), intervals = days.length - 1;
     var lines = rows.map(function (row, series) {
       var values = row.dailyPoints.map(function (n) { return Number(((1 - n / ceiling) * 100).toFixed(3)); });
-      var points = values.map(function (y, index) { return index + ',' + y; }).join(' ');
       var markers = values.map(function (y, index) {
         if (!row.dailyPoints[index]) return '';
-        return '<svg x="' + (index / intervals * 100) + '%" y="' + y + '%" width="1" height="1" overflow="visible">' + trendMarkers[series] + '</svg>';
+        var x = intervals ? index / intervals * 100 : 50;
+        return '<svg x="' + x + '%" y="' + y + '%" width="1" height="1" overflow="visible">' + trendMarkers[series] + '</svg>';
       }).join('');
+      if (!intervals) return '<g class="trend-series-' + series + '">' + markers + '</g>';
+      var points = values.map(function (y, index) { return index + ',' + y; }).join(' ');
       var areaPoints = '0,100 ' + points + ' ' + intervals + ',100';
       var gradId = 'trend-area-grad-' + (++chartSeq);
       var area = series === 0 ? '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2e578b" stop-opacity=".13"/><stop offset="100%" stop-color="#2e578b" stop-opacity="0"/></linearGradient></defs><polygon class="trend-area" points="' + areaPoints + '" fill="url(#' + gradId + ')"/>' : '';
@@ -335,8 +338,9 @@
     var readings = rows.map(function (row) {
       return row.name + '。' + row.dailyPoints.map(function (n, i) { return days[i].dateLabel + ' ' + n + ' 分'; }).join('，');
     }).join('。');
-    var dates = days.map(function (day, index) {
-      return '<time datetime="' + esc(day.key) + '">' + (index === intervals ? '今天' : esc(day.shortDate)) + '</time>';
+    var dates = days.map(function (day) {
+      var label = day.key === summary.today ? '今天' : day.shortDate;
+      return '<span><time datetime="' + esc(day.key) + '">' + esc(label) + '</time></span>';
     }).join('');
     return '<figure class="points-trend-chart"><div class="trend-y" aria-hidden="true"><span>' + axisNumber(ceiling) + '分</span><span>' + axisNumber(ceiling / 2) + '</span><span>0</span></div>' +
       '<svg class="trend-plot" role="img" aria-label="' + esc('每日分类获分。' + readings) + '">' +
@@ -859,7 +863,7 @@
       (behavior ? '<p>' + esc(behaviorContext(behavior)) + '</p>' : '') + '<p><strong>' + selected.points + ' 分</strong><span>' + esc(periodLabel) + '记了 ' +
       selected.count + ' 次' + (behavior ? '，共 ' + behavior.days.length + ' 天' : '') + '</span></p><p class="trend-previous">' + esc(previousLabel) + '（' +
       esc(formatRangeLabel(report.previousFrom, report.previousTo)) + '）记录了 ' + awardedPoints(prior) + ' 分，' + prior.length + ' 次。</p>' +
-      (category && (summary.periodDays || 7) <= 14 ? lineChart(summary.days, [category]) : '') + '</section>';
+      (category && (summary.periodDays || 7) <= 14 ? lineChart(summary, [category]) : '') + '</section>';
     detail += dailyDetail(options, summary, matches, !!behavior);
     if (prior.length) {
       var records = prior.map(function (row) { return weekRecord(options, row, summary.zone, !!behavior, true); }).join('');

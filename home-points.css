@@ -379,9 +379,22 @@ body:has(.points-home) #toast.points-receipt {
   gap: 9px 8px; margin: 14px 12px 8px 0; padding: 0; color: var(--trend-muted); font-size: 11px; line-height: 16px;
 }
 .trend-y { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; margin-block: -8px; white-space: nowrap; }
-.trend-x { grid-column: 2; display: flex; justify-content: space-between; min-width: 0; }
-.trend-x time { display: flex; justify-content: center; width: 0; white-space: nowrap; }
-.trend-x time:last-child { color: #2a5182; font-weight: 650; }
+.trend-x { grid-column: 2; display: flex; min-width: 0; }
+.trend-x span { flex: 1; container-type: inline-size; }
+.trend-x span:last-child { flex: none; width: 0; }
+.trend-x span:only-child { margin-inline: auto; }
+.trend-x time { display: none; justify-content: center; width: 0; white-space: nowrap; }
+.trend-x span:first-child time, .trend-x span:last-child time { display: flex; }
+.trend-x span:last-child time { color: #2a5182; font-weight: 650; }
+@container (1.2em <= width < 1.75em) {
+  .trend-x span:nth-child(3n+1):nth-last-child(n+4) time { display: flex; }
+}
+@container (1.75em <= width < 3.5em) {
+  .trend-x span:nth-child(odd):nth-last-child(n+3) time { display: flex; }
+}
+@container (width >= 3.5em) {
+  .trend-x time { display: flex; }
+}
 .trend-plot { display: block; overflow: visible; width: 100%; height: 100%; }
 .trend-grid { fill: none; stroke: var(--trend-rule); stroke-width: 1; }
 .trend-grid line:not(:last-child) { stroke-dasharray: 3 4; }
